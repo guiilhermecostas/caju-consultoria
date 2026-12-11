@@ -99,6 +99,14 @@ export function criarServicoLigacoes({ repo, crm, config, relogio = () => new Da
     return { ligacao: ligacaoApi(atual) };
   }
 
+  /** Uma ligação (o painel confere o desfecho logo depois de a chamada terminar). Só quem ligou ou quem tem acesso total. */
+  async function obter(ator, id) {
+    const l = await repo.obterLigacao(id);
+    if (!l) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Ligação não encontrada.');
+    if (l.membro_email !== ator.email && !podeGerirEquipe(ator)) throw new ErroHttp(403, 'SEM_PERMISSAO', 'Só quem fez a ligação pode ver isto.');
+    return { ligacao: ligacaoApi(l) };
+  }
+
   /** Ligações recentes para um número (as da conversa aberta). */
   async function recentes(numero) {
     const alvo = numeroParaLigar(numero);
@@ -106,5 +114,5 @@ export function criarServicoLigacoes({ repo, crm, config, relogio = () => new Da
     return (await repo.listarLigacoes({ numero: alvo.e164, limite: 8 })).map(ligacaoApi);
   }
 
-  return { configurado: !!tw, preparar, aoDiscar, aoTerminar, registrarResultado, recentes };
+  return { configurado: !!tw, preparar, aoDiscar, aoTerminar, registrarResultado, obter, recentes };
 }

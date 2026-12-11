@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { formatarDuracao, formatarTelefone, numeroParaLigar } from '../shared/ligacao.js';
+import { DICA_STATUS_LIGACAO, IDS_STATUS_LIGACAO, formatarDuracao, formatarTelefone, numeroParaLigar } from '../shared/ligacao.js';
 import { carregarConfig } from '../server/config.js';
 import { criarRepoMemoria } from '../server/repo/memoria.js';
 import { criarRepoPostgres } from '../server/repo/postgres.js';
@@ -54,6 +54,15 @@ describe('ligações: número, duração e telefone', () => {
 });
 
 /* ───────── Twilio: token, assinatura, TwiML ───────── */
+describe('dicas quando a ligação não completa', () => {
+  test('só existem para status reais que não são "atendida"; a de "falhou" explica a conta de teste da Twilio', () => {
+    for (const k of Object.keys(DICA_STATUS_LIGACAO)) assert.ok(IDS_STATUS_LIGACAO.includes(k) && k !== 'atendida', k);
+    assert.deepEqual(Object.keys(DICA_STATUS_LIGACAO).sort(), ['cancelada', 'falhou', 'nao-atendida', 'ocupado']);
+    assert.match(DICA_STATUS_LIGACAO.falhou, /números verificados/);
+    assert.match(DICA_STATUS_LIGACAO.falhou, /Geo permissions/);
+  });
+});
+
 describe('Twilio: token de voz, assinatura e TwiML', () => {
   const cfg = { accountSid: TW.TWILIO_ACCOUNT_SID, apiKeySid: TW.TWILIO_API_KEY_SID, apiKeySecret: TW.TWILIO_API_KEY_SECRET, appSid: TW.TWILIO_TWIML_APP_SID };
   const agora = new Date('2026-12-11T15:00:00Z');
@@ -367,6 +376,26 @@ describe('ligações: API', () => {
     assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: 'x'.repeat(301) })).status, 422);
     assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'conversou', status: 'atendida', duracao_s: 9999 })).status, 422, 'status e duração não são editáveis pelo navegador');
     assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: '<img src=x onerror=alert(1)>' })).json.ligacao.nota, '<img src=x onerror=alert(1)>', 'texto é guardado como texto; a tela usa textContent');
+  });
+
+  test('consultar uma ligação (o painel confere o desfecho): só quem ligou ou acesso total; id torto e desconhecido são recusados', async () => {
+    const { id, callSid } = await discar();
+    let r = await dono.get(`/api/admin/suporte/ligacoes/${id}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ligacao.status, 'chamando', 'o aviso de fim ainda não chegou');
+    await fim(id, { CallSid: callSid, DialCallStatus: 'failed', DialCallDuration: '0' });
+    r = await dono.get(`/api/admin/suporte/ligacoes/${id}`);
+    assert.deepEqual([r.json.ligacao.status, r.json.ligacao.duracaoSeg], ['falhou', 0], 'trial com número não verificado: a Twilio devolve "failed"');
+    assert.ok(!JSON.stringify(r.json).includes('call_sid') && !JSON.stringify(r.json).includes(callSid) && !('membro_email' in r.json.ligacao), 'sem dados internos');
+    assert.equal((await dono.get(`/api/admin/suporte/ligacoes/${SEM_ID}`)).status, 404);
+    assert.equal((await dono.get('/api/admin/suporte/ligacoes/nao-e-uuid')).status, 422);
+    assert.equal((await cliente(s.url).get(`/api/admin/suporte/ligacoes/${id}`)).status, 401);
+    await dono.post('/api/admin/equipe', { email: 'bia@exemplo.com', nome: 'Bia Atendente', papel: 'membro', funcao: 'atendente', permissoes: ['suporte'] });
+    await dono.post('/api/admin/equipe', { email: 'gui@exemplo.com', nome: 'Gui Gestor', papel: 'admin', funcao: 'gestao' });
+    const bia = await entrarComo(s, 'bia@exemplo.com');
+    const gui = await entrarComo(s, 'gui@exemplo.com');
+    assert.equal((await bia.get(`/api/admin/suporte/ligacoes/${id}`)).status, 403, 'ligação de outra pessoa');
+    assert.equal((await gui.get(`/api/admin/suporte/ligacoes/${id}`)).status, 200, 'acesso total vê');
   });
 
   test('ligações recentes da conversa: mais novas primeiro, sem dados internos', async () => {

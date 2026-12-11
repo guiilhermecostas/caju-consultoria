@@ -46,6 +46,17 @@ export const STATUS_LIGACAO = Object.freeze({
 });
 export const IDS_STATUS_LIGACAO = Object.freeze(Object.keys(STATUS_LIGACAO));
 
+/**
+ * O que dizer à pessoa quando a ligação NÃO completou (o servidor sabe o desfecho pelo aviso da Twilio; o painel só mostra).
+ * "Falhou" é o caso da conta de teste (trial) ligando para um número não verificado: a Twilio fala em inglês e derruba a chamada.
+ */
+export const DICA_STATUS_LIGACAO = Object.freeze({
+  falhou: 'A operadora não completou a ligação. Se a conta da Twilio ainda é de teste (trial), ela só liga para números verificados no Twilio (ou faça o upgrade da conta). Confira também se o Brasil está liberado em Voice → Settings → Geo permissions.',
+  ocupado: 'O número está ocupado. Tente de novo em alguns minutos.',
+  'nao-atendida': 'Ninguém atendeu (sem resposta). Tente de novo mais tarde ou registre como "Não atendeu".',
+  cancelada: 'A chamada foi cancelada antes de ser atendida.',
+});
+
 /** O que a Twilio chama de DialCallStatus → nosso status. Qualquer valor desconhecido vira "falhou". */
 export const STATUS_DA_TWILIO = Object.freeze({ completed: 'atendida', 'no-answer': 'nao-atendida', busy: 'ocupado', canceled: 'cancelada', failed: 'falhou' });
 

@@ -1,7 +1,7 @@
 // Ligar para o cliente pelo navegador (Twilio). O painel flutua sobre qualquer aba, então dá para consultar o CRM durante a ligação.
 // O SDK de voz é carregado só no primeiro clique em "Ligar" (não pesa no painel). O número NUNCA sai do navegador: ele só diz
 // qual conversa; o servidor escolhe o telefone, confere os limites e entrega um token curto. Nome e texto de terceiros: textContent.
-import { RESULTADOS_LIGACAO, LIMITES_LIGACAO, formatarDuracao, formatarTelefone } from '../../shared/ligacao.js';
+import { DICA_STATUS_LIGACAO, RESULTADOS_LIGACAO, LIMITES_LIGACAO, formatarDuracao, formatarTelefone } from '../../shared/ligacao.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { el } from './dom.js';
 import { avisar, comTrava, textoDoErro } from './ui.js';
@@ -94,6 +94,33 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     ui.salvar.disabled = true;
     para('encerrada');
     ui.opcoes[0]?.focus();
+    conferirDesfecho(ctx);
+  }
+
+  /**
+   * Quem sabe como a ligação terminou é o servidor (aviso da Twilio, que chega um instante depois de o navegador desligar).
+   * Se a chamada NÃO completou (conta de teste com número não verificado, ocupado, sem resposta…), explica na tela em vez de
+   * deixar só "Ligação encerrada". Se atendeu de verdade, não muda nada.
+   */
+  async function conferirDesfecho(minha) {
+    if (!minha?.ligacao?.id) return;
+    for (let i = 0; i < 5; i++) {
+      await new Promise((ok) => setTimeout(ok, i ? 1200 : 700));
+      if (ctx !== minha || fase !== 'encerrada') return; // a pessoa já fechou ou começou outra
+      let l;
+      try {
+        l = (await chamar(`/admin/suporte/ligacoes/${encodeURIComponent(minha.ligacao.id)}`, { tempoMs: 10_000 })).ligacao;
+      } catch {
+        return; // sem conferência: fica a mensagem genérica, nada quebra
+      }
+      if (l.status === 'chamando' || l.status === 'preparada') continue; // o aviso da Twilio ainda não chegou
+      const dica = DICA_STATUS_LIGACAO[l.status];
+      if (dica) {
+        ui.resumo.textContent = dica;
+        ui.tempo.hidden = true; // não houve conversa: o cronômetro enganaria
+      }
+      return;
+    }
   }
 
   function falhou(e) {

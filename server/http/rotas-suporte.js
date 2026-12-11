@@ -41,6 +41,9 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, limites }) {
   r.post('/ligacoes/:id/resultado', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
     res.json(await ligacoes.registrarResultado(req.admin, validar(esquemaId, req.params.id), validar(esquemaResultadoLigacao, req.body)));
   });
+  r.get('/ligacoes/:id', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
+    res.json(await ligacoes.obter(req.admin, validar(esquemaId, req.params.id)));
+  });
   r.get('/ligacoes', async (req, res) => {
     const { conversa } = validar(esquemaFiltroLigacoes, { conversa: req.query.conversa });
     const c = whatsapp.conversa(conversa);
