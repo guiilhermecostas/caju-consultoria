@@ -5,7 +5,7 @@ services:
     runtime: node
     plan: starter            # disco persistente (sessão do WhatsApp) exige plano pago; o gratuito dorme e para os lembretes
     region: oregon
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/saude
     autoDeploy: true
