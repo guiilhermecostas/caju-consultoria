@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { normalizarCnpj } from '../../shared/sdr.js';
 import { limpar } from '../lib/validacao.js';
+import { formatarTelefone, numeroParaLigar } from '../../shared/ligacao.js';
 
 const LISTAS = {
   'rede-social': ['instagram.com', 'facebook.com', 'fb.com', 'fb.me', 'twitter.com', 'x.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'linkedin.com', 'pinterest.com', 'kwai.com', 'threads.net'],
@@ -81,7 +82,32 @@ export function contatosDoHtml(html) {
     whatsapp = numeroWhatsapp(m[1]);
     if (whatsapp) break;
   }
-  return { instagram, whatsapp, cnpj: cnpjDoHtml(texto) };
+  return { instagram, whatsapp, cnpj: cnpjDoHtml(texto), telefone: telefoneDoHtml(texto) };
+}
+
+const RE_TEL_LINK = /href\s*=\s*["']tel:([^"']{8,30})["']/gi;
+const RE_TEL_ROTULADO = /(?:telefone|fone|tel|whats(?:app)?|celular|cel|contato|ligue)\b[^0-9]{0,20}((?:\+?55[\s.-]?)?\(?\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4})(?!\d)/gi;
+const RE_TEL_FORMATADO = /(?<![\d])\(\d{2}\)\s?9?\d{4}-\d{4}(?!\d)/g;
+
+/**
+ * Telefone brasileiro que o próprio site divulga: link `tel:` primeiro, depois número escrito junto de "Telefone/WhatsApp/Contato…",
+ * depois qualquer "(11) 3333-4444". Só devolve número que dá para ligar (DDD existente, celular ou fixo): lixo vira null.
+ * Resultado: dígitos com 55 (ex.: "551133334444") ou null.
+ */
+export function telefoneDoHtml(html) {
+  const texto = String(html ?? '');
+  for (const m of texto.matchAll(RE_TEL_LINK)) {
+    const n = numeroParaLigar(m[1].replace(/%20|%2B/gi, (x) => (x === '%2B' || x === '%2b' ? '+' : ' ')));
+    if (n) return n.digitos;
+  }
+  const visivel = texto.replace(/<[^>]*>/g, ' ');
+  for (const re of [RE_TEL_ROTULADO, RE_TEL_FORMATADO]) {
+    for (const m of visivel.matchAll(re)) {
+      const n = numeroParaLigar(m[1] ?? m[0]);
+      if (n) return n.digitos;
+    }
+  }
+  return null;
 }
 
 const RE_CNPJ_FORMATADO = /(?<![\d./-])\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}(?![\d])/g;
@@ -129,9 +155,14 @@ const txt = (v, max) => limpar(String(v ?? '')).slice(0, max);
 const numero = (v, min, max) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : null);
 
 /** Junta o que foi achado dentro do site (Instagram / WhatsApp confirmado) ao que já se sabia. */
-export function aplicarContatosDoSite(empresa, { instagram, whatsapp }) {
+export function aplicarContatosDoSite(empresa, { instagram, whatsapp, telefone = null }) {
   if (instagram && !empresa.instagram.tem) empresa.instagram = { tem: true, usuario: instagram, url: `https://www.instagram.com/${instagram}/`, fonte: 'site', seguidores: null };
   if (whatsapp && empresa.whatsapp.nivel !== 'confirmado') empresa.whatsapp = { tem: true, nivel: 'confirmado', link: linkWhatsapp(whatsapp), fonte: 'site' };
+  if (telefone && !empresa.telefone) {
+    // A IA não achou telefone, mas o site da empresa divulga um: vale (veio do próprio site, formato validado).
+    empresa.telefone = analisarTelefone({ nationalPhoneNumber: formatarTelefone(telefone), internationalPhoneNumber: `+${telefone}` });
+    if (empresa.telefone?.celular && empresa.whatsapp.nivel === 'nenhum') empresa.whatsapp = { tem: true, nivel: 'provavel', link: linkWhatsapp(telefone), fonte: 'telefone' };
+  }
   empresa.verificacao = 'completa';
 }
 

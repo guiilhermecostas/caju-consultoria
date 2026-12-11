@@ -1,7 +1,7 @@
 // Cliente da busca inteligente: SDK da Anthropic trocado por um falso (nenhuma chamada real, nenhum custo).
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { ErroIa, chaveUrl, criarClienteIa, extrairJson, montarPedido } from '../server/services/claude-leads.js';
+import { ErroIa, chaveUrl, criarClienteIa, extrairEmpresas, extrairJson, montarPedido } from '../server/services/claude-leads.js';
 
 const msg = (extra = {}) => ({
   stop_reason: 'end_turn',
@@ -50,6 +50,31 @@ describe('Busca inteligente · pedido', () => {
   });
   test('sem filtros nem lista: pede um bom mix', () => {
     assert.match(montarPedido({ segmento: 'Pet shop', local: 'Santos' }), /sem preferência/);
+  });
+  test('o perfil só ORDENA a lista (nunca é motivo para trazer menos) e a quantidade pedida é folgada', () => {
+    const p = montarPedido({ ...dados, filtros: { instagram: 'com' } });
+    assert.match(p, /só para ordenar/);
+    assert.match(p, /tente chegar a 12 empresas/);
+    assert.match(montarPedido({ ...dados, filtros: { seguidores: { min: 1000, max: 10_000, semNumero: true } } }), /tente chegar a 15 empresas/, 'com faixa de seguidores pede mais, porque parte fica de fora');
+    assert.match(montarPedido({ ...dados, quantidade: 5 }), /tente chegar a 5 empresas/);
+  });
+  test('"carregar mais" (rodada > 1) manda explorar outros bairros; a 1ª rodada não fala em rodada', () => {
+    assert.ok(!/Rodada/.test(montarPedido(dados)));
+    assert.match(montarPedido({ ...dados, rodada: 2 }), /Rodada 2: explore bairros e zonas diferentes/);
+  });
+  test('nova tentativa (ampliar) avisa que a anterior veio vazia e manda abrir a pesquisa', () => {
+    assert.match(montarPedido({ ...dados, ampliar: true }), /não trouxe nenhuma empresa aproveitável/);
+    assert.ok(!/não trouxe nenhuma/.test(montarPedido(dados)));
+  });
+  test('o roteiro de pesquisa manda usar o Instagram e os diretórios e ler telefone e seguidores', async () => {
+    const { c, chamadas } = cliente([msg()]);
+    await c.buscar(dados);
+    const sistema = chamadas[0].system;
+    assert.match(sistema, /site:instagram\.com/);
+    assert.match(sistema, /Guia Mais/);
+    assert.match(sistema, /1,6 mil seguidores/);
+    assert.match(sistema, /Devolver lista vazia ou curta por causa do perfil é erro/);
+    assert.equal(chamadas[0].max_tokens, 32_000);
   });
 });
 
@@ -143,6 +168,38 @@ describe('Busca inteligente · chamada ao Claude', () => {
       const { c } = cliente([erro]);
       await assert.rejects(c.buscar(dados), (e) => e instanceof ErroIa && e.tipo === tipo && !/credit balance|socket/.test(e.message), tipo);
     }
+  });
+});
+
+describe('Busca inteligente · resposta cortada ou torta', () => {
+  const texto = (t, extra = {}) => msg({ content: [{ type: 'text', text: t }], ...extra });
+  const empresa = (n) => `{"nome":"Empresa ${n}","observacao":"tem } e \\" aspas","fontes":["https://exemplo.com.br/${n}"]}`;
+
+  test('resposta cortada no meio (limite de tamanho): aproveita as empresas que chegaram inteiras', async () => {
+    const cortada = `{"empresas":[${empresa(1)},${empresa(2)},{"nome":"Empresa 3","fon`;
+    const { c } = cliente([texto(cortada, { stop_reason: 'max_tokens' })]);
+    const r = await c.buscar(dados);
+    assert.deepEqual(r.itens.map((i) => i.nome), ['Empresa 1', 'Empresa 2']);
+    assert.equal(r.parcial, true);
+    assert.equal(r.itens[0].observacao.includes('}'), true, 'chave e aspas dentro do texto não confundem a leitura');
+  });
+  test('JSON inteiro continua inteiro (parcial: false) e conta os itens malformados', async () => {
+    const { c } = cliente([texto(`{"empresas":[${empresa(1)},{"nome":""},{"semNome":true}]}`)]);
+    const r = await c.buscar(dados);
+    assert.equal(r.parcial, false);
+    assert.equal(r.itens.length, 1);
+    assert.equal(r.malformadas, 2);
+  });
+  test('extrairEmpresas: texto em volta, nada de lista e lista vazia', () => {
+    assert.deepEqual(extrairEmpresas('Aqui: {"empresas":[{"nome":"A"},{"nome":"B"}]} fim').itens.map((i) => i.nome), ['A', 'B']);
+    assert.equal(extrairEmpresas('sem lista nenhuma'), null);
+    assert.equal(extrairEmpresas('{"empresas":['), null);
+    assert.equal(extrairEmpresas(undefined), null);
+    assert.deepEqual(extrairEmpresas('{"empresas":[]}'), { itens: [], parcial: false });
+  });
+  test('sem nenhuma empresa aproveitável na resposta cortada → erro "resposta"', async () => {
+    const { c } = cliente([texto('{"empresas":[{"nome":"Empresa 1","fon', { stop_reason: 'max_tokens' })]);
+    await assert.rejects(c.buscar(dados), (e) => e.tipo === 'resposta');
   });
 });
 

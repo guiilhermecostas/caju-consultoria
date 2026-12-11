@@ -12,8 +12,8 @@ export const FILTROS_SDR = [
 ];
 
 export const SEGUIDORES_MAX = 1_000_000_000;
-/** Faixa de seguidores vazia = sem restrição. `semNumero`: incluir quem tem Instagram mas a pesquisa não achou o número. */
-export const faixaPadrao = () => ({ min: null, max: null, semNumero: false });
+/** Faixa de seguidores vazia = sem restrição. `semNumero` (ligado por padrão): incluir quem tem Instagram mas a pesquisa não achou o número de seguidores (a maioria dos perfis não mostra o número nos resultados da busca). */
+export const faixaPadrao = () => ({ min: null, max: null, semNumero: true });
 export const filtrosPadrao = () => ({ ...Object.fromEntries(FILTROS_SDR.map((f) => [f.chave, 'qualquer'])), seguidores: faixaPadrao() });
 
 /**

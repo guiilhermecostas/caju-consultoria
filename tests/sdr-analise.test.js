@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { FILTROS_SDR, formatarCnpj, normalizarCnpj, descreverFaixa, faixaPadrao, filtrosPadrao, formatarSeguidores, lerSeguidores, passaFiltros } from '../shared/sdr.js';
-import { analisarSite, analisarTelefone, aplicarContatosDoSite, cnpjDoHtml, contatosDoHtml, montarEmpresaIa, nomesCompativeis, numeroWhatsapp } from '../server/services/sdr-analise.js';
+import { analisarSite, analisarTelefone, aplicarContatosDoSite, cnpjDoHtml, contatosDoHtml, montarEmpresaIa, nomesCompativeis, numeroWhatsapp, telefoneDoHtml } from '../server/services/sdr-analise.js';
 
 describe('analisarSite (campo "site" do Google)', () => {
   test('site próprio, com e sem www', () => {
@@ -50,11 +50,39 @@ describe('telefone e WhatsApp', () => {
   });
 });
 
+describe('telefoneDoHtml', () => {
+  test('link tel:, número rotulado e número formatado; só entra o que dá para ligar', () => {
+    assert.equal(telefoneDoHtml('<a href="tel:+55 (11) 3333-4444">ligue</a>'), '551133334444');
+    assert.equal(telefoneDoHtml('<a href="tel:%2B5511999998888">x</a>'), '5511999998888');
+    assert.equal(telefoneDoHtml('<footer><p>WhatsApp: (21) 98888-7777</p></footer>'), '5521988887777');
+    assert.equal(telefoneDoHtml('<p>Fale conosco (31) 3222-1100</p>'), '553132221100');
+  });
+  test('lixo não vira telefone (DDD inexistente, 0800, CEP, número curto, tel: malformado)', () => {
+    for (const h of ['<p>(00) 1234-5678</p>', '<a href="tel:0800 123 4567">x</a>', '<p>CEP 01310-100 e CNPJ 12.345.678/0001-95</p>', '<a href="tel:12345">x</a>', '<a href="tel:%E0%A4%A">x</a>', '', undefined]) {
+      assert.equal(telefoneDoHtml(h), null, String(h));
+    }
+  });
+  test('o telefone do site só completa: não troca o que a IA já achou, e celular vira WhatsApp provável', () => {
+    const base = () => ({ telefone: null, whatsapp: { tem: false, nivel: 'nenhum' }, instagram: { tem: false } });
+    const a = base();
+    aplicarContatosDoSite(a, { telefone: '5511999998888' });
+    assert.deepEqual(a.telefone, { texto: '(11) 99999-8888', digitos: '5511999998888', celular: true });
+    assert.deepEqual(a.whatsapp, { tem: true, nivel: 'provavel', link: 'https://wa.me/5511999998888', fonte: 'telefone' });
+    const b = { ...base(), telefone: { texto: '(11) 3000-0000', digitos: '551130000000', celular: false } };
+    aplicarContatosDoSite(b, { telefone: '5511999998888' });
+    assert.equal(b.telefone.texto, '(11) 3000-0000');
+    const c = base();
+    aplicarContatosDoSite(c, { telefone: '551133334444' });
+    assert.equal(c.telefone.celular, false);
+    assert.equal(c.whatsapp.nivel, 'nenhum', 'fixo não vira WhatsApp');
+  });
+});
+
 describe('contatosDoHtml', () => {
   test('acha Instagram e WhatsApp em links, ignora posts e páginas genéricas', () => {
     const html = `<a href="https://www.instagram.com/p/XYZ/">post</a><a href="https://instagram.com/studio.lucia">ig</a>
       <a href="https://wa.me/5511988887777?text=Ol%C3%A1">wa</a>`;
-    assert.deepEqual(contatosDoHtml(html), { instagram: 'studio.lucia', whatsapp: '5511988887777', cnpj: null });
+    assert.deepEqual(contatosDoHtml(html), { instagram: 'studio.lucia', whatsapp: '5511988887777', cnpj: null, telefone: null });
   });
   test('formatos de WhatsApp: api.whatsapp.com, web.whatsapp.com, esquema whatsapp://', () => {
     assert.equal(contatosDoHtml('<a href="https://api.whatsapp.com/send?phone=5511988887777&text=oi">').whatsapp, '5511988887777');
@@ -62,8 +90,8 @@ describe('contatosDoHtml', () => {
     assert.equal(contatosDoHtml('<a href="whatsapp://send?phone=+5511988887777">').whatsapp, '5511988887777');
   });
   test('grupo de WhatsApp e página sem nada → nulos', () => {
-    assert.deepEqual(contatosDoHtml('<a href="https://chat.whatsapp.com/ABCDEFGH">grupo</a><p>sem contato</p>'), { instagram: null, whatsapp: null, cnpj: null });
-    assert.deepEqual(contatosDoHtml(undefined), { instagram: null, whatsapp: null, cnpj: null });
+    assert.deepEqual(contatosDoHtml('<a href="https://chat.whatsapp.com/ABCDEFGH">grupo</a><p>sem contato</p>'), { instagram: null, whatsapp: null, cnpj: null, telefone: null });
+    assert.deepEqual(contatosDoHtml(undefined), { instagram: null, whatsapp: null, cnpj: null, telefone: null });
   });
   test('nome de usuário malicioso não passa (só o formato do Instagram)', () => {
     assert.equal(contatosDoHtml('<a href="https://instagram.com/%3Cscript%3E">').instagram, null);
@@ -158,8 +186,13 @@ describe('seguidores: leitura, formatação e faixa', () => {
   });
   test('quem não tem Instagram nunca passa numa faixa; Instagram sem número só com "incluir sem número"', () => {
     assert.ok(!passaFiltros({ instagram: { tem: false }, site: {}, whatsapp: {} }, filtros({ min: 1, semNumero: true })));
-    assert.ok(!passaFiltros(com(null), filtros({ min: 1_000 })));
+    assert.ok(!passaFiltros(com(null), filtros({ min: 1_000, semNumero: false })));
     assert.ok(passaFiltros(com(null), filtros({ min: 1_000, semNumero: true })));
+  });
+  test('por padrão quem tem Instagram sem número de seguidores AINDA aparece (a busca nem sempre acha o número)', () => {
+    assert.equal(faixaPadrao().semNumero, true);
+    assert.ok(passaFiltros(com(null), filtros({ min: 1_000, max: 10_000 })));
+    assert.ok(!passaFiltros(com(500), filtros({ min: 1_000, max: 10_000 })), 'número conhecido fora da faixa continua fora');
   });
   test('combina com os outros filtros (Instagram COM + faixa + site SEM)', () => {
     const f = { ...filtros({ min: 1000, max: 9000 }), instagram: 'com', site: 'sem' };

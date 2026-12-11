@@ -10,6 +10,7 @@ import { criarCrm } from './crm.js';
 import { $, $$, copiar, el } from './dom.js';
 import { criarEquipe } from './equipe.js';
 import { criarMetas } from './metas.js';
+import { criarLigacao } from './ligacao.js';
 import { criarFaixaMetas } from './metas-faixa.js';
 import { criarRastro } from './rastro.js';
 import { criarSdr } from './sdr.js';
@@ -130,6 +131,7 @@ const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NA
 let areas = {}; // crm, suporte, metas, equipe, atividade: criadas a cada login (dependem de quem entrou)
 let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
 const rastro = criarRastro({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')) }); // contador de atividade: só liga para quem não é o dono
+const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte → Ligar); sobrevive à troca de aba
 let confirmadas = []; // próximas + passadas confirmadas (alimenta calendário, "dia" e "hoje")
 let hojeChave = chaveDia(new Date());
 let mesVisto = { ano: Number(hojeChave.slice(0, 4)), mes: Number(hojeChave.slice(5, 7)) - 1 };
@@ -145,6 +147,7 @@ const secaoDoHash = () => {
 };
 
 function pararAreas() {
+  ligacao.encerrar(); // sair, sessão vencida ou outra pessoa entrando: a ligação em andamento é derrubada
   for (const a of Object.values(areas)) a.fechar?.();
   faixaMetas?.parar();
 }
@@ -156,7 +159,7 @@ function montarAreas() {
   faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
   areas = {
     crm: criarCrm({ ...base, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
-    suporte: criarSuporte({ ...base, raiz: $('[data-conteudo=suporte]') }),
+    suporte: criarSuporte({ ...base, ligacao, raiz: $('[data-conteudo=suporte]') }),
     metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),
     equipe: criarEquipe({ ...base, raiz: $('[data-conteudo=equipe]') }),
     atividade: criarAtividade({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=atividade]') }),

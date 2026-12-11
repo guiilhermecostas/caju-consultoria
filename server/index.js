@@ -21,7 +21,7 @@ if (mailer.nome === 'console') console.warn('[aviso] RESEND_API_KEY ausente: e-m
 const app = criarApp({ config, repo, mailer, pastaSite: config.producao || process.env.SERVIR_SITE === '1' ? config.pastaSite : null });
 
 const servidor = app.listen(config.porta, config.producao ? '0.0.0.0' : '127.0.0.1', () => {
-  console.info(`Caju API em http://127.0.0.1:${config.porta} (${config.producao ? 'produção' : 'desenvolvimento'} · banco: ${repo.nome} · e-mail: ${mailer.nome})`);
+  console.info(`Caju API em http://127.0.0.1:${config.porta} (${config.producao ? 'produção' : 'desenvolvimento'} · banco: ${repo.nome} · e-mail: ${mailer.nome} · ligações: ${config.twilio ? 'Twilio' : 'desativadas'})`);
 });
 
 const salas = ligarWebSocket({ servidor, config, ...app.locals.servicos });

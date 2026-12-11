@@ -1,0 +1,34 @@
+/* Painel flutuante da ligação: fica sobre qualquer aba, no canto (no celular, logo acima da barra de áreas). */
+.adm-lig { position: fixed; z-index: 40; right: max(16px, env(safe-area-inset-right)); bottom: 20px; width: min(360px, calc(100vw - 32px)); display: grid; gap: 10px; padding: 16px 18px 18px; border: 1.5px solid var(--ink); border-radius: 22px; background: #fff; box-shadow: 5px 5px 0 var(--ink); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; }
+.adm-lig:focus { outline: none; }
+.adm-lig:focus-visible { outline: 3px solid var(--azul); outline-offset: 3px; }
+.adm-lig__quem { display: grid; min-width: 0; }
+.adm-lig__nome, .adm-lig__numero { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-lig__nome { font: 800 19px var(--display); letter-spacing: -0.02em; }
+.adm-lig__estado { font-weight: 700; color: var(--muted); }
+.adm-lig[data-fase='em-ligacao'] .adm-lig__estado { color: #0d5a2c; }
+.adm-lig[data-fase='em-ligacao'] .adm-lig__estado::before, .adm-lig[data-fase='chamando'] .adm-lig__estado::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: currentColor; animation: adm-lig-pulsa 1.3s ease-in-out infinite; }
+.adm-lig[data-fase='chamando'] .adm-lig__estado::before { background: var(--brand); }
+.adm-lig[data-fase='encerrada'] .adm-lig__estado { color: var(--ink); }
+.adm-lig[data-fase='erro'] .adm-lig__estado { color: var(--perigo); }
+.adm-lig__tempo { font: 800 34px / 1 var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.adm-lig__erro:empty { display: none; }
+.adm-lig__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-lig__acoes .adm-btn { flex: 1 1 auto; min-height: 48px; }
+.adm-lig__resultado { display: grid; gap: 10px; }
+.adm-lig__resumo:empty { display: none; }
+/* Com o painel da ligação aberto, os avisos sobem para o topo: não cobrem os botões dele. */
+body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--topo-h, 73px) + 10px); }
+.adm-lig__pergunta { font-weight: 700; }
+.adm-lig__ops { display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-lig__op { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--bg); font-weight: 600; font-size: 14.5px; }
+.adm-lig__op:hover { border-color: var(--ink); }
+.adm-lig__op[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.adm-lig__nota { min-height: 64px; }
+
+@keyframes adm-lig-pulsa { 50% { opacity: 0.3; transform: scale(0.8); } }
+@media (prefers-reduced-motion: reduce) { .adm-lig__estado::before { animation: none !important; } }
+
+@media (max-width: 860px) {
+  .adm-lig { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; bottom: calc(86px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 110px - env(safe-area-inset-bottom)); }
+}

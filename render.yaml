@@ -27,3 +27,10 @@ services:
       - { key: CLOUDFLARE_TURN_KEY_ID, sync: false }
       - { key: CLOUDFLARE_TURN_API_TOKEN, sync: false }
       - { key: ANTHROPIC_API_KEY, sync: false }
+      # Ligações (Twilio): ver .env.example. Preencha as 6 juntas no painel do Render (ou nenhuma).
+      - { key: TWILIO_ACCOUNT_SID, sync: false }
+      - { key: TWILIO_API_KEY_SID, sync: false }
+      - { key: TWILIO_API_KEY_SECRET, sync: false }
+      - { key: TWILIO_TWIML_APP_SID, sync: false }
+      - { key: TWILIO_AUTH_TOKEN, sync: false }
+      - { key: TWILIO_NUMERO, sync: false }

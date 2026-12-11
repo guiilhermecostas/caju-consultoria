@@ -110,6 +110,20 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     return mapa;
   }
 
+  /** Cliente do CRM que tem este telefone (WhatsApp ou fixo), comparando só os números. Usado pelas ligações do Suporte. */
+  async function leadPorTelefone(telefone) {
+    const chave = chaveZap(telefone);
+    if (!chave) return null;
+    const achado = (await repo.listarLeads()).find((l) => chaveZap(l.whatsapp) === chave || chaveZap(l.telefone) === chave);
+    return achado ? { id: achado.id, nome: achado.nome } : null;
+  }
+
+  /** Anotação no histórico do cliente feita por outro serviço (ligações). Cliente que sumiu: não faz nada. */
+  async function anotarPara(leadId, nomeDaPessoa, texto) {
+    const lead = leadId ? await repo.obterLead(leadId) : null;
+    if (lead) await anotar(lead, { nome: nomeDaPessoa }, texto);
+  }
+
   // ───────── base ─────────
   async function leadOuErro(id) {
     const l = await repo.obterLead(id);
@@ -549,7 +563,7 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     painel, detalhe, moverLead,
     criarLead: apagaCacheZap(criarLead), editarLead: apagaCacheZap(editarLead), removerLead: apagaCacheZap(removerLead),
     etiquetas, criarEtiqueta, editarEtiqueta: apagaCacheZap(editarEtiqueta), removerEtiqueta: apagaCacheZap(removerEtiqueta), definirEtiquetas: apagaCacheZap(definirEtiquetas),
-    etiquetasPorWhatsapp,
+    etiquetasPorWhatsapp, leadPorTelefone, anotarPara,
     comentar, removerComentario, anexar, baixar, removerArquivo,
     criarChecklist, renomearChecklist, removerChecklist, criarTarefa, editarTarefa, removerTarefa,
     registrarVenda, removerVenda, marcarParcela, resumo,

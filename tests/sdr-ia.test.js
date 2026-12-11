@@ -75,7 +75,7 @@ describe('SDR inteligente · busca', () => {
     const filtros = { instagram: 'com', site: 'sem', whatsapp: 'qualquer' };
     const r = await c.post('/api/admin/sdr/buscar', busca({ filtros, excluir: ['Velha'] }));
     assert.equal(r.status, 200);
-    assert.deepEqual(ia.pedidos.at(-1), { segmento: 'Barbearia', local: 'Pinheiros, São Paulo - SP', filtros, excluir: ['Velha'] });
+    assert.deepEqual(ia.pedidos.at(-1), { segmento: 'Barbearia', local: 'Pinheiros, São Paulo - SP', filtros, excluir: ['Velha'], rodada: 1 });
     assert.equal(r.json.fonte, 'ia');
     assert.deepEqual(r.json.uso, { hoje: 1, limite: 40 });
     assert.ok(!JSON.stringify(r.json).includes(CHAVE) && !JSON.stringify([...r.headers]).includes(CHAVE), 'a chave jamais volta ao navegador');
@@ -386,6 +386,7 @@ describe('SDR inteligente · limite por minuto', () => {
     const t = await subir({ limites: { sdr: 2 }, configExtra: { ANTHROPIC_API_KEY: CHAVE }, sdrDeps: { clienteIa: ia, baixarHtml: async () => ({ status: 200, html: '' }) } });
     try {
       const a = await loginAdmin(t);
+      ia.respostas.push(resposta([item('A')]), resposta([item('B')]));
       assert.equal((await a.post('/api/admin/sdr/buscar', busca())).status, 200);
       assert.equal((await a.post('/api/admin/sdr/buscar', busca())).status, 200);
       assert.equal((await a.post('/api/admin/sdr/buscar', busca())).status, 429);
@@ -393,5 +394,102 @@ describe('SDR inteligente · limite por minuto', () => {
     } finally {
       await t.fechar();
     }
+  });
+});
+
+describe('SDR inteligente · lista nunca vazia à toa (diagnóstico, nova tentativa, evidência, telefone)', () => {
+  let s;
+  let ia;
+  let c;
+  const paginas = {
+    'https://www.comtel.com.br/': '<a href="tel:+551133334444">ligue</a><a href="https://instagram.com/com.tel">ig</a>',
+    'https://www.zap.com.br/': '<footer>WhatsApp: (11) 98888-7777</footer>',
+  };
+  before(async () => {
+    ia = iaFalsa();
+    s = await subir({
+      configExtra: { ANTHROPIC_API_KEY: CHAVE, SDR_IA_BUSCAS_POR_DIA: '40' },
+      sdrDeps: { clienteIa: ia, baixarHtml: async (url) => ({ status: 200, html: paginas[url] ?? '' }) },
+    });
+    c = await loginAdmin(s);
+  });
+  after(() => s.fechar());
+  const vazia = () => ({ itens: [], urls: new Set(), uso: { entrada: 10, saida: 5, pesquisas: 1 }, malformadas: 0, parcial: false });
+
+  test('a resposta traz o diagnóstico (encontradas, aceitas por fonte, descartadas) e a rodada vai ao Claude', async () => {
+    ia.respostas.push({ ...resposta([item('Real'), item('Inventada', { fontes: ['https://nunca-vista.com/x'] })], ['fonte.com/Real']), malformadas: 3 });
+    const antes = ia.pedidos.length;
+    const { status, json } = await c.post('/api/admin/sdr/buscar', busca({ rodada: 2 }));
+    assert.equal(status, 200);
+    assert.equal(ia.pedidos.length, antes + 1, 'achou empresa: não precisa de segunda tentativa');
+    assert.equal(ia.pedidos.at(-1).rodada, 2);
+    assert.deepEqual(json.diagnostico, { encontradas: 2, malformadas: 3, semFonte: 1, repetidas: 0, tentativas: 1, ampliada: false });
+    assert.equal(json.podeContinuar, true);
+  });
+
+  test('a primeira tentativa vazia dispara UMA segunda, sem perfil, mais aberta; as duas contam no limite diário', async () => {
+    ia.respostas.push(vazia(), resposta([item('Achada')]));
+    const antes = ia.pedidos.length;
+    const uso0 = (await c.get('/api/admin/sdr/estado')).json.ia.uso.hoje;
+    const filtros = { instagram: 'com', site: 'sem', whatsapp: 'com', seguidores: { min: 1000, max: 10_000, semNumero: true } };
+    const { status, json } = await c.post('/api/admin/sdr/buscar', busca({ filtros }));
+    assert.equal(status, 200);
+    assert.deepEqual(json.empresas.map((e) => e.nome), ['Achada']);
+    const [p1, p2] = ia.pedidos.slice(antes);
+    assert.deepEqual(p1.filtros, filtros);
+    assert.deepEqual(p2.filtros, {}, 'a segunda tentativa não restringe por perfil');
+    assert.equal(p2.ampliar, true);
+    assert.equal(json.diagnostico.ampliada, true);
+    assert.equal(json.diagnostico.tentativas, 2);
+    assert.equal(json.uso.hoje, uso0 + 2, 'cada chamada ao Claude custa dinheiro e conta no teto');
+  });
+
+  test('duas tentativas vazias: devolve lista vazia (200) com diagnóstico e sem "carregar mais"', async () => {
+    ia.respostas.push(vazia(), vazia());
+    const { status, json } = await c.post('/api/admin/sdr/buscar', busca());
+    assert.equal(status, 200);
+    assert.deepEqual(json.empresas, []);
+    assert.equal(json.podeContinuar, false);
+    assert.equal(json.diagnostico.tentativas, 2);
+  });
+
+  test('se a segunda tentativa falha (erro do provedor), o erro real chega à tela e a cota dela é devolvida', async () => {
+    ia.respostas.push(vazia(), new ErroIa(402, 'credito', 'sem saldo'));
+    const uso0 = (await c.get('/api/admin/sdr/estado')).json.ia.uso.hoje;
+    const r = await c.post('/api/admin/sdr/buscar', busca());
+    assert.equal(r.status, 502);
+    assert.equal(r.json.codigo, 'IA_SEM_CREDITO');
+    assert.equal((await c.get('/api/admin/sdr/estado')).json.ia.uso.hoje, uso0 + 1, 'só a 1ª chamada foi cobrada');
+  });
+
+  test('o próprio perfil de Instagram visto na busca prova que a empresa existe, mesmo sem fonte citada', async () => {
+    ia.respostas.push(resposta(
+      [item('Barbearia Sem Fonte', { fontes: ['https://nunca-vista.com/y'], instagram: '@barbearia.semfonte', seguidores: 2500 }), item('Chute', { fontes: ['https://nunca-vista.com/z'], instagram: '@chute.inventado' })],
+      ['https://www.instagram.com/barbearia.semfonte/'],
+    ));
+    const { json } = await c.post('/api/admin/sdr/buscar', busca());
+    assert.deepEqual(json.empresas.map((e) => e.nome), ['Barbearia Sem Fonte']);
+    assert.equal(json.empresas[0].instagram.seguidores, 2500);
+    assert.equal(json.diagnostico.semFonte, 1);
+  });
+
+  test('telefone que a IA não achou é lido do site da empresa (e vira WhatsApp provável se for celular)', async () => {
+    ia.respostas.push(resposta([
+      item('Com Tel', { site: 'https://www.comtel.com.br/' }),
+      item('Zap', { site: 'https://www.zap.com.br/' }),
+      item('Tem Tel', { site: 'https://www.comtel.com.br/loja', telefone: '(11) 3000-0000' }),
+    ]));
+    const { json } = await c.post('/api/admin/sdr/buscar', busca());
+    const por = Object.fromEntries(json.empresas.map((e) => [e.nome, e]));
+    assert.equal(por['Com Tel'].telefone.digitos, '551133334444');
+    assert.equal(por['Com Tel'].whatsapp.nivel, 'nenhum', 'fixo não vira WhatsApp');
+    assert.equal(por['Com Tel'].instagram.usuario, 'com.tel');
+    assert.equal(por['Zap'].telefone.digitos, '5511988887777');
+    assert.equal(por['Zap'].whatsapp.nivel, 'provavel');
+    assert.equal(por['Tem Tel'].telefone.texto, '(11) 3000-0000', 'o que a IA achou não é trocado');
+  });
+
+  test('rodada inválida (0, 6, texto, quebrada) → 422', async () => {
+    for (const rodada of [0, 6, '2', 1.5, -1]) assert.equal((await c.post('/api/admin/sdr/buscar', busca({ rodada }))).status, 422, String(rodada));
   });
 });

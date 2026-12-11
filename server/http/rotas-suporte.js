@@ -1,11 +1,12 @@
 import { Router } from 'express';
-import { esquemaChatId, esquemaEnviarMensagem, validar } from '../lib/validacao.js';
+import { ErroHttp } from '../lib/erros.js';
+import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
 import { chaveZap } from '../../shared/zap.js';
 import { MIN, exigirGestor, limitar } from './middleware.js';
 
 // Aba Suporte (WhatsApp conectado). Já dentro do roteador do admin: exige sessão E acesso à área "suporte".
 // Conectar e desconectar o número são ações do time todo, então ficam com quem tem acesso total.
-export function rotasSuporte({ whatsapp, crm, limites }) {
+export function rotasSuporte({ whatsapp, crm, ligacoes, limites }) {
   const r = Router();
 
   r.get('/estado', (req, res) => res.json(whatsapp.estado()));
@@ -28,6 +29,22 @@ export function rotasSuporte({ whatsapp, crm, limites }) {
     const id = validar(esquemaChatId, req.params.id);
     const { texto } = validar(esquemaEnviarMensagem, req.body);
     res.status(201).json(await whatsapp.enviar(id, texto));
+  });
+
+  // Ligar para o cliente da conversa. O número vem da conversa NO SERVIDOR (o navegador só diz qual conversa).
+  r.post('/ligacoes', limitar(MIN, limites.ligacoes, 'Muitas ligações em pouco tempo. Aguarde um minuto.'), async (req, res) => {
+    const { conversa } = validar(esquemaLigar, req.body);
+    const c = whatsapp.conversa(conversa);
+    if (!c.numero) throw new ErroHttp(422, 'NUMERO_INVALIDO', 'Esta conversa não mostra o telefone do contato, então não dá para ligar por aqui.');
+    res.status(201).json(await ligacoes.preparar(req.admin, { numero: c.numero, nome: c.nome ?? '' }));
+  });
+  r.post('/ligacoes/:id/resultado', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
+    res.json(await ligacoes.registrarResultado(req.admin, validar(esquemaId, req.params.id), validar(esquemaResultadoLigacao, req.body)));
+  });
+  r.get('/ligacoes', async (req, res) => {
+    const { conversa } = validar(esquemaFiltroLigacoes, { conversa: req.query.conversa });
+    const c = whatsapp.conversa(conversa);
+    res.json({ configurado: ligacoes.configurado, ligacoes: c.numero ? await ligacoes.recentes(c.numero) : [] });
   });
 
   return r;

@@ -111,17 +111,13 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
    *  2) cada campo passa pelos formatos estritos (usuário de Instagram, número, URL http/https);
    *  3) o site próprio é aberto (com defesa SSRF) para confirmar/achar Instagram e WhatsApp lá dentro.
    */
-  async function buscarIa({ segmento, local, filtros, excluir = [], verificarSites: verificar }) {
-    if (!ia) throw new ErroHttp(503, 'IA_NAO_CONFIGURADA', 'A busca inteligente ainda não está ativa: falta a chave do Claude (ANTHROPIC_API_KEY) no servidor.');
-    usoIa(); // vira o dia, se for o caso
+  /** Uma chamada ao Claude, já contada no teto diário e na fila de simultâneas. Falha antes de cobrar devolve a cota. */
+  async function chamarIa(pedido) {
     if (contagemIa.n >= iaBuscasPorDia) throw new ErroHttp(429, 'SDR_LIMITE_DIARIO', `Você chegou ao limite de ${iaBuscasPorDia} buscas inteligentes de hoje (protege o custo). Volte amanhã ou aumente SDR_IA_BUSCAS_POR_DIA.`);
-    if (iaEmAndamento >= IA_SIMULTANEAS) throw new ErroHttp(429, 'IA_OCUPADA', 'Já há buscas inteligentes em andamento. Aguarde terminarem e tente de novo.');
     contagemIa.n += 1;
     iaEmAndamento += 1;
-
-    let r;
     try {
-      r = await ia.buscar({ segmento, local, filtros, excluir });
+      return await ia.buscar(pedido);
     } catch (e) {
       if (e instanceof ErroIa && (e.tipo === 'rede' || e.tipo === 'servidor' || e.tipo === 'autenticacao' || e.tipo === 'credito')) contagemIa.n -= 1; // nada foi cobrado
       log.error(`[sdr] falha na busca inteligente (${e.tipo ?? 'erro'} ${e.status ?? ''})`); // sem texto da busca, sem chave
@@ -129,24 +125,75 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
     } finally {
       iaEmAndamento -= 1;
     }
+  }
 
+  /**
+   * Evidência de que a empresa existe: alguma fonte citada OU o próprio perfil de Instagram OU o próprio site
+   * apareceu de verdade nos resultados da busca na web (a IA não consegue "inventar" uma URL que a busca não retornou).
+   */
+  const temEvidencia = (item, empresa, urls) => [...item.fontes, empresa.instagram.url, empresa.site.url].some((u) => typeof u === 'string' && urls.has(chaveUrl(u)));
+
+  /** Filtra o que a IA devolveu: descarta o que não tem evidência e o que repete; conta cada motivo para a tela explicar. */
+  function aceitar(r, excluir, diag, empresas, candidatos) {
     const vistos = new Set(excluir.map((n) => n.toLowerCase()));
-    const empresas = [];
-    const candidatos = new Map(); // id → { site, ia }: CNPJs a conferir na Receita
+    diag.encontradas += r.itens.length;
+    diag.malformadas += r.malformadas ?? 0;
     for (const item of r.itens) {
-      if (!item.fontes.some((f) => r.urls.has(chaveUrl(f)))) continue; // sem fonte real na busca → descartada
       const e = montarEmpresaIa(item, { urlVista: (u) => r.urls.has(chaveUrl(u)) });
-      if (vistos.has(e.nome.toLowerCase()) || empresas.some((x) => x.id === e.id)) continue;
+      if (!temEvidencia(item, e, r.urls)) {
+        diag.semFonte += 1; // sem evidência na busca → descartada
+        continue;
+      }
+      if (vistos.has(e.nome.toLowerCase()) || empresas.some((x) => x.id === e.id)) {
+        diag.repetidas += 1;
+        continue;
+      }
       empresas.push(e);
       candidatos.set(e.id, { ia: cnpjDaIa(item) });
     }
+  }
+
+  /**
+   * Busca inteligente. Defesas contra o que a IA escreve:
+   *  1) só vale empresa com evidência que a própria busca na web de fato retornou (corta empresa inventada);
+   *  2) cada campo passa pelos formatos estritos (usuário de Instagram, número, URL http/https);
+   *  3) o site próprio é aberto (com defesa SSRF) para confirmar/achar Instagram, WhatsApp e telefone lá dentro.
+   * Se a primeira tentativa não rende nenhuma empresa, tenta uma vez mais com o pedido mais aberto (sem perfil desejado).
+   */
+  async function buscarIa({ segmento, local, filtros, excluir = [], rodada = 1, verificarSites: verificar }) {
+    if (!ia) throw new ErroHttp(503, 'IA_NAO_CONFIGURADA', 'A busca inteligente ainda não está ativa: falta a chave do Claude (ANTHROPIC_API_KEY) no servidor.');
+    usoIa(); // vira o dia, se for o caso
+    if (contagemIa.n >= iaBuscasPorDia) throw new ErroHttp(429, 'SDR_LIMITE_DIARIO', `Você chegou ao limite de ${iaBuscasPorDia} buscas inteligentes de hoje (protege o custo). Volte amanhã ou aumente SDR_IA_BUSCAS_POR_DIA.`);
+    if (iaEmAndamento >= IA_SIMULTANEAS) throw new ErroHttp(429, 'IA_OCUPADA', 'Já há buscas inteligentes em andamento. Aguarde terminarem e tente de novo.');
+
+    const diag = { encontradas: 0, malformadas: 0, semFonte: 0, repetidas: 0, tentativas: 1, ampliada: false };
+    const empresas = [];
+    const candidatos = new Map(); // id → { site, ia }: CNPJs a conferir na Receita
+    const uso = { entrada: 0, saida: 0, pesquisas: 0 };
+    const somarUso = (u) => {
+      for (const k of Object.keys(uso)) uso[k] += u?.[k] ?? 0;
+    };
+
+    const r = await chamarIa({ segmento, local, filtros, excluir, rodada });
+    somarUso(r.uso);
+    aceitar(r, excluir, diag, empresas, candidatos);
+
+    if (!empresas.length && contagemIa.n < iaBuscasPorDia) {
+      // Nada aproveitável: tenta de novo, sem preferência de perfil, avisando que a lista não pode vir vazia.
+      diag.tentativas = 2;
+      diag.ampliada = true;
+      const r2 = await chamarIa({ segmento, local, filtros: {}, excluir, rodada, ampliar: true });
+      somarUso(r2.uso);
+      aceitar(r2, excluir, diag, empresas, candidatos);
+    }
+
     const cnpjsDosSites = new Map();
     if (verificar) await verificarSites(empresas, cnpjsDosSites);
     else for (const e of empresas) if (e.verificacao === 'pendente') e.verificacao = 'parcial';
     for (const [id, c] of cnpjsDosSites) candidatos.get(id).site = c;
     await enriquecerRegistros(empresas, candidatos);
-    log.info?.(`[sdr] busca inteligente: ${empresas.length}/${r.itens.length} empresas com fonte · ${r.uso.entrada}+${r.uso.saida} tokens · ${r.uso.pesquisas} pesquisas`);
-    return { fonte: 'ia', empresas, proximaPagina: null, podeContinuar: empresas.length > 0, uso: usoIa() };
+    log.info?.(`[sdr] busca inteligente: ${empresas.length}/${diag.encontradas} empresas aceitas (${diag.semFonte} sem fonte, ${diag.malformadas} malformadas, ${diag.tentativas} tentativa(s)) · ${uso.entrada}+${uso.saida} tokens · ${uso.pesquisas} pesquisas`);
+    return { fonte: 'ia', empresas, proximaPagina: null, podeContinuar: empresas.length > 0, diagnostico: diag, uso: usoIa() };
   }
 
   return { estado, buscar: buscarIa };

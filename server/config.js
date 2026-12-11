@@ -41,6 +41,13 @@ export function carregarConfig(env = process.env) {
   const porta = Number(ler('PORT') || 8787);
   if (!Number.isInteger(porta) || porta < 1 || porta > 65535) throw new Error('PORT inválida.');
 
+  // Ligações pelo painel (Twilio). Tudo ou nada: com só parte das chaves, a subida falha dizendo o que falta.
+  const twilioNomes = ['TWILIO_ACCOUNT_SID', 'TWILIO_API_KEY_SID', 'TWILIO_API_KEY_SECRET', 'TWILIO_TWIML_APP_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_NUMERO'];
+  const twilioPreenchidas = twilioNomes.filter((n) => ler(n));
+  if (twilioPreenchidas.length && twilioPreenchidas.length < twilioNomes.length) throw new Error(`Ligações: faltam ${twilioNomes.filter((n) => !ler(n)).join(', ')} (preencha todas ou nenhuma das variáveis TWILIO_*).`);
+  const formatoTwilio = [['TWILIO_ACCOUNT_SID', /^AC[a-f0-9]{32}$/i], ['TWILIO_API_KEY_SID', /^SK[a-f0-9]{32}$/i], ['TWILIO_TWIML_APP_SID', /^AP[a-f0-9]{32}$/i], ['TWILIO_NUMERO', /^\+[1-9]\d{7,14}$/]];
+  if (twilioPreenchidas.length) for (const [nome, regra] of formatoTwilio) if (!regra.test(ler(nome))) throw new Error(`${nome} em formato inválido.`);
+
   return Object.freeze({
     producao,
     porta,
@@ -90,6 +97,18 @@ export function carregarConfig(env = process.env) {
       maxConversas: 100,
       maxMensagens: 200,
     },
+    // Ligar para clientes pelo navegador (aba Suporte). O segredo da chave e o token de autenticação só existem aqui, no servidor.
+    twilio: twilioPreenchidas.length
+      ? {
+          accountSid: ler('TWILIO_ACCOUNT_SID'),
+          apiKeySid: ler('TWILIO_API_KEY_SID'),
+          apiKeySecret: ler('TWILIO_API_KEY_SECRET'), // assina o token de acesso que o navegador usa para discar
+          appSid: ler('TWILIO_TWIML_APP_SID'), // o app aponta para /api/twilio/voz
+          authToken: ler('TWILIO_AUTH_TOKEN'), // só confere a assinatura dos avisos que a Twilio manda ao servidor
+          numero: ler('TWILIO_NUMERO'), // o número que o cliente vê tocando
+          porDia: inteiro(ler('TWILIO_LIGACOES_POR_DIA') || '100', 'TWILIO_LIGACOES_POR_DIA', 1, 5000),
+        }
+      : null,
     // Conexão direta com o Postgres (usuário limitado caju_app). Ex.: postgresql://caju_app.REF:SENHA@aws-2-us-east-1.pooler.supabase.com:6543/postgres
     databaseUrl: obrigatorioEmProducao('DATABASE_URL'),
     databaseSsl: ler('DATABASE_SSL') !== 'off',

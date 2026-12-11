@@ -10,6 +10,7 @@ const CAMPOS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
 // Colunas que o servidor pode gravar num lead (lista fechada: o Postgres usa a mesma, nunca nomes vindos do cliente).
 export const CAMPOS_META_EDITAVEIS = ['titulo', 'descricao', 'responsavel_email', 'responsavel_nome', 'tipo', 'alvo', 'nicho', 'regiao', 'inicio', 'prazo', 'progresso_manual', 'cancelada_em'];
 export const CAMPOS_RETORNO_EDITAVEIS = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por'];
+export const CAMPOS_LIGACAO_EDITAVEIS = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
 export const CAMPOS_LEAD_EDITAVEIS = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
 const CAMPOS_LEAD_NOVO = ['chave', 'origem', ...CAMPOS_LEAD_EDITAVEIS];
 const LEAD_VAZIO = { categoria: null, endereco: null, whatsapp: null, telefone: null, instagram: null, seguidores: null, site: null, cnpj: null, razao_social: null, socios: [], google_status: null, origem: 'sdr', etapa: 'primeiro-contato', ordem: 0, sdr_email: null, closer_email: null, notas: '', abordado_em: null, historico: [] };
@@ -24,6 +25,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const leads = new Map(); // id → linha
   const comentarios = new Map(); // id → linha
   const retornos = new Map(); // id → linha
+  const ligacoes = new Map(); // id → linha (ligações pelo painel)
   const arquivos = new Map(); // id → linha (com `conteudo`)
   const etiquetas = new Map(); // id → linha
   const vinculos = new Map(); // leadId → Set de etiquetaId
@@ -302,6 +304,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     async removerLead(id) {
       for (const [k, c] of comentarios) if (c.lead_id === id) comentarios.delete(k); // mesmo efeito do "on delete cascade"
       for (const [k, r] of retornos) if (r.lead_id === id) retornos.delete(k);
+      for (const l of ligacoes.values()) if (l.lead_id === id) l.lead_id = null; // a ligação fica no registro, sem o cliente
       for (const [k, a] of arquivos) if (a.lead_id === id) arquivos.delete(k);
       vinculos.delete(id);
       for (const [k, v] of vendas) if (v.lead_id === id) vendas.delete(k);
@@ -539,6 +542,46 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
 
     async removerRetorno(id) {
       return retornos.delete(id);
+    },
+
+    // ───────── ligações pelo painel (Twilio) ─────────
+    async criarLigacao({ leadId = null, numero, nome = '', membroEmail, membroNome = '' }) {
+      const linha = { id: randomUUID(), lead_id: leadId && leads.has(leadId) ? leadId : null, numero, nome, membro_email: membroEmail, membro_nome: membroNome, status: 'preparada', call_sid: null, duracao_s: 0, resultado: null, nota: '', criado_em: new Date(agora()).toISOString(), iniciada_em: null, encerrada_em: null };
+      ligacoes.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async obterLigacao(id) {
+      const l = ligacoes.get(id);
+      return l ? structuredClone(l) : null;
+    },
+
+    /** Passa de "preparada" para "chamando" UMA vez só (atômico): devolve null se já foi usada ou não está mais preparada. */
+    async iniciarLigacao(id, { callSid, em }) {
+      const l = ligacoes.get(id);
+      if (!l || l.status !== 'preparada') return null;
+      Object.assign(l, { status: 'chamando', call_sid: callSid, iniciada_em: new Date(em).toISOString() });
+      return structuredClone(l);
+    },
+
+    async atualizarLigacao(id, campos) {
+      const l = ligacoes.get(id);
+      if (!l) return null;
+      const novos = structuredClone(pegar(campos, CAMPOS_LIGACAO_EDITAVEIS));
+      if (novos.encerrada_em) novos.encerrada_em = new Date(novos.encerrada_em).toISOString();
+      Object.assign(l, novos);
+      return structuredClone(l);
+    },
+
+    /** Mais recentes primeiro; `numero` filtra pelo telefone (E.164). */
+    async listarLigacoes({ numero = null, limite = 20 } = {}) {
+      const lista = [...ligacoes.values()].filter((l) => !numero || l.numero === numero).sort((a, b) => b.criado_em.localeCompare(a.criado_em));
+      return structuredClone(lista.slice(0, Math.min(limite, 200)));
+    },
+
+    async contarLigacoesDesde(desdeIso) {
+      const desde = new Date(desdeIso).toISOString();
+      return [...ligacoes.values()].filter((l) => l.criado_em >= desde).length;
     },
 
     /** Só os dados do arquivo; o conteúdo vem por obterArquivo. */

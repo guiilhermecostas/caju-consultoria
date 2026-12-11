@@ -9,6 +9,9 @@ const iso = (d) => new Date(d).toISOString();
 // Colunas que o servidor pode gravar num retorno (lista fechada, igual à do repositório em memória).
 const COLUNAS_RETORNO = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por'];
 const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? iso(r.feito_em) : null, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) });
+// Colunas que o servidor pode gravar numa ligação (lista fechada).
+const COLUNAS_LIGACAO = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
+const ligacao = (r) => (r ? { ...r, duracao_s: Number(r.duracao_s), criado_em: iso(r.criado_em), iniciada_em: r.iniciada_em ? iso(r.iniciada_em) : null, encerrada_em: r.encerrada_em ? iso(r.encerrada_em) : null } : null);
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
 const tempo = (v) => (v ? iso(v) : null);
@@ -569,6 +572,39 @@ export function criarRepoPostgres(db) {
 
     async removerRetorno(id) {
       return (await q('removerRetorno', 'delete from public.caju_crm_retornos where id = $1', [id])).rowCount > 0;
+    },
+
+    // ───────── ligações pelo painel (Twilio) ─────────
+    async criarLigacao({ leadId = null, numero, nome = '', membroEmail, membroNome = '' }) {
+      // lead_id desconhecido (cliente apagado no meio do caminho) vira "sem cliente", nunca erro.
+      const r = (await q('criarLigacao', 'insert into public.caju_ligacoes (lead_id, numero, nome, membro_email, membro_nome) values ((select id from public.caju_crm_leads where id = $1), $2, $3, $4, $5) returning *', [leadId, numero, nome, membroEmail, membroNome])).rows[0];
+      return ligacao(r);
+    },
+
+    async obterLigacao(id) {
+      return ligacao((await q('obterLigacao', 'select * from public.caju_ligacoes where id = $1', [id])).rows[0]);
+    },
+
+    /** Passa de "preparada" para "chamando" UMA vez só (atômico no banco): devolve null se já foi usada. */
+    async iniciarLigacao(id, { callSid, em }) {
+      return ligacao((await q('iniciarLigacao', `update public.caju_ligacoes set status = 'chamando', call_sid = $2, iniciada_em = $3 where id = $1 and status = 'preparada' returning *`, [id, callSid, new Date(em).toISOString()])).rows[0]);
+    },
+
+    async atualizarLigacao(id, campos) {
+      const chaves = COLUNAS_LIGACAO.filter((c) => c in campos);
+      if (!chaves.length) return this.obterLigacao(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const r = await q('atualizarLigacao', `update public.caju_ligacoes set ${sets} where id = $1 returning *`, [id, ...chaves.map((c) => (c === 'encerrada_em' && campos[c] ? new Date(campos[c]).toISOString() : campos[c]))]);
+      return ligacao(r.rows[0]);
+    },
+
+    async listarLigacoes({ numero = null, limite = 20 } = {}) {
+      const r = await q('listarLigacoes', 'select * from public.caju_ligacoes where ($1::text is null or numero = $1) order by criado_em desc limit $2', [numero, Math.min(limite, 200)]);
+      return r.rows.map(ligacao);
+    },
+
+    async contarLigacoesDesde(desdeIso) {
+      return (await q('contarLigacoesDesde', 'select count(*)::int as n from public.caju_ligacoes where criado_em >= $1', [new Date(desdeIso).toISOString()])).rows[0].n;
     },
 
     async listarArquivos(leadId) {

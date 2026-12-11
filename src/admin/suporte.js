@@ -2,9 +2,10 @@
 // O QR chega como grade de 0/1 e é desenhado num <canvas>; nome e texto das conversas vêm do WhatsApp (não confiável)
 // e entram no DOM só por textContent. A tela consulta o servidor de poucos em poucos segundos, e só enquanto está aberta.
 import { podeGerirEquipe } from '../../shared/acesso.js';
+import { STATUS_LIGACAO, formatarDuracao, numeroParaLigar, rotuloResultado } from '../../shared/ligacao.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, el } from './dom.js';
-import { avisar, chipEtiqueta, comTrava, confirmar, diaMes, hora, textoDoErro } from './ui.js';
+import { avisar, chipEtiqueta, comTrava, confirmar, dataHora, diaMes, hora, textoDoErro } from './ui.js';
 import './suporte.css';
 
 const MOTIVOS = {
@@ -38,7 +39,7 @@ function desenharQr(canvas, { tamanho, linhas }) {
   return true;
 }
 
-export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
+export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
   const gestor = podeGerirEquipe(usuario);
   let montado = false;
   let aberto = false;
@@ -48,6 +49,8 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
   let conversas = [];
   let selecionada = null;
   let ultimaVista = ''; // assinatura da conversa aberta: só redesenha quando muda
+  let conversaAberta = null; // dados da conversa que está na tela (para o botão "Ligar")
+  let ligacoesAtivas = null; // null = ainda não sabemos; false = o servidor ainda não tem a Twilio configurada
   const q = (s) => $(s, raiz);
 
   const falha = (err) => {
@@ -129,7 +132,12 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
               const v = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini adm-sup__voltar', type: 'button', textContent: '‹ Conversas' });
               v.addEventListener('click', () => selecionar(null));
               return v;
-            })(), el('div', { className: 'adm-sup__quem' }, el('strong'), el('span', { className: 'adm-pequeno' })), el('div', { className: 'adm-sup__etqs', 'aria-label': 'Etiquetas do cliente' })),
+            })(), el('div', { className: 'adm-sup__quem' }, el('strong'), el('span', { className: 'adm-pequeno' })), (() => {
+              const l = el('button', { className: 'adm-btn adm-btn--laranja adm-btn--mini adm-sup__ligar', type: 'button', textContent: 'Ligar', 'data-rastro': 'Ligar' });
+              l.dataset.supLigar = '';
+              l.addEventListener('click', ligarAgora);
+              return l;
+            })(), el('div', { className: 'adm-sup__etqs', 'aria-label': 'Etiquetas do cliente' }), el('details', { className: 'adm-sup__ligs', hidden: true }, el('summary'), el('ul', { className: 'adm-sup__ligs-lista' }))),
             el('div', { className: 'adm-sup__msgs', tabIndex: 0, role: 'log', 'aria-live': 'polite', 'aria-label': 'Mensagens' }),
             (() => {
               const area = el('textarea', { className: 'adm-area adm-sup__texto-envio', rows: 2, maxLength: 4000, placeholder: 'Escreva a resposta…', 'aria-label': 'Mensagem' });
@@ -229,8 +237,48 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
     const painel = q('.adm-sup__painel');
     painel.dataset.aberta = id ? 'sim' : 'nao';
     q('.adm-sup__conversa').hidden = !id;
+    conversaAberta = null;
+    q('.adm-sup__ligs').hidden = true;
     desenharLista();
-    if (id) carregarConversa(true);
+    if (id) {
+      carregarConversa(true);
+      carregarLigacoes();
+    }
+  }
+
+  /* ───────── ligações ───────── */
+  function ligarAgora() {
+    const c = conversaAberta;
+    if (!c || !numeroParaLigar(c.numero)) return;
+    if (ligacoesAtivas === false) {
+      avisar('As ligações ainda não foram ativadas neste sistema. Falta cadastrar a conta da Twilio no servidor.', 'erro');
+      return;
+    }
+    ligacao.ligar({ conversa: c.id, nome: nomeDaConversa(c), telefone: c.numero, aoFim: carregarLigacoes });
+  }
+
+  function desenharLigacoes(lista) {
+    const caixa = q('.adm-sup__ligs');
+    caixa.hidden = lista.length === 0;
+    $('summary', caixa).textContent = `Ligações (${lista.length})`;
+    $('.adm-sup__ligs-lista', caixa).replaceChildren(
+      ...lista.map((l) => {
+        const partes = [dataHora(l.criadaEm), STATUS_LIGACAO[l.status] ?? l.status, ...(l.duracaoSeg ? [formatarDuracao(l.duracaoSeg)] : []), ...(l.resultado ? [rotuloResultado(l.resultado)] : []), l.por];
+        return el('li', {}, el('span', { textContent: partes.join(' · ') }), ...(l.nota ? [el('span', { className: 'adm-pequeno', textContent: l.nota })] : []));
+      }),
+    );
+  }
+
+  async function carregarLigacoes() {
+    const id = selecionada;
+    if (!id) return;
+    try {
+      const r = await chamar(`/admin/suporte/ligacoes?conversa=${encodeURIComponent(id)}`);
+      ligacoesAtivas = r.configurado;
+      if (id === selecionada) desenharLigacoes(r.ligacoes);
+    } catch (err) {
+      aoSessaoExpirar(err); // outro erro: a lista só não aparece; ligar continua funcionando
+    }
   }
 
   async function carregarConversa(rolarFim = false) {
@@ -239,13 +287,18 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
     try {
       const c = await chamar(`/admin/suporte/conversas/${encodeURIComponent(id)}`);
       if (id !== selecionada) return;
-      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${chaveEtiquetas(c)}`;
+      conversaAberta = c;
+      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${c.numero ?? ''}:${chaveEtiquetas(c)}`;
       const caixa = q('.adm-sup__msgs');
       if (assinatura !== ultimaVista) {
         const noFim = rolarFim || caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 80;
         ultimaVista = assinatura;
         q('.adm-sup__quem strong').textContent = nomeDaConversa(c);
         q('.adm-sup__quem span').textContent = formatarNumero(c.numero);
+        const ligavel = !!numeroParaLigar(c.numero);
+        const botaoLigar = q('[data-sup-ligar]');
+        botaoLigar.disabled = !ligavel;
+        botaoLigar.title = ligavel ? 'Ligar para este cliente pelo painel' : 'Esta conversa não mostra o telefone do contato, então não dá para ligar.';
         q('.adm-sup__topo .adm-sup__etqs').replaceChildren(...(c.etiquetas ?? []).map(chipEtiqueta)); // vêm do CRM (cliente com este WhatsApp)
         let dia = '';
         caixa.replaceChildren(
@@ -328,6 +381,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
       }
       clearTimeout(timer);
       tique();
+      if (selecionada) carregarLigacoes();
     },
     fechar() {
       aberto = false;

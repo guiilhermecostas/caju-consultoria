@@ -28,7 +28,7 @@ export async function subir({ limites, agora = AGORA_PADRAO, pastaSite = null, l
     relogio: hora,
     log,
     pastaSite,
-    limites: { consulta: 10_000, reservas: 10_000, codigo: 10_000, entrar: 10_000, painel: 10_000, sdr: 10_000, abordagem: 10_000, conexaoWhatsapp: 10_000, envioWhatsapp: 10_000, crmEscrita: 10_000, atividade: 10_000, crmArquivos: 10_000, ...limites },
+    limites: { consulta: 10_000, reservas: 10_000, codigo: 10_000, entrar: 10_000, painel: 10_000, sdr: 10_000, abordagem: 10_000, conexaoWhatsapp: 10_000, envioWhatsapp: 10_000, crmEscrita: 10_000, atividade: 10_000, crmArquivos: 10_000, ligacoes: 10_000, twilio: 10_000, ...limites },
     sdrDeps,
     whatsappDeps,
   });

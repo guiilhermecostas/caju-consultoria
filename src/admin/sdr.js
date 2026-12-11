@@ -68,7 +68,7 @@ export function empresaParaLead(e) {
 }
 
 export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {} }) {
-  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, configurado: true, recolhido: false, vista: lerVista() };
+  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista() };
   let montado = false;
 
   /* ───────── montagem (uma vez) ───────── */
@@ -311,7 +311,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     let corpo;
     if (maisPaginas) {
       // O perfil (filtros) orienta a pesquisa; a lista "excluir" evita repetir o que já veio.
-      corpo = { ...estado.consulta, filtros: { ...estado.filtros }, excluir: [...estado.empresas.values()].map((e) => e.nome).slice(-60) };
+      corpo = { ...estado.consulta, filtros: { ...estado.filtros }, excluir: [...estado.empresas.values()].map((e) => e.nome).slice(-60), rodada: estado.rodadas + 1 };
     } else {
       const segmento = form.elements.segmento.value.replace(/\s+/g, ' ').trim();
       const local = form.elements.local.value.replace(/\s+/g, ' ').trim();
@@ -326,13 +326,14 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     }
     ocupado(true, maisPaginas);
     try {
-      const r = await chamar('/admin/sdr/buscar', { metodo: 'POST', corpo, tempoMs: 170_000 }); // a pesquisa na web leva de 20 s a ~2 min
+      const r = await chamar('/admin/sdr/buscar', { metodo: 'POST', corpo, tempoMs: 330_000 }); // a pesquisa na web leva de 20 s a ~2 min (se vier vazia, o servidor tenta de novo uma vez)
       if (!maisPaginas) {
         estado.empresas = new Map();
         estado.consulta = { segmento: corpo.segmento, local: corpo.local, verificarSites: corpo.verificarSites, fonte: 'ia' };
         estado.rodadas = 0;
       }
       estado.rodadas += 1;
+      estado.diagnostico = r.diagnostico ?? null;
       for (const e of r.empresas) estado.empresas.set(e.id, e); // repete id entre rodadas? fica uma só
       estado.mais = estado.rodadas < MAX_PAGINAS && r.podeContinuar;
       mostrarUso(r.uso);
@@ -371,7 +372,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     else b.textContent = sim ? 'Buscando…' : 'Buscar empresas';
     if (sim && !maisPaginas) {
       $('[data-sdr-resultados]').hidden = false;
-      $('[data-sdr-resumo]').textContent = 'O Claude está pesquisando na web e conferindo as fontes… pode levar até 1 ou 2 minutos.';
+      $('[data-sdr-resumo]').textContent = 'O Claude está pesquisando na web (Instagram, mapas e diretórios) e conferindo as fontes… pode levar de 1 a 3 minutos.';
       $('[data-sdr-vazio]').textContent = '';
       $('[data-sdr-lista]').replaceChildren();
       $('[data-sdr-mais]').hidden = true;
@@ -392,17 +393,52 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     const f = estado.filtros;
     const semNumero = faixaAtiva(f.seguidores) && !f.seguidores.semNumero ? todas.filter((e) => passaFiltros(e, { ...f, seguidores: { ...f.seguidores, semNumero: true } }) && !passaFiltros(e, f)).length : 0;
     $('[data-sdr-resumo]').textContent = `${lista.length} de ${todas.length} ${todas.length === 1 ? 'empresa combina' : 'empresas combinam'} com os filtros${parciais ? ` · ${parciais} com site não verificado` : ''}${semNumero ? ` · ${semNumero} com Instagram sem número de seguidores (fora da faixa)` : ''}`;
+    const d = estado.diagnostico;
+    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
     $('[data-sdr-vazio]').textContent = !todas.length
-      ? 'O Claude não encontrou empresas com fonte confiável para essa busca. Tente outro termo ou uma região maior.'
+      ? `O Claude pesquisou${d?.ampliada ? ' duas vezes' : ''} e não achou empresas com fonte confiável para essa busca${d?.semFonte ? ` (${plural(d.semFonte, 'descartada por não ter fonte verificável', 'descartadas por não terem fonte verificável')})` : ''}. Tente um bairro ou uma cidade específica, ou um termo mais comum do segmento.`
       : !lista.length
-        ? 'Nenhuma empresa carregada combina com esses filtros. Afrouxe um filtro ou carregue mais empresas.'
+        ? `Achamos ${plural(todas.length, 'empresa', 'empresas')}, mas nenhuma combina com os filtros atuais.`
         : '';
+    desenharSaidas(todas, lista, semNumero);
     $('[data-sdr-lista]').replaceChildren(...lista.map((e) => (estado.vista === 'lista' ? linhaEmpresa(e) : cartaoEmpresa(e))));
     $('[data-sdr-csv]').disabled = !lista.length;
     const mais = $('[data-sdr-mais]');
     mais.hidden = !estado.mais;
     mais.disabled = false;
     mais.textContent = 'Carregar mais empresas';
+  }
+
+  /** Sem resultado na tela: botões de um toque para sair do beco (nunca deixa a pessoa olhando uma lista vazia). */
+  function desenharSaidas(todas, lista, semNumero) {
+    const caixa = $('[data-sdr-vazio-acoes]');
+    const botoes = [];
+    const botao = (texto, aoClicar, primario = false) => {
+      const b = el('button', { className: `adm-btn ${primario ? 'adm-btn--laranja' : 'adm-btn--fantasma'} adm-btn--mini`, type: 'button', textContent: texto });
+      b.addEventListener('click', aoClicar);
+      botoes.push(b);
+    };
+    if (!todas.length) {
+      botao('Tentar de novo', () => buscar(false), true);
+    } else if (!lista.length) {
+      if (semNumero) botao(`Incluir os ${semNumero} sem número de seguidores`, incluirSemNumero, true);
+      botao('Limpar os filtros', limparFiltros, !semNumero); // "Carregar mais empresas" já fica logo abaixo da lista
+    }
+    caixa.replaceChildren(...botoes);
+    caixa.hidden = !botoes.length;
+  }
+
+  function incluirSemNumero() {
+    estado.filtros.seguidores = { ...estado.filtros.seguidores, semNumero: true };
+    sincronizarSeguidores();
+    desenhar();
+  }
+
+  function limparFiltros() {
+    estado.filtros = filtrosPadrao();
+    for (const r of $$('[data-sdr-filtros] input[type="radio"]')) r.checked = r.value === 'qualquer';
+    sincronizarSeguidores();
+    desenhar();
   }
 
   /** Links das páginas em que a IA se baseou (só http/https, abrem em outra aba sem passar a origem). */
@@ -491,7 +527,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   /** Os pedaços de uma empresa (status, contato e botões), usados tanto no cartão quanto na linha da lista. */
   function partesDaEmpresa(e) {
     const ig = e.instagram.tem
-      ? bloco('Instagram', `@${e.instagram.usuario}${e.instagram.seguidores != null ? ` · ${formatarSeguidores(e.instagram.seguidores)}` : ''}`, 'tem', { href: e.instagram.url, titulo: { site: 'Encontrado dentro do site da empresa', ia: 'Encontrado pelo Claude na web: confira nas fontes' }[e.instagram.fonte] ?? 'Encontrado na pesquisa' })
+      ? bloco('Instagram', `@${e.instagram.usuario}${e.instagram.seguidores != null ? ` · ${formatarSeguidores(e.instagram.seguidores)}` : ' · nº de seguidores não achado'}`, 'tem', { href: e.instagram.url, titulo: { site: 'Encontrado dentro do site da empresa', ia: 'Encontrado pelo Claude na web: confira nas fontes' }[e.instagram.fonte] ?? 'Encontrado na pesquisa' })
       : bloco('Instagram', 'Não encontrado', 'nao', { titulo: 'O Claude não encontrou Instagram na web nem no site' });
     const site = e.site.tipo === 'proprio'
       ? bloco('Site', 'Site próprio', e.verificacao === 'parcial' ? 'meio' : 'tem', { href: e.site.url, titulo: e.verificacao === 'parcial' ? 'Não conseguimos abrir o site: Instagram e WhatsApp podem existir lá dentro' : e.site.url })
@@ -537,7 +573,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     }
 
     const nota = e.nota == null ? null : el('span', { className: 'adm-emp__nota', textContent: `★ ${fNota.format(e.nota)}${e.avaliacoes != null ? ` · ${e.avaliacoes.toLocaleString('pt-BR')} avaliações` : ''}` });
-    const telefone = e.telefone?.texto && !e.whatsapp.tem && /^\d{8,15}$/.test(e.telefone.digitos ?? '')
+    const telefone = e.telefone?.texto && /^\d{8,15}$/.test(e.telefone.digitos ?? '')
       ? el('a', { className: 'adm-emp__tel', href: `tel:+${e.telefone.digitos}`, textContent: e.telefone.texto })
       : el('span', { className: 'adm-pequeno', textContent: e.telefone?.texto ?? 'Sem telefone encontrado' });
 

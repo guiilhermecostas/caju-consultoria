@@ -11,6 +11,7 @@ import { ESTADOS_FILTRO, LIMITES_SDR, SEGUIDORES_MAX, normalizarCnpj } from '../
 import { ErroHttp } from './erros.js';
 import { IDS_TIPOS_META, LIMITES_META } from '../../shared/metas.js';
 import { LIMITES_RETORNO } from '../../shared/retornos.js';
+import { IDS_RESULTADOS, LIMITES_LIGACAO } from '../../shared/ligacao.js';
 
 // Remove caracteres de controle e os que invertem o sentido do texto (spoofing). `quebras` mantém \n.
 export const limpar = (s, quebras = false) => {
@@ -104,6 +105,8 @@ export const esquemaBuscaSdr = z.strictObject({
     })
     .optional(),
   excluir: z.array(texto(1, 120, { vazio: 'Nome inválido.', curto: 'Nome inválido.', longo: 'Nome longo demais.' })).max(60, { error: 'Itens demais.' }).optional(),
+  // "Carregar mais": 2ª, 3ª… rodada (a IA explora outros bairros). A tela limita a 3; aqui só impede valor absurdo.
+  rodada: z.number({ error: 'Rodada inválida.' }).int({ error: 'Rodada inválida.' }).min(1, { error: 'Rodada inválida.' }).max(5, { error: 'Rodada inválida.' }).default(1),
 });
 
 // ───────── equipe do painel ─────────
@@ -329,3 +332,11 @@ export const esquemaPeriodoAtividade = z
   .refine((p) => p.ate >= p.de, { error: 'A data final não pode ser antes da inicial.', path: ['ate'] })
   .refine((p) => somarDias(p.de, LIMITES_ATIVIDADE.diasPorConsulta - 1) >= p.ate, { error: `Escolha no máximo ${LIMITES_ATIVIDADE.diasPorConsulta} dias.`, path: ['ate'] });
 export const esquemaDiaAtividade = z.strictObject({ email, dia: dataConsulta });
+
+// ───────── ligações pelo painel (Twilio): o número vem da conversa no servidor, nunca do navegador ─────────
+export const esquemaLigar = z.strictObject({ conversa: esquemaChatId });
+export const esquemaResultadoLigacao = z.strictObject({
+  resultado: z.enum(IDS_RESULTADOS, { error: 'Escolha como foi a ligação.' }),
+  nota: z.string({ error: 'Texto inválido.' }).transform((s) => limpar(s, true)).pipe(z.string().max(LIMITES_LIGACAO.nota, { error: `Use até ${LIMITES_LIGACAO.nota} letras.` })).optional(),
+});
+export const esquemaFiltroLigacoes = z.strictObject({ conversa: esquemaChatId });

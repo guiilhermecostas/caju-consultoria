@@ -183,6 +183,8 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
 .adm-sdr__resumo { font-weight: 700; font-size: 16px; }
 .adm-sdr__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .adm-sdr__mais { display: grid; justify-items: center; }
+.adm-sdr__saidas { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 4px 0 12px; }
+.adm-sdr__saidas .adm-btn { min-height: 44px; }
 .adm-emp { align-content: start; }
 .adm-emp__topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .adm-emp__nome { font: 700 18px / 1.25 var(--display); letter-spacing: -0.02em; margin: 0; overflow-wrap: anywhere; }

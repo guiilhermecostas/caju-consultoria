@@ -11,6 +11,7 @@ import { NOME_COOKIE, protegerEscrita, semCache } from './http/middleware.js';
 import { rotasAdmin } from './http/rotas-admin.js';
 import { rotasAgenda } from './http/rotas-agenda.js';
 import { rotasReuniao } from './http/rotas-reuniao.js';
+import { rotasTwilio } from './http/rotas-twilio.js';
 import { criarServicoAdmin } from './services/admin.js';
 import { criarServicoAbordagem } from './services/abordagem.js';
 import { criarServicoAgenda } from './services/agenda.js';
@@ -21,9 +22,10 @@ import { criarServicoReuniao } from './services/reuniao.js';
 import { criarServicoSdr } from './services/sdr.js';
 import { criarServicoWhatsapp } from './services/whatsapp.js';
 import { criarServicoLembretes } from './services/lembretes.js';
+import { criarServicoLigacoes } from './services/ligacoes.js';
 import { criarServicoMetas } from './services/metas.js';
 
-const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40 };
+const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, twilio: 600 };
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
 
@@ -39,6 +41,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   const metas = criarServicoMetas({ repo, equipe, mailer, config, relogio, log });
   const whatsapp = criarServicoWhatsapp({ config, relogio, log, ...whatsappDeps }); // whatsappDeps: os testes trocam o WhatsApp real por um falso
   const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, config, relogio, log });
+  const ligacoes = criarServicoLigacoes({ repo, crm, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
 
   const app = express();
@@ -55,8 +58,9 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
           styleSrc: ["'self'", "'unsafe-inline'"], // o site usa style="--d:.." em atributos
           imgSrc: ["'self'", 'data:'],
           fontSrc: ["'self'"],
-          connectSrc: ["'self'", config.siteUrl.replace(/^http/, 'ws')], // WebSocket da sala (ws:// em dev, wss:// em produção)
-          mediaSrc: ["'self'", 'blob:'],
+          // WebSocket da sala (ws:// em dev, wss:// em produção). Com ligações ativas, o SDK de voz fala com a Twilio (sinalização e sons).
+          connectSrc: ["'self'", config.siteUrl.replace(/^http/, 'ws'), ...(config.twilio ? ['https://*.twilio.com', 'wss://*.twilio.com'] : [])],
+          mediaSrc: ["'self'", 'blob:', ...(config.twilio ? ['https://*.twilio.com'] : [])],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           formAction: ["'self'"],
@@ -75,6 +79,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   // ── API ──
   const api = express.Router();
   api.use(semCache);
+  api.use('/twilio', rotasTwilio({ ligacoes, config, limites: lim })); // avisos da Twilio: formulário assinado, sem cookie (por isso antes do filtro de CSRF)
   api.use(protegerEscrita(config.origensPermitidas));
   // Envio de arquivo do CRM: confere a sessão ANTES de ler o corpo grande (quem não está logado não consegue nem fazer o servidor processar 7 MB).
   api.post(
@@ -90,7 +95,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsapp, atividade, metas, config, limites: lim, log }));
+  api.use('/admin', rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites: lim, log }));
   api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);
