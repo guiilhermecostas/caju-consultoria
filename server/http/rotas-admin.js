@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
 import { lerCookie } from '../lib/seguranca.js';
-import { esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, validar } from '../lib/validacao.js';
+import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, validar } from '../lib/validacao.js';
 import { HORA, MIN, NOME_COOKIE, exigir, limitar } from './middleware.js';
 import { rotasAtividade } from './rotas-atividade.js';
 import { rotasCrm } from './rotas-crm.js';
@@ -10,7 +10,7 @@ import { rotasSdr } from './rotas-sdr.js';
 import { rotasSuporte } from './rotas-suporte.js';
 import { rotasMetas } from './rotas-metas.js';
 
-export function rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites, log = console }) {
+export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites, log = console }) {
   const r = Router();
   const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
   const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
@@ -63,6 +63,16 @@ export function rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsa
   r.get('/agendamentos', exigir('reunioes'), async (req, res) => {
     const filtro = esquemaFiltro.parse(req.query.filtro);
     res.json({ filtro, agendamentos: await admin.listar(filtro) });
+  });
+
+  // Encaixe: o painel inclui uma reunião (inclusive para hoje). O servidor decide o relógio e a disponibilidade.
+  r.get('/encaixes/horarios', exigir('reunioes'), async (req, res) => {
+    const { data } = validar(esquemaDiaEncaixe, req.query);
+    res.json(await agenda.horariosDoEncaixeNoDia(data));
+  });
+
+  r.post('/encaixes', exigir('reunioes'), limitar(HORA, 60, 'Muitos encaixes seguidos. Aguarde um pouco.'), async (req, res) => {
+    res.status(201).json({ ok: true, ...(await agenda.encaixar(validar(esquemaEncaixe, req.body))) });
   });
 
   // "Meet": cria uma sala na hora (sem agendamento). Quem cria entra como anfitrião; os convidados entram pelo link.

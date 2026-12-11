@@ -75,9 +75,9 @@ export function criarRepoPostgres(db) {
       try {
         const r = await q(
           'criarAgendamento',
-          `insert into public.caju_agendamentos (inicio, fim, nome, empresa, instagram, equipe, faturamento, dor, email, whatsapp, interesse, sala)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *`,
-          [a.inicio, a.fim, a.nome, a.empresa, a.instagram, a.equipe, a.faturamento, a.dor, a.email, a.whatsapp, a.interesse, a.sala],
+          `insert into public.caju_agendamentos (inicio, fim, nome, empresa, instagram, equipe, faturamento, dor, email, whatsapp, interesse, sala, origem)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *`,
+          [a.inicio, a.fim, a.nome, a.empresa, a.instagram ?? null, a.equipe ?? null, a.faturamento ?? null, a.dor ?? null, a.email, a.whatsapp, a.interesse ?? null, a.sala, a.origem ?? 'site'],
         );
         return normalizar(r.rows[0]);
       } catch (erro) {

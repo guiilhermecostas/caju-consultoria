@@ -31,6 +31,9 @@ const caixa = (linhas) =>
   `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff7ee;border-radius:12px;margin:16px 0;"><tr><td style="padding:16px 18px;">${linhas}</td></tr></table>`;
 const rotulo = (nome, valor) => `<p style="margin:0 0 6px;"><span style="color:#5b6577;">${e(nome)}:</span> <strong>${e(valor)}</strong></p>`;
 
+/** Reserva do site traz o questionário; encaixe do painel não. */
+const temQuestionario = (ag) => !!(ag.equipe && ag.faturamento && ag.instagram && ag.dor);
+
 export const linkDaSala = (cfg, ag) => `${cfg.siteUrl}/reuniao/${ag.sala}`;
 
 // ───────── e-mail para o cliente ─────────
@@ -44,14 +47,18 @@ export function emailConfirmacao(ag, cfg) {
     `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;">Tudo certo, ${e(primeiroNome(ag.nome))}! Sua conversa está confirmada.</h1>
      ${caixa(`<p style="margin:0 0 4px;font-size:20px;font-weight:700;">${e(quando)}</p><p style="margin:0;color:#5b6577;">30 minutos · horário de Brasília</p>`)}
      ${link}
-     <p style="margin:0 0 6px;font-weight:700;">O que você nos contou</p>
+     ${temQuestionario(ag)
+       ? `<p style="margin:0 0 6px;font-weight:700;">O que você nos contou</p>
      ${caixa(
        rotulo('Empresa', ag.empresa) +
          rotulo('Instagram', ag.instagram === 'N/A' ? 'não tem' : `@${ag.instagram}`) +
          rotulo('Equipe', rotuloDe(EQUIPES, ag.equipe)) +
          rotulo('Faturamento mensal', rotuloDe(FATURAMENTOS, ag.faturamento)) +
          `<p style="margin:0;"><span style="color:#5b6577;">Maior dor:</span><br><span style="white-space:pre-wrap;">${e(ag.dor)}</span></p>`,
-     )}
+     )}`
+       : ag.dor
+         ? `<p style="margin:0 0 6px;font-weight:700;">Combinado</p>${caixa(`<p style="margin:0;white-space:pre-wrap;">${e(ag.dor)}</p>`)}`
+         : ''}
      <p style="margin:0 0 8px;">Na hora marcada, é só abrir o link acima. Vamos te lembrar por e-mail e WhatsApp 3 horas, 1 hora e 20 minutos antes. Precisa remarcar ou cancelar? É só responder este e-mail.</p>
      <p style="margin:0;">Até lá!<br><strong>Equipe Caju</strong></p>`,
   );
@@ -62,13 +69,19 @@ export function emailConfirmacao(ag, cfg) {
     `Link da reunião: ${url}`,
     '(a sala abre 15 minutos antes e funciona direto no navegador)',
     '',
-    'O que você nos contou:',
-    `Empresa: ${ag.empresa}`,
-    `Instagram: ${ag.instagram === 'N/A' ? 'não tem' : '@' + ag.instagram}`,
-    `Equipe: ${rotuloDe(EQUIPES, ag.equipe)}`,
-    `Faturamento mensal: ${rotuloDe(FATURAMENTOS, ag.faturamento)}`,
-    `Maior dor: ${ag.dor}`,
-    '',
+    ...(temQuestionario(ag)
+      ? [
+          'O que você nos contou:',
+          `Empresa: ${ag.empresa}`,
+          `Instagram: ${ag.instagram === 'N/A' ? 'não tem' : '@' + ag.instagram}`,
+          `Equipe: ${rotuloDe(EQUIPES, ag.equipe)}`,
+          `Faturamento mensal: ${rotuloDe(FATURAMENTOS, ag.faturamento)}`,
+          `Maior dor: ${ag.dor}`,
+          '',
+        ]
+      : ag.dor
+        ? ['Combinado:', ag.dor, '']
+        : []),
     'Vamos te lembrar por e-mail e WhatsApp 3 horas, 1 hora e 20 minutos antes.',
     'Precisa remarcar ou cancelar? É só responder este e-mail.',
     '',
@@ -93,13 +106,13 @@ export function emailAvisoAdmin(ag, cfg) {
      ${caixa(
        rotulo('Nome', ag.nome) +
          rotulo('Empresa', ag.empresa) +
-         rotulo('Instagram', ag.instagram === 'N/A' ? 'não tem' : `@${ag.instagram}`) +
-         rotulo('Equipe', rotuloDe(EQUIPES, ag.equipe)) +
-         rotulo('Faturamento mensal', rotuloDe(FATURAMENTOS, ag.faturamento)) +
+         (ag.instagram ? rotulo('Instagram', ag.instagram === 'N/A' ? 'não tem' : `@${ag.instagram}`) : '') +
+         (ag.equipe ? rotulo('Equipe', rotuloDe(EQUIPES, ag.equipe)) : '') +
+         (ag.faturamento ? rotulo('Faturamento mensal', rotuloDe(FATURAMENTOS, ag.faturamento)) : '') +
          rotulo('E-mail', ag.email) +
          (zap ? rotulo('WhatsApp', ag.whatsapp) : '') +
          (ag.interesse ? rotulo('Veio de', ag.interesse) : '') +
-         `<p style="margin:8px 0 0;"><span style="color:#5b6577;">Maior dor:</span><br><span style="white-space:pre-wrap;">${e(ag.dor)}</span></p>`,
+         (ag.dor ? `<p style="margin:8px 0 0;"><span style="color:#5b6577;">Maior dor:</span><br><span style="white-space:pre-wrap;">${e(ag.dor)}</span></p>` : ''),
      )}
      <p style="margin:0;"><a href="${e(url)}" style="color:${COR};font-weight:700;">Entrar na sala</a> <span style="color:#5b6577;font-size:14px;">(entre antes no painel para entrar como anfitrião)</span></p>`,
   );
@@ -107,12 +120,12 @@ export function emailAvisoAdmin(ag, cfg) {
     `Novo agendamento: ${quando}`,
     `Nome: ${ag.nome}`,
     `Empresa: ${ag.empresa}`,
-    `Instagram: ${ag.instagram === 'N/A' ? 'não tem' : '@' + ag.instagram}`,
-    `Equipe: ${rotuloDe(EQUIPES, ag.equipe)}`,
-    `Faturamento mensal: ${rotuloDe(FATURAMENTOS, ag.faturamento)}`,
+    ag.instagram ? `Instagram: ${ag.instagram === 'N/A' ? 'não tem' : '@' + ag.instagram}` : '',
+    ag.equipe ? `Equipe: ${rotuloDe(EQUIPES, ag.equipe)}` : '',
+    ag.faturamento ? `Faturamento mensal: ${rotuloDe(FATURAMENTOS, ag.faturamento)}` : '',
     `E-mail: ${ag.email}`,
     zap ? `WhatsApp: ${zap}` : '',
-    `Maior dor: ${ag.dor}`,
+    ag.dor ? `Maior dor: ${ag.dor}` : '',
     `Sala: ${url} (entre antes no painel para entrar como anfitrião)`,
   ]
     .filter(Boolean)

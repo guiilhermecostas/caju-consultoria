@@ -95,7 +95,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites: lim, log }));
+  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites: lim, log }));
   api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);

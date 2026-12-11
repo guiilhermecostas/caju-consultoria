@@ -8,6 +8,7 @@ import { ErroApi, chamar } from '../lib/http.js';
 import { criarAtividade } from './atividade.js';
 import { criarCrm } from './crm.js';
 import { $, $$, copiar, el } from './dom.js';
+import { criarEncaixe } from './encaixe.js';
 import { criarEquipe } from './equipe.js';
 import { criarMetas } from './metas.js';
 import { criarLigacao } from './ligacao.js';
@@ -124,6 +125,18 @@ const chaveDia = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).for
 const fMes = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', month: 'long', year: 'numeric' });
 const fDiaLongo = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
 const urlDaSala = (sala) => `${location.origin}/reuniao/${sala}`;
+
+const encaixe = criarEncaixe({
+  hoje: () => chaveDia(new Date()),
+  aoSessaoExpirar: (err) => sessaoExpirou(err),
+  aoCriar: async (dia) => {
+    await carregarTudo();
+    diaSel = dia; // mostra o dia onde a reunião entrou
+    mesVisto = { ano: Number(dia.slice(0, 4)), mes: Number(dia.slice(5, 7)) - 1 };
+    pintarCalendario();
+    pintarDia();
+  },
+});
 
 let secao = 'reunioes';
 let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servidor; o navegador só usa para esconder o que não é da pessoa (o servidor recusa de qualquer jeito)
@@ -335,16 +348,18 @@ function linhaLembretes(a) {
 
 function cartao(a) {
   const dia = fDia.format(new Date(a.inicio)).replace('.', '');
-  const chips = [`Equipe: ${rotuloDe(EQUIPES, a.equipe)}`, `Faturamento: ${rotuloDe(FATURAMENTOS, a.faturamento)}`];
-  const insta = a.instagram === 'N/A' ? el('span', { className: 'adm-chip', textContent: 'Sem Instagram' }) : el('a', { className: 'adm-chip', href: `https://www.instagram.com/${encodeURIComponent(a.instagram)}/`, target: '_blank', rel: 'noopener noreferrer', textContent: `@${a.instagram}` });
+  const encaixada = a.origem === 'encaixe'; // incluída pelo painel: sem o questionário do site
+  const chips = [a.equipe && `Equipe: ${rotuloDe(EQUIPES, a.equipe)}`, a.faturamento && `Faturamento: ${rotuloDe(FATURAMENTOS, a.faturamento)}`].filter(Boolean);
+  const insta = !a.instagram ? null : a.instagram === 'N/A' ? el('span', { className: 'adm-chip', textContent: 'Sem Instagram' }) : el('a', { className: 'adm-chip', href: `https://www.instagram.com/${encodeURIComponent(a.instagram)}/`, target: '_blank', rel: 'noopener noreferrer', textContent: `@${a.instagram}` });
   const contatos = el('div', { className: 'adm-contatos' }, el('a', { href: `mailto:${a.email}`, textContent: a.email }));
   if (a.whatsapp) contatos.append(el('a', { href: `https://wa.me/${a.whatsapp.replace(/\D/g, '')}`, target: '_blank', rel: 'noopener noreferrer', textContent: `WhatsApp ${a.whatsapp.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3')}` }));
 
   const topo = el('div', { className: 'adm-item__topo' }, el('p', { className: 'adm-quando' }, `${dia} · `, el('span', { textContent: fHora.format(new Date(a.inicio)) })));
+  if (encaixada) topo.append(el('span', { className: 'adm-selo adm-selo--encaixe', textContent: 'Encaixe' }));
   if (a.status === 'cancelado') topo.append(el('span', { className: 'adm-selo adm-selo--cancelado', textContent: 'Cancelada' }));
   else if (!a.email_enviado) topo.append(el('span', { className: 'adm-selo', textContent: 'E-mail não enviado', title: 'A confirmação não saiu. Fale com o cliente pelo WhatsApp ou e-mail.' }));
 
-  const rodape = el('div', { className: 'adm-item__rodape' }, el('span', { className: 'adm-pequeno', textContent: `Agendado em ${fCriado.format(new Date(a.criado_em))}${a.interesse ? ` · veio de "${a.interesse}"` : ''}` }));
+  const rodape = el('div', { className: 'adm-item__rodape' }, el('span', { className: 'adm-pequeno', textContent: `${encaixada ? 'Encaixada' : 'Agendado'} em ${fCriado.format(new Date(a.criado_em))}${a.interesse ? ` · veio de "${a.interesse}"` : ''}` }));
   if (a.status === 'confirmado' && new Date(a.inicio) > new Date()) {
     const b = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Cancelar conversa' });
     b.addEventListener('click', () => confirmarCancelamento(a, `${dia}, ${fHora.format(new Date(a.inicio))} com ${a.nome} (${a.empresa})`));
@@ -356,10 +371,10 @@ function cartao(a) {
     { className: 'adm-item' },
     topo,
     el('p', { className: 'adm-quem' }, a.nome, el('span', { textContent: ` · ${a.empresa}` })),
-    el('div', { className: 'adm-meta' }, insta, ...chips.map((c) => el('span', { className: 'adm-chip', textContent: c }))),
+    ...(insta || chips.length ? [el('div', { className: 'adm-meta' }, ...(insta ? [insta] : []), ...chips.map((c) => el('span', { className: 'adm-chip', textContent: c })))] : []),
     contatos,
     ...(a.status === 'confirmado' ? [el('p', { className: 'adm-pequeno adm-lembretes', textContent: linhaLembretes(a) })] : []),
-    el('details', {}, el('summary', { textContent: 'Maior dor' }), el('p', { textContent: a.dor })),
+    ...(a.dor ? [el('details', {}, el('summary', { textContent: encaixada ? 'Observação' : 'Maior dor' }), el('p', { textContent: a.dor }))] : []),
     ...(a.status === 'confirmado' ? [botoesDaSala(a)] : []),
     rodape,
   );
@@ -394,6 +409,8 @@ $$('[data-filtro]').forEach((b) =>
   }),
 );
 $('[data-atualizar]').addEventListener('click', carregarTudo);
+$('[data-encaixe-abrir]').addEventListener('click', () => encaixe.abrir());
+$('[data-encaixe-dia]').addEventListener('click', () => encaixe.abrir(diaSel));
 $$('[data-secao]').forEach((b) => b.addEventListener('click', () => trocarSecao(b.dataset.secao)));
 addEventListener('hashchange', () => !$('[data-tela=painel]').hidden && trocarSecao(secaoDoHash()));
 

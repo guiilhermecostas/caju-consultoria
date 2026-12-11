@@ -187,12 +187,23 @@ async function abrirSaguao() {
   if (!entrada.value) entrada.focus();
 }
 
+/** Só a letra do avatar (sem câmera) muda quando a pessoa digita o nome: nada de mexer no vídeo a cada tecla. */
+function pintarInicial() {
+  $('[data-previa-avatar]').textContent = inicial($('[data-form-entrar] input[name=nome]').value || '?');
+}
+
+let trilhaDaPrevia = null; // trilha que o <video> do saguão já está mostrando
 function pintarPrevia() {
   const v = $('[data-previa]');
   const comVideo = !!midia.video && midia.camLigada;
-  v.srcObject = comVideo ? new MediaStream([midia.video]) : null;
+  // Reatribuir srcObject (mesmo com a mesma câmera) reinicia o vídeo e ele pisca: só troca quando a trilha muda de verdade.
+  const trilha = comVideo ? midia.video : null;
+  if (trilha !== trilhaDaPrevia) {
+    trilhaDaPrevia = trilha;
+    v.srcObject = trilha ? new MediaStream([trilha]) : null;
+  }
   $('[data-previa-vazia]').hidden = comVideo;
-  $('[data-previa-avatar]').textContent = inicial($('[data-form-entrar] input[name=nome]').value || '?');
+  pintarInicial();
   const msgs = { bloqueado: 'Permita o acesso à câmera no navegador para aparecer aqui.', ausente: 'Nenhuma câmera encontrada.', ocupado: 'Não conseguimos abrir a câmera (outro app pode estar usando).', indisponivel: 'Este navegador não permite usar a câmera aqui. Use o endereço seguro (https).' };
   $('[data-previa-msg]').textContent = midia.erroVideo ? msgs[midia.erroVideo] : midia.video ? '' : 'Câmera desligada';
   botaoRedondo($('[data-lobby-mic]'), 'mic', midia.micLigado, midia.audio, midia.erroAudio);
@@ -242,7 +253,7 @@ function ligarSaguao() {
     await alternarCam();
     pintarPrevia();
   });
-  $('[data-form-entrar] input[name=nome]').addEventListener('input', pintarPrevia);
+  $('[data-form-entrar] input[name=nome]').addEventListener('input', pintarInicial);
   $('[data-sel-mic]').addEventListener('change', async (e) => {
     midia.micId = e.target.value;
     await abrirMidia();
@@ -549,7 +560,7 @@ function pintarLocal() {
   if (!t) return;
   const v = $('video', t);
   const faixa = trilhaDeVideoEnviada();
-  v.srcObject = faixa ? new MediaStream([faixa]) : null;
+  if ((v.srcObject?.getVideoTracks()[0] ?? null) !== (faixa ?? null)) v.srcObject = faixa ? new MediaStream([faixa]) : null; // mesma trilha: não reinicia o vídeo
   v.classList.toggle('espelho', !midia.tela);
   t.classList.toggle('sem-video', !faixa);
   t.classList.toggle('mudo', !midia.micLigado);

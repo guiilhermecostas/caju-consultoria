@@ -1,7 +1,7 @@
 // Regras da agenda: quais horários existem, quais estão livres e como um agendamento é criado.
 import { AGENDA } from '../../shared/opcoes.js';
 import { ConflitoHorario, ErroHttp } from '../lib/erros.js';
-import { dataValida, diasAgendaveis, horariosDoDia, localParaUtc, somarDias } from '../lib/tempo.js';
+import { dataValida, diasAgendaveis, diasDoEncaixe, formatarSP, hojeSP, horariosDoDia, horariosDoEncaixe, localParaUtc, somarDias } from '../lib/tempo.js';
 import { emailAvisoAdmin, emailConfirmacao, linkDaSala } from '../mailer/modelos.js';
 import { novoToken } from '../lib/seguranca.js';
 
@@ -79,5 +79,76 @@ export function criarServicoAgenda({ repo, mailer, config, relogio = () => new D
     return { data: dados.data, hora: dados.hora, emailEnviado, link: linkDaSala(cfg, ag) };
   }
 
-  return { obterAgenda, agendar };
+  /** Dia do encaixe visto pelo painel: cada horário diz se está livre, se já passou ou se está ocupado. O relógio é o do servidor. */
+  async function horariosDoEncaixeNoDia(data) {
+    const agora = relogio();
+    if (!dataValida(data) || !diasDoEncaixe(agora).includes(data)) {
+      throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Confira os campos destacados.', { data: 'Escolha um dia de hoje até 30 dias à frente.' });
+    }
+    const ocupados = new Set((await repo.listarOcupados(localParaUtc(data, '00:00'), localParaUtc(somarDias(data, 1), '00:00'))).map((i) => new Date(i).toISOString()));
+    return {
+      data,
+      hoje: hojeSP(agora),
+      horarios: horariosDoEncaixe().map((hora) => {
+        const inicio = localParaUtc(data, hora);
+        const estado = +inicio <= +agora ? 'passou' : ocupados.has(inicio.toISOString()) ? 'ocupado' : 'livre';
+        return { hora, estado };
+      }),
+    };
+  }
+
+  /**
+   * ENCAIXE: reunião incluída pelo painel, valendo para HOJE (só horários que ainda não começaram) até 30 dias à frente.
+   * Não passa pelo limite de "2 conversas por e-mail" nem pela janela de 09:00–17:30 do site; mas o horário continua único.
+   * `dados` já passou pela validação (validacao.js). O cliente recebe o link da sala por e-mail; falha de e-mail não desfaz.
+   */
+  async function encaixar(dados) {
+    const agora = relogio();
+    if (!dataValida(dados.data) || !diasDoEncaixe(agora).includes(dados.data)) {
+      throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Confira os campos destacados.', { data: 'Escolha um dia de hoje até 30 dias à frente.' });
+    }
+    if (!horariosDoEncaixe().includes(dados.hora)) {
+      throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Confira os campos destacados.', { hora: 'Escolha um horário da lista.' });
+    }
+    const inicio = localParaUtc(dados.data, dados.hora);
+    if (+inicio <= +agora) {
+      throw new ErroHttp(422, 'HORARIO_PASSOU', 'Esse horário já começou. Escolha um horário que ainda não passou.', { hora: 'Esse horário já passou.' });
+    }
+    const fim = new Date(+inicio + AGENDA.duracaoMin * 60_000);
+
+    let ag;
+    try {
+      ag = await repo.criarAgendamento({
+        inicio: inicio.toISOString(),
+        fim: fim.toISOString(),
+        nome: dados.nome,
+        empresa: dados.empresa ?? 'Não informada',
+        instagram: null,
+        equipe: null,
+        faturamento: null,
+        dor: dados.observacao ?? null,
+        email: dados.email,
+        whatsapp: dados.whatsapp,
+        interesse: null,
+        sala: novoToken(),
+        origem: 'encaixe',
+      });
+    } catch (erro) {
+      if (erro instanceof ConflitoHorario) throw new ErroHttp(409, 'HORARIO_INDISPONIVEL', 'Esse horário já tem uma reunião. Escolha outro.');
+      throw erro;
+    }
+
+    const cfg = { siteUrl: config.siteUrl };
+    let emailEnviado = false;
+    try {
+      await mailer.enviar({ para: ag.email, ...emailConfirmacao(ag, cfg), chaveIdempotencia: `confirmacao-${ag.id}` });
+      emailEnviado = true;
+      await repo.marcarEmail(ag.id, true).catch((e) => log.error('[agenda] não marcou e-mail enviado:', e.message));
+    } catch (erro) {
+      log.error('[agenda] falha no e-mail do encaixe:', erro.message);
+    }
+    return { agendamento: { ...ag, email_enviado: emailEnviado }, emailEnviado, link: linkDaSala(cfg, ag), quando: formatarSP(ag.inicio, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) };
+  }
+
+  return { obterAgenda, agendar, horariosDoEncaixeNoDia, encaixar };
 }

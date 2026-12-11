@@ -58,7 +58,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
 
     async criarAgendamento(registro) {
       if (agendamentos.some((a) => a.status === 'confirmado' && a.inicio === registro.inicio)) throw new ConflitoHorario();
-      const linha = { id: randomUUID(), status: 'confirmado', email_enviado: false, criado_em: new Date(agora()).toISOString(), cancelado_em: null, whatsapp: null, interesse: null, ...registro };
+      const linha = { id: randomUUID(), status: 'confirmado', email_enviado: false, criado_em: new Date(agora()).toISOString(), cancelado_em: null, whatsapp: null, interesse: null, origem: 'site', instagram: null, equipe: null, faturamento: null, dor: null, ...registro };
       agendamentos.push(linha);
       return structuredClone(linha);
     },

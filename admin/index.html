@@ -75,6 +75,10 @@
 
       <!-- seção: reuniões (calendário + dia + lista) -->
       <div data-conteudo="reunioes" id="sec-reunioes">
+        <div class="adm-encaixe-barra">
+          <button class="adm-btn adm-btn--laranja" type="button" data-encaixe-abrir>Encaixar reunião</button>
+          <p class="adm-sub">Inclua uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail.</p>
+        </div>
         <div class="adm-cal-wrap">
           <section class="adm-cal" aria-label="Calendário de reuniões">
             <div class="adm-cal__nav">
@@ -87,7 +91,10 @@
             <div class="adm-cal__grade" data-cal-grade></div>
           </section>
           <section class="adm-dia" aria-labelledby="t-dia">
-            <h2 id="t-dia" data-dia-titulo></h2>
+            <div class="adm-dia__cab">
+              <h2 id="t-dia" data-dia-titulo></h2>
+              <button class="adm-btn adm-btn--fantasma adm-btn--mini" type="button" data-encaixe-dia>Encaixar neste dia</button>
+            </div>
             <p class="adm-aviso" data-dia-aviso role="status"></p>
             <ul class="adm-lista" data-dia-lista></ul>
           </section>

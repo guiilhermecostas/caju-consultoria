@@ -121,7 +121,7 @@ function suite(nome, criar) {
 
 suite('em memória', async () => ({ repo: criarRepoMemoria() }));
 
-suite('Postgres (migrações 0001 a 0006)', async () => {
+suite('Postgres (migrações 0001 a 0006 e 0013)', async () => {
   const db = new PGlite();
   await db.exec('create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;');
   await db.exec(sql('0001_agenda.sql'));
@@ -130,6 +130,7 @@ suite('Postgres (migrações 0001 a 0006)', async () => {
   await db.exec(sql('0004_sala_reuniao.sql'));
   await db.exec(sql('0005_salas_avulsas.sql'));
   await db.exec(sql('0006_whatsapp_so_para_novos.sql'));
+  await db.exec(sql('0013_encaixe.sql')); // coluna `origem` usada pelo insert
   // o repositório roda COMO o usuário limitado, igual em produção
   await db.exec('set role caju_app');
   return { repo: criarRepoPostgres(db), fechar: () => db.close() };

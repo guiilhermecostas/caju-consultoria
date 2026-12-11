@@ -1,6 +1,6 @@
 // Tudo de data/hora da agenda. Regra de ouro: o servidor decide o que é "hoje" e quais horários existem,
 // sempre no fuso de São Paulo, não importa o fuso do servidor nem do aparelho do cliente.
-import { AGENDA } from '../../shared/opcoes.js';
+import { AGENDA, ENCAIXE } from '../../shared/opcoes.js';
 
 const fmt = new Intl.DateTimeFormat('en-CA', {
   timeZone: AGENDA.fuso,
@@ -64,6 +64,21 @@ export function horariosDoDia() {
     lista.push(`${dois(Math.floor(min / 60))}:${dois(min % 60)}`);
   }
   return lista;
+}
+
+/** Horários do ENCAIXE (painel): de 30 em 30 min, das 08:00 às 20:30. */
+export function horariosDoEncaixe() {
+  const lista = [];
+  for (let min = ENCAIXE.horaInicio * 60; min + AGENDA.duracaoMin <= ENCAIXE.horaFim * 60; min += AGENDA.duracaoMin) {
+    lista.push(`${dois(Math.floor(min / 60))}:${dois(min % 60)}`);
+  }
+  return lista;
+}
+
+/** Dias do encaixe: hoje (o mesmo dia vale) até hoje + 30 dias. */
+export function diasDoEncaixe(agora = new Date()) {
+  const hoje = hojeSP(agora);
+  return Array.from({ length: ENCAIXE.diasAFrente + 1 }, (_, i) => somarDias(hoje, i));
 }
 
 /** Os 7 dias agendáveis: amanhã (D+1) até D+7. Hoje nunca entra. */

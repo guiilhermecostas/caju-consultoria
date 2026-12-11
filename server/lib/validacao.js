@@ -67,6 +67,29 @@ export const esquemaAgendamento = z.strictObject({
   site: z.string().max(200).optional(), // isca anti-robô: humanos nunca preenchem
 });
 
+// Encaixe (painel): reunião incluída por quem atende, inclusive para hoje. Sem o questionário do site.
+export const esquemaEncaixe = z.strictObject({
+  nome: texto(2, 120, { vazio: 'Informe o nome do cliente.', curto: 'Informe o nome do cliente.', longo: 'Nome longo demais.' }),
+  empresa: z
+    .string({ error: 'Empresa inválida.' })
+    .transform((v) => limpar(v))
+    .pipe(z.string().max(120, { error: 'Nome da empresa longo demais.' }))
+    .optional()
+    .transform((v) => (v && v.length >= 2 ? v : undefined)),
+  email,
+  whatsapp,
+  data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }),
+  hora: z.string({ error: 'Escolha um horário.' }).regex(/^\d{2}:\d{2}$/, { error: 'Escolha um horário.' }),
+  observacao: z
+    .string({ error: 'Observação inválida.' })
+    .transform((v) => limpar(v, true))
+    .pipe(z.string().max(1000, { error: 'Resuma em até 1000 caracteres.' }))
+    .optional()
+    .transform((v) => v || undefined)
+    .refine((v) => v === undefined || v.length >= 10, { error: 'Escreva ao menos 10 letras ou deixe em branco.' }),
+});
+export const esquemaDiaEncaixe = z.strictObject({ data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }) });
+
 export const esquemaPedirCodigo = z.strictObject({ email });
 export const esquemaEntrar = z.strictObject({ email, codigo: z.string().regex(/^\d{6}$/, { error: 'O código tem 6 números.' }) });
 export const esquemaId = z.uuid({ error: 'Identificador inválido.' });
