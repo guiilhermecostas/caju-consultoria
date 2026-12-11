@@ -10,6 +10,7 @@ import { dataValida, somarDias } from './tempo.js';
 import { ESTADOS_FILTRO, LIMITES_SDR, SEGUIDORES_MAX, normalizarCnpj } from '../../shared/sdr.js';
 import { ErroHttp } from './erros.js';
 import { IDS_TIPOS_META, LIMITES_META } from '../../shared/metas.js';
+import { LIMITES_RETORNO } from '../../shared/retornos.js';
 
 // Remove caracteres de controle e os que invertem o sentido do texto (spoofing). `quebras` mantém \n.
 export const limpar = (s, quebras = false) => {
@@ -265,6 +266,17 @@ export const esquemaVenda = z.strictObject({
   parcelas: z.array(z.strictObject({ valorCentavos: centavos, vencimento: dataIso }), { error: 'Informe as parcelas.' }).min(1, { error: 'Informe ao menos uma parcela.' }).max(LIMITES_VENDA.maxParcelas, { error: `No máximo ${LIMITES_VENDA.maxParcelas} parcelas.` }),
 });
 export const esquemaPagarParcela = z.strictObject({ pago: z.boolean({ error: 'Valor inválido.' }), data: dataIso.optional() });
+
+// ───────── retornos: ligar de novo ao cliente no dia e horário combinados (relógio de São Paulo, resolvido no servidor) ─────────
+const horaRetorno = z.string({ error: 'Informe o horário.' }).regex(/^([01]\d|2[0-3]):[0-5]\d$/, { error: 'Horário inválido (use HH:MM).' });
+const notaRetorno = z.string({ error: 'Texto inválido.' }).transform((s) => limpar(s, true)).pipe(z.string().max(LIMITES_RETORNO.nota, { error: `Use até ${LIMITES_RETORNO.nota} letras.` }));
+export const esquemaRetornoNovo = z.strictObject({ data: dataIso, hora: horaRetorno, nota: notaRetorno.optional(), responsavel: email.optional() });
+export const esquemaRetornoEditar = z
+  .strictObject({ data: dataIso.optional(), hora: horaRetorno.optional(), nota: notaRetorno.optional(), responsavel: email.optional() })
+  .refine((o) => Object.keys(o).length > 0, { error: 'Nada para alterar.' })
+  .refine((o) => (o.data === undefined) === (o.hora === undefined), { error: 'Informe o dia e o horário juntos.', path: ['hora'] });
+export const esquemaRetornoFeito = z.strictObject({ feito: z.boolean({ error: 'Valor inválido.' }).default(true) });
+export const esquemaFiltroRetornos = z.strictObject({ situacao: z.enum(['pendentes', 'feitos'], { error: 'Filtro inválido.' }).default('pendentes') });
 
 // ───────── metas da equipe ─────────
 const tituloMeta = texto(LIMITES_META.tituloMin, LIMITES_META.titulo, { vazio: 'Escreva o título da meta.', curto: 'O título precisa de ao menos 3 letras.', longo: `Título longo demais (até ${LIMITES_META.titulo} letras).` });

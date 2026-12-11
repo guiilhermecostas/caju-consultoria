@@ -6,6 +6,9 @@ import { ConflitoHorario } from '../lib/erros.js';
 import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
 
 const iso = (d) => new Date(d).toISOString();
+// Colunas que o servidor pode gravar num retorno (lista fechada, igual à do repositório em memória).
+const COLUNAS_RETORNO = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por'];
+const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? iso(r.feito_em) : null, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) });
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
 const tempo = (v) => (v ? iso(v) : null);
@@ -528,6 +531,44 @@ export function criarRepoPostgres(db) {
 
     async removerComentario(id) {
       return (await q('removerComentario', 'delete from public.caju_crm_comentarios where id = $1', [id])).rowCount > 0;
+    },
+
+    // ───────── retornos (ligar de novo ao cliente) ─────────
+    async criarRetorno({ leadId, quando, nota, responsavel, criadoPor }) {
+      try {
+        const r = (await q('criarRetorno', 'insert into public.caju_crm_retornos (lead_id, quando, nota, responsavel_email, criado_por) values ($1, $2, $3, $4, $5) returning *', [leadId, new Date(quando).toISOString(), nota, responsavel, criadoPor])).rows[0];
+        return retorno(r);
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null; // cliente apagado no meio do caminho
+        throw erro;
+      }
+    },
+
+    async obterRetorno(id) {
+      const r = (await q('obterRetorno', 'select * from public.caju_crm_retornos where id = $1', [id])).rows[0];
+      return r ? retorno(r) : null;
+    },
+
+    async listarRetornos({ feito = false, leadId = null, limite = 500 } = {}) {
+      const ordem = feito ? 'feito_em desc' : 'quando asc';
+      const r = await q('listarRetornos', `select * from public.caju_crm_retornos where (feito_em is not null) = $1 and ($2::uuid is null or lead_id = $2) order by ${ordem} limit $3`, [feito, leadId, Math.min(limite, 2000)]);
+      return r.rows.map(retorno);
+    },
+
+    async contarRetornosPendentes(leadId = null) {
+      return (await q('contarRetornosPendentes', 'select count(*)::int as n from public.caju_crm_retornos where feito_em is null and ($1::uuid is null or lead_id = $1)', [leadId])).rows[0].n;
+    },
+
+    async atualizarRetorno(id, campos) {
+      const chaves = COLUNAS_RETORNO.filter((c) => c in campos);
+      if (!chaves.length) return this.obterRetorno(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const r = await q('atualizarRetorno', `update public.caju_crm_retornos set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => (c === 'quando' || c === 'feito_em') && campos[c] ? new Date(campos[c]).toISOString() : campos[c])]);
+      return r.rows[0] ? retorno(r.rows[0]) : null;
+    },
+
+    async removerRetorno(id) {
+      return (await q('removerRetorno', 'delete from public.caju_crm_retornos where id = $1', [id])).rowCount > 0;
     },
 
     async listarArquivos(leadId) {

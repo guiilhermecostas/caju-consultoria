@@ -1,14 +1,17 @@
-// CRM: quadro de clientes por etapa. Arraste o cartão entre as colunas (no celular, abra o cartão e troque a etapa).
+// CRM: quadro de clientes por etapa e a visão "Retornos" (quem pediu para ligar de novo, com dia e horário).
+// Arraste o cartão entre as colunas (no celular, abra o cartão e troque a etapa).
 // Nome, notas e etiquetas são texto digitado pela equipe: sempre por textContent. O servidor é quem decide e guarda a ordem;
 // a tela só antecipa o movimento (e desfaz se o servidor recusar).
 import { candidatosDaFuncao, podeGerirEquipe } from '../../shared/acesso.js';
 import { ETAPAS, rotuloEtapa } from '../../shared/crm.js';
+import { rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
 import { formatarReais } from '../../shared/vendas.js';
 import { chamar } from '../lib/http.js';
 import { abrirDetalhe, formatarZap } from './crm-detalhe.js';
+import { criarVisaoRetornos } from './crm-retornos.js';
 import { abrirGerenciador } from './crm-etiquetas.js';
 import { el } from './dom.js';
-import { avisar, chipEtiqueta, comTrava, textoDoErro } from './ui.js';
+import { abas, avisar, chipEtiqueta, comTrava, textoDoErro } from './ui.js';
 import './crm.css';
 
 const PASSO_ORDEM = 1024; // igual ao do servidor (services/crm.js)
@@ -33,6 +36,7 @@ const ICONES = {
   comentario: 'M4 5h16v10H9l-5 4z',
   arquivo: 'M8 12.5l6.5-6.5a3 3 0 014.2 4.2l-8 8a5 5 0 01-7-7l7.5-7.5',
   tarefa: 'M5 12.5l4.5 4.5L19 7.5',
+  retorno: 'M12 7v5l3.5 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
 };
 
 export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
@@ -42,13 +46,20 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
   let timer = null;
   let rodada = 0;
   let arrastando = null; // id do cartão em movimento
-  let estado = { leads: [], etiquetas: [], pessoas: [] };
+  let estado = { leads: [], etiquetas: [], pessoas: [], retornos: { meusAtrasados: 0, meusHoje: 0, atrasados: 0, hoje: 0 } };
+  let visao = 'quadro';
+  // Relógio do SERVIDOR (o aparelho pode estar adiantado ou atrasado): a última hora que ele informou + o tempo que passou desde então.
+  let relogio = { base: Date.now(), t0: performance.now() };
   let resumo = null;
   const filtros = { busca: '', sdr: '', closer: '', etiqueta: '' };
   const mostrar = Object.fromEntries(ETAPAS.map((e) => [e.id, POR_PAGINA]));
   const refs = {};
 
   const ctx = {
+    agora: () => new Date(relogio.base + (performance.now() - relogio.t0)).toISOString(),
+    sincronizarRelogio(iso) {
+      if (Number.isFinite(Date.parse(iso))) relogio = { base: Date.parse(iso), t0: performance.now() };
+    },
     usuario,
     gestor,
     etiquetas: () => estado.etiquetas,
@@ -79,9 +90,11 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
       if (minha !== rodada || arrastando) return; // chegou uma resposta mais nova (ou há um arrasto em andamento): descarta
       estado = p;
       resumo = r;
+      ctx.sincronizarRelogio(p.agora);
       refs.aviso.textContent = '';
       montarFiltros();
       desenhar();
+      desenharRetornos();
     } catch (err) {
       if (aoSessaoExpirar(err)) return;
       if (!silencioso) refs.aviso.textContent = textoDoErro(err);
@@ -165,6 +178,12 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
     const botao = el('button', { className: 'crm-card__abrir', type: 'button', 'data-rastro': 'Abrir cartão do cliente' }, el('strong', { className: 'crm-card__nome', textContent: l.nome }), ...(sub ? [el('span', { className: 'crm-card__sub', textContent: sub })] : []));
     botao.addEventListener('click', () => abrirDetalhe(ctx, l.id));
     li.append(botao);
+    if (l.proximoRetorno) {
+      const agora = ctx.agora();
+      const sit = situacaoRetorno(l.proximoRetorno.quando, agora);
+      const texto = `Retorno ${rotuloQuando(l.proximoRetorno.quando, agora)}`;
+      li.append(el('span', { className: `crm-card__retorno crm-card__retorno--${sit}`, title: texto }, icone(ICONES.retorno), texto));
+    }
     if (l.etiquetas.length) li.append(etqs);
     if (l.venda) li.append(el('span', { className: 'crm-card__venda', textContent: `${formatarReais(l.venda.vendidoCentavos)} · recebido ${formatarReais(l.venda.recebidoCentavos)}` }));
     if (pessoas.children.length || contagens.children.length) li.append(el('div', { className: 'crm-card__rodape' }, pessoas, contagens));
@@ -190,6 +209,28 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
       col.mais.textContent = `Mostrar mais (${resto})`;
     }
     refs.vazio.hidden = estado.leads.length > 0;
+  }
+
+  /* ───────── retornos: aba, aviso no topo e troca de visão ───────── */
+  function desenharRetornos() {
+    const { meusAtrasados, meusHoje } = estado.retornos;
+    const total = meusAtrasados + meusHoje;
+    refs.visoes.rotular('retornos', total ? `Retornos (${total})` : 'Retornos');
+    const partes = [];
+    if (meusAtrasados) partes.push(`${meusAtrasados} atrasado${meusAtrasados === 1 ? '' : 's'}`);
+    if (meusHoje) partes.push(`${meusHoje} para hoje`);
+    refs.alertaRetornos.hidden = visao !== 'quadro' || !total;
+    refs.alertaRetornos.classList.toggle('crm-alerta-retornos--atrasado', meusAtrasados > 0);
+    refs.alertaTexto.textContent = `Você tem ${total === 1 ? '1 retorno' : `${total} retornos`} para fazer: ${partes.join(' e ')}.`;
+  }
+
+  function trocarVisao(id) {
+    visao = id;
+    refs.vistaQuadro.hidden = id !== 'quadro';
+    refs.visaoRetornos.raiz.hidden = id !== 'retornos';
+    desenharRetornos();
+    if (id === 'retornos') refs.visaoRetornos.abrir();
+    else refs.visaoRetornos.parar();
   }
 
   /* ───────── arrastar e soltar ───────── */
@@ -410,7 +451,9 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
     }
     ligarArrasto(refs.quadro);
 
-    raiz.append(
+    refs.vistaQuadro = el(
+      'div',
+      { className: 'crm-visao' },
       refs.resumo,
       el('div', { className: 'crm-barra' }, busca, refs.fSdr, refs.fCloser, refs.fEtiqueta, refs.limpar, el('span', { className: 'crm-barra__espaco' }), etq, atualizar, novo),
       refs.aviso,
@@ -418,6 +461,14 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
       refs.quadro,
       el('p', { className: 'adm-pequeno crm-dica', textContent: 'Arraste os cartões entre as colunas. No celular, abra o cartão e troque a etapa. Valores de venda ficam visíveis para quem tem acesso ao CRM.' }),
     );
+    refs.visaoRetornos = criarVisaoRetornos({ ctx, abrirCliente: (id) => abrirDetalhe(ctx, id, { aba: 'retornos' }), aoMudar: () => carregar({ silencioso: true }) });
+    refs.visoes = abas([['quadro', 'Quadro'], ['retornos', 'Retornos']], trocarVisao);
+    refs.alertaTexto = el('span');
+    const verRetornos = el('button', { className: 'adm-btn adm-btn--mini', type: 'button', textContent: 'Ver retornos', 'data-rastro': 'Ver retornos pendentes' });
+    verRetornos.addEventListener('click', () => refs.visoes.marcar('retornos'));
+    refs.alertaRetornos = el('div', { className: 'crm-alerta-retornos', role: 'status', hidden: true }, refs.alertaTexto, verRetornos);
+    raiz.append(el('div', { className: 'crm-visoes' }, refs.visoes.barra), refs.alertaRetornos, refs.vistaQuadro, refs.visaoRetornos.raiz);
+    refs.visoes.marcar('quadro');
   }
 
   const ocupado = () => !!document.querySelector('dialog[open]') || !!arrastando;
@@ -428,7 +479,10 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
       aberto = true;
       clearInterval(timer);
       timer = setInterval(() => {
-        if (aberto && document.visibilityState === 'visible' && !ocupado()) carregar({ silencioso: true });
+        if (aberto && document.visibilityState === 'visible' && !ocupado()) {
+          carregar({ silencioso: true });
+          if (visao === 'retornos') refs.visaoRetornos.atualizar({ silencioso: true });
+        }
       }, ATUALIZA_MS);
       carregar().then(() => {
         if (lead && aberto) abrirDetalhe(ctx, lead);
@@ -438,6 +492,7 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
       aberto = false;
       clearInterval(timer);
       rodada += 1; // respostas em voo deixam de valer
+      refs.visaoRetornos?.parar();
     },
   };
 }

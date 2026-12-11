@@ -8,15 +8,13 @@ import { painelChecklists } from './crm-checklists.js';
 import { formNovaEtiqueta } from './crm-etiquetas.js';
 import { painelVendas } from './crm-vendas.js';
 import { el } from './dom.js';
-import { abas, avisar, chipEtiqueta, comTrava, confirmar, dataHora, textoDoErro } from './ui.js';
+import { painelRetornos } from './crm-retornos.js';
+import { abas, avisar, chipEtiqueta, comTrava, confirmar, dataHora, formatarZap, textoDoErro } from './ui.js';
 
 const GOOGLE = { on: 'Ativo no Google', off: 'Não encontrado no Google', desconhecido: 'Não verificado' };
 
 export const formatarCnpj = (d) => (/^\d{14}$/.test(d ?? '') ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : (d ?? ''));
-export const formatarZap = (d) => {
-  const m = /^55(\d{2})(\d{4,5})(\d{4})$/.exec(d ?? '');
-  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : (d ?? '');
-};
+export { formatarZap };
 const vazioParaNulo = (t) => {
   const v = String(t ?? '').trim();
   return v === '' ? null : v;
@@ -164,10 +162,10 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
   pintarChips();
 
   /* ───────── abas ───────── */
-  const contagem = { comentarios: dados.comentarios.length, arquivos: dados.arquivos.length, checklists: '', vendas: dados.vendas.length };
+  const contagem = { retornos: dados.retornos.filter((r) => !r.feitoEm).length, comentarios: dados.comentarios.length, arquivos: dados.arquivos.length, checklists: '', vendas: dados.vendas.length };
   const tarefas = dados.checklists.reduce((s, c) => s + c.itens.length, 0);
   if (tarefas) contagem.checklists = `${dados.checklists.reduce((s, c) => s + c.itens.filter((t) => t.feito).length, 0)}/${tarefas}`;
-  const NOMES = { resumo: 'Dados', comentarios: 'Comentários', arquivos: 'Arquivos', checklists: 'Checklists', vendas: 'Vendas', historico: 'Histórico' };
+  const NOMES = { resumo: 'Dados', retornos: 'Retornos', comentarios: 'Comentários', arquivos: 'Arquivos', checklists: 'Checklists', vendas: 'Vendas', historico: 'Histórico' };
   const rotulo = (k) => (contagem[k] ? `${NOMES[k]} (${contagem[k]})` : NOMES[k]); // 0, '' e indefinido ficam sem número
   const contar = (k) => (n) => {
     contagem[k] = n;
@@ -178,6 +176,7 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
   const paineis = {};
   const construtores = {
     resumo: painelResumo,
+    retornos: () => painelRetornos({ leadId: id, retornos: dados.retornos, ctx, contar: contar('retornos') }),
     comentarios: painelComentarios,
     arquivos: () => painelAnexos({ leadId: id, arquivos: dados.arquivos, ctx, contar: contar('arquivos') }),
     checklists: () => painelChecklists({ leadId: id, checklists: dados.checklists, ctx, contar: contar('checklists') }),

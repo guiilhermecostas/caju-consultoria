@@ -1,16 +1,19 @@
-// CRM: leads por etapa (arrastar entre colunas), etiquetas da equipe, comentários, anexos, checklists e vendas.
+// CRM: leads por etapa (arrastar entre colunas), etiquetas da equipe, comentários, anexos, checklists, vendas e retornos agendados.
 // Quem pode o quê é decidido aqui (o servidor), nunca pelo navegador:
 //  · qualquer pessoa com acesso ao CRM cria/edita/move leads, comenta, anexa, usa checklists, etiquetas e registra vendas;
 //  · apagar lead, apagar venda e renomear/apagar etiqueta ficam com quem tem acesso total (são ações que atingem o time todo);
-//  · comentário e arquivo só quem escreveu/enviou apaga (ou o acesso total).
+//  · comentário e arquivo só quem escreveu/enviou apaga (ou o acesso total);
+//  · retornos (ligar de novo ao cliente no dia e horário combinados): qualquer pessoa com acesso ao CRM marca, reagenda, conclui ou cancela.
 import { podeAcessar, podeGerirEquipe } from '../../shared/acesso.js';
 import { ETAPA_INICIAL, LIMITES_ETIQUETAS, chaveLead, rotuloEtapa } from '../../shared/crm.js';
+import { LIMITES_RETORNO, rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
 import { LIMITES_VENDA, formatarReais, resumirVendas } from '../../shared/vendas.js';
 import { LIMITE_ARQUIVOS_POR_LEAD, LIMITE_TOTAL_POR_LEAD, inspecionarArquivo } from '../lib/anexos.js';
 import { ErroHttp } from '../lib/erros.js';
-import { hojeSP } from '../lib/tempo.js';
+import { hojeSP, localParaUtc, somarDias } from '../lib/tempo.js';
 import { chaveZap } from '../../shared/zap.js';
 
+const LIMITE_RETORNOS_PENDENTES = LIMITES_RETORNO.pendentes;
 export const LIMITES_CRM = Object.freeze({ leads: 5000, comentariosPorLead: 500, checklistsPorLead: 10, tarefasPorChecklist: 50, historico: 100 });
 const PASSO_ORDEM = 1024;
 
@@ -20,7 +23,7 @@ const exigirGestor = (ator, acao) => {
 };
 
 /** Lead como a API entrega (camelCase). `completo` inclui notas, histórico e sócios; a lista do quadro vai enxuta. */
-function paraApi(l, { completo = false, etiquetas = [], contagem = {}, vendas = null } = {}) {
+function paraApi(l, { completo = false, etiquetas = [], contagem = {}, vendas = null, retorno = null } = {}) {
   const base = {
     id: l.id,
     nome: l.nome,
@@ -47,6 +50,7 @@ function paraApi(l, { completo = false, etiquetas = [], contagem = {}, vendas = 
     arquivos: contagem.arquivos ?? 0,
     tarefas: contagem.tarefas ? { total: contagem.tarefas, feitas: contagem.tarefasFeitas ?? 0 } : null,
     venda: vendas,
+    proximoRetorno: retorno,
     temNotas: l.notas.length > 0,
   };
   return completo ? { ...base, notas: l.notas, socios: l.socios, historico: l.historico } : base;
@@ -62,6 +66,20 @@ const comoEtiquetas = (todas, ids = []) => {
   const set = new Set(ids);
   return todas.filter((e) => set.has(e.id)).map(etiquetaApi);
 };
+const nomeDaPessoa = (nomes, email) => nomes.get(email) ?? String(email ?? '').split('@')[0];
+/** Retorno como a API entrega. `situacao` é calculada pelo servidor (atrasado / hoje / próximo / feito) com o relógio dele. */
+export const retornoApi = (r, { agora, nomes, lead = null }) => ({
+  id: r.id,
+  leadId: r.lead_id,
+  quando: r.quando,
+  nota: r.nota,
+  responsavel: { email: r.responsavel_email, nome: nomeDaPessoa(nomes, r.responsavel_email) },
+  criadoPor: nomeDaPessoa(nomes, r.criado_por),
+  feitoEm: r.feito_em,
+  feitoPor: r.feito_por ? nomeDaPessoa(nomes, r.feito_por) : null,
+  situacao: situacaoRetorno(r.quando, agora, r.feito_em),
+  ...(lead ? { cliente: { id: lead.id, nome: lead.nome, whatsapp: lead.whatsapp, telefone: lead.telefone, etapa: lead.etapa } } : {}),
+});
 export const checklistApi = (c) => ({ id: c.id, titulo: c.titulo, itens: c.itens.map((t) => ({ id: t.id, texto: t.texto, feito: t.feito, feitoPor: t.feito_por, feitoEm: t.feito_em })) });
 
 export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
@@ -130,20 +148,39 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
 
   // ───────── quadro ─────────
   /** Tudo que o quadro precisa numa chamada só. */
-  async function painel() {
-    const [leads, etiquetas, porLead, contagens, vendas, pessoas] = await Promise.all([repo.listarLeads(), repo.listarEtiquetas(), repo.etiquetasPorLead(), repo.contagensPorLead(), repo.listarVendasComParcelas(), equipe.pessoas()]);
+  async function painel(ator) {
+    const [leads, etiquetas, porLead, contagens, vendas, pessoas, pendentes] = await Promise.all([repo.listarLeads(), repo.listarEtiquetas(), repo.etiquetasPorLead(), repo.contagensPorLead(), repo.listarVendasComParcelas(), equipe.pessoas(), repo.listarRetornos({ feito: false, limite: LIMITE_RETORNOS_PENDENTES })]);
     const vendasPorLead = resumoDeVendas(vendas);
+    const agora = agoraIso();
+    // O retorno mais próximo de cada cliente aparece no cartão; o resumo conta o que é da pessoa logada (e o que é de todos).
+    const proximoPorLead = new Map();
+    const resumoRetornos = { meusAtrasados: 0, meusHoje: 0, atrasados: 0, hoje: 0 };
+    for (const r of pendentes) {
+      const situacao = situacaoRetorno(r.quando, agora);
+      if (!proximoPorLead.has(r.lead_id)) proximoPorLead.set(r.lead_id, { id: r.id, quando: r.quando, situacao, responsavel: r.responsavel_email });
+      if (situacao === 'atrasado' || situacao === 'hoje') {
+        const chave = situacao === 'atrasado' ? 'atrasados' : 'hoje';
+        resumoRetornos[chave] += 1;
+        if (r.responsavel_email === ator.email) resumoRetornos[situacao === 'atrasado' ? 'meusAtrasados' : 'meusHoje'] += 1;
+      }
+    }
     return {
-      leads: leads.map((l) => paraApi(l, { etiquetas: comoEtiquetas(etiquetas, porLead[l.id]), contagem: contagens[l.id], vendas: vendasPorLead[l.id] ?? null })),
+      agora,
+      leads: leads.map((l) => paraApi(l, { etiquetas: comoEtiquetas(etiquetas, porLead[l.id]), contagem: contagens[l.id], vendas: vendasPorLead[l.id] ?? null, retorno: proximoPorLead.get(l.id) ?? null })),
       etiquetas: etiquetas.map(etiquetaApi),
       pessoas,
+      retornos: resumoRetornos,
     };
   }
 
   async function detalhe(id) {
     const l = await leadOuErro(id);
-    const [porLead, todas, comentarios, arquivos, checklists, vendas] = await Promise.all([repo.etiquetasPorLead(), repo.listarEtiquetas(), repo.listarComentarios(id), repo.listarArquivos(id), repo.listarChecklists(id), repo.listarVendas(id)]);
+    const [porLead, todas, comentarios, arquivos, checklists, vendas, pendentes, feitos, pessoas] = await Promise.all([repo.etiquetasPorLead(), repo.listarEtiquetas(), repo.listarComentarios(id), repo.listarArquivos(id), repo.listarChecklists(id), repo.listarVendas(id), repo.listarRetornos({ feito: false, leadId: id }), repo.listarRetornos({ feito: true, leadId: id, limite: 10 }), equipe.pessoas()]);
+    const nomes = new Map(pessoas.map((p) => [p.email, p.nome]));
+    const agora = agoraIso();
     return {
+      agora,
+      retornos: [...pendentes, ...feitos].map((r) => retornoApi(r, { agora, nomes })),
       lead: paraApi(l, { completo: true, etiquetas: comoEtiquetas(todas, porLead[id]) }),
       comentarios: comentarios.map(comentarioApi),
       arquivos: arquivos.map(arquivoApi),
@@ -419,6 +456,87 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     return { venda: vendaApi(await repo.obterVenda(p.venda_id)) };
   }
 
+  // ───────── retornos ─────────
+  async function retornoOuErro(id) {
+    const r = await repo.obterRetorno(id);
+    if (!r) throw naoEncontrado('Retorno');
+    return r;
+  }
+
+  /** Dia + horário no relógio de São Paulo → instante UTC. Precisa estar no futuro e dentro de um ano. */
+  function instanteDoRetorno(data, hora) {
+    const hoje = hojeSP(relogio());
+    const quando = localParaUtc(data, hora);
+    const erro = (msg) => new ErroHttp(422, 'DADOS_INVALIDOS', 'Confira os campos destacados.', { [data === hoje ? 'hora' : 'data']: msg });
+    if (quando.getTime() <= relogio().getTime()) throw erro('Escolha um dia e horário que ainda não passou.');
+    if (data > somarDias(hoje, LIMITES_RETORNO.diasAFrente)) throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Confira os campos destacados.', { data: 'Escolha uma data nos próximos 12 meses.' });
+    return quando.toISOString();
+  }
+
+  const nomesDaEquipe = async () => new Map((await equipe.pessoas()).map((p) => [p.email, p.nome]));
+
+  async function marcarRetorno(ator, leadId, d) {
+    const lead = await leadOuErro(leadId);
+    await checarPessoas({ responsavel: d.responsavel });
+    const quando = instanteDoRetorno(d.data, d.hora);
+    if ((await repo.contarRetornosPendentes(leadId)) >= LIMITES_RETORNO.pendentesPorLead) throw new ErroHttp(422, 'LIMITE_RETORNOS', `Este cliente já tem ${LIMITES_RETORNO.pendentesPorLead} retornos pendentes. Conclua ou cancele algum.`);
+    if ((await repo.contarRetornosPendentes()) >= LIMITES_RETORNO.pendentes) throw new ErroHttp(422, 'LIMITE_RETORNOS', `O CRM chegou ao limite de ${LIMITES_RETORNO.pendentes} retornos pendentes.`);
+    const responsavel = d.responsavel ?? ator.email;
+    const r = await repo.criarRetorno({ leadId, quando, nota: d.nota ?? '', responsavel, criadoPor: ator.email });
+    if (!r) throw naoEncontrado('Cliente');
+    const nomes = await nomesDaEquipe();
+    const agora = agoraIso();
+    await anotar(lead, ator, `Marcou retorno para ${rotuloQuando(quando, agora)}${responsavel !== ator.email ? ` (com ${nomeDaPessoa(nomes, responsavel)})` : ''}`);
+    return { retorno: retornoApi(r, { agora, nomes }) };
+  }
+
+  async function editarRetorno(ator, id, d) {
+    const atual = await retornoOuErro(id);
+    if (atual.feito_em) throw new ErroHttp(409, 'RETORNO_CONCLUIDO', 'Este retorno já foi concluído. Reabra-o para mudar o horário.');
+    await checarPessoas({ responsavel: d.responsavel });
+    const mudar = {};
+    if (d.data !== undefined) mudar.quando = instanteDoRetorno(d.data, d.hora);
+    if (d.nota !== undefined) mudar.nota = d.nota;
+    if (d.responsavel !== undefined) mudar.responsavel_email = d.responsavel;
+    const r = await repo.atualizarRetorno(id, mudar);
+    if (!r) throw naoEncontrado('Retorno');
+    const nomes = await nomesDaEquipe();
+    const agora = agoraIso();
+    const lead = await repo.obterLead(r.lead_id);
+    if (lead && mudar.quando && mudar.quando !== atual.quando) await anotar(lead, ator, `Reagendou o retorno para ${rotuloQuando(mudar.quando, agora)}`);
+    return { retorno: retornoApi(r, { agora, nomes }) };
+  }
+
+  /** Conclui o retorno ("já liguei") ou o reabre. Repetir a mesma ação não muda nada. */
+  async function concluirRetorno(ator, id, { feito }) {
+    const atual = await retornoOuErro(id);
+    const nomes = await nomesDaEquipe();
+    const agora = agoraIso();
+    if (!!atual.feito_em === feito) return { retorno: retornoApi(atual, { agora, nomes }) };
+    const r = await repo.atualizarRetorno(id, feito ? { feito_em: agora, feito_por: ator.email } : { feito_em: null, feito_por: null });
+    if (!r) throw naoEncontrado('Retorno');
+    const lead = await repo.obterLead(r.lead_id);
+    if (lead) await anotar(lead, ator, feito ? `Concluiu o retorno de ${rotuloQuando(r.quando, agora)}` : `Reabriu o retorno de ${rotuloQuando(r.quando, agora)}`);
+    return { retorno: retornoApi(r, { agora, nomes }) };
+  }
+
+  async function removerRetorno(ator, id) {
+    const atual = await retornoOuErro(id);
+    await repo.removerRetorno(id);
+    const lead = await repo.obterLead(atual.lead_id);
+    if (lead) await anotar(lead, ator, `Cancelou o retorno de ${rotuloQuando(atual.quando, agoraIso())}`);
+    return { ok: true };
+  }
+
+  /** Lista para a aba "Retornos": pendentes (do mais próximo ao mais distante) ou os últimos concluídos. */
+  async function retornos(ator, { situacao = 'pendentes' } = {}) {
+    const feito = situacao === 'feitos';
+    const [lista, leads, nomes] = await Promise.all([repo.listarRetornos({ feito, limite: feito ? LIMITES_RETORNO.feitosMostrados : LIMITES_RETORNO.pendentes }), repo.listarLeads(), nomesDaEquipe()]);
+    const porId = new Map(leads.map((l) => [l.id, l]));
+    const agora = agoraIso();
+    return { agora, retornos: lista.filter((r) => porId.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: porId.get(r.lead_id) })) };
+  }
+
   /** Números acumulados para a visão geral (hoje e, depois, os relatórios com os sócios). */
   async function resumo() {
     const [leads, vendas] = await Promise.all([repo.listarLeads(), repo.listarVendasComParcelas()]);
@@ -435,5 +553,6 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     comentar, removerComentario, anexar, baixar, removerArquivo,
     criarChecklist, renomearChecklist, removerChecklist, criarTarefa, editarTarefa, removerTarefa,
     registrarVenda, removerVenda, marcarParcela, resumo,
+    retornos, marcarRetorno, editarRetorno, concluirRetorno, removerRetorno,
   };
 }

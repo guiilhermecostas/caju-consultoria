@@ -26,6 +26,7 @@
 .adm-vazio { color: var(--muted); text-align: center; padding: 22px 10px; border: 1.5px dashed var(--line); border-radius: 16px; }
 .adm-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 999px; background: rgba(11, 26, 51, 0.07); font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .adm-chip--ok { background: #d9f5e3; color: #0d5a2c; }
+.adm-chip--perigo { background: #fde4e1; color: var(--perigo); }
 .adm-chip--alerta { background: #fff2c2; color: #6b5200; }
 .adm-chip--perigo { background: #ffdcd8; color: #8a1a10; }
 .adm-chip--marca { background: #ffe6d6; color: #9a3a00; }

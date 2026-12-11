@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { esquemaAnexo, esquemaChecklist, esquemaComentario, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaPagarParcela, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
+import { esquemaAnexo, esquemaChecklist, esquemaComentario, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaFiltroRetornos, esquemaPagarParcela, esquemaRetornoEditar, esquemaRetornoFeito, esquemaRetornoNovo, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
 import { HORA, MIN, limitar } from './middleware.js';
 
 // CRM. Já dentro do roteador do admin: exige sessão E acesso à área "crm". Cada rota valida o id (uuid) e o corpo (zod strict).
@@ -8,7 +8,7 @@ export function rotasCrm({ crm, limites }) {
   const r = Router();
   const id = (req, nome = 'id') => validar(esquemaId, req.params[nome]);
 
-  r.get('/painel', async (req, res) => res.json(await crm.painel()));
+  r.get('/painel', async (req, res) => res.json(await crm.painel(req.admin)));
   r.get('/resumo', async (req, res) => res.json(await crm.resumo()));
 
   // leads
@@ -59,6 +59,13 @@ export function rotasCrm({ crm, limites }) {
   r.post('/leads/:id/vendas', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.registrarVenda(req.admin, id(req), validar(esquemaVenda, req.body))));
   r.delete('/vendas/:id', async (req, res) => res.json(await crm.removerVenda(req.admin, id(req))));
   r.post('/parcelas/:id/pagamento', async (req, res) => res.json(await crm.marcarParcela(req.admin, id(req), validar(esquemaPagarParcela, req.body))));
+
+  // retornos: ligar de novo ao cliente no dia e horário combinados
+  r.get('/retornos', async (req, res) => res.json(await crm.retornos(req.admin, validar(esquemaFiltroRetornos, req.query))));
+  r.post('/leads/:id/retornos', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.marcarRetorno(req.admin, id(req), validar(esquemaRetornoNovo, req.body))));
+  r.patch('/retornos/:id', async (req, res) => res.json(await crm.editarRetorno(req.admin, id(req), validar(esquemaRetornoEditar, req.body))));
+  r.post('/retornos/:id/concluir', async (req, res) => res.json(await crm.concluirRetorno(req.admin, id(req), validar(esquemaRetornoFeito, req.body ?? {}))));
+  r.delete('/retornos/:id', async (req, res) => res.json(await crm.removerRetorno(req.admin, id(req))));
 
   return r;
 }
