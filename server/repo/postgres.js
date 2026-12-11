@@ -637,6 +637,80 @@ export function criarRepoPostgres(db) {
       return (await q('removerArquivo', 'delete from public.caju_crm_arquivos where id = $1', [id])).rowCount > 0;
     },
 
+    // ───────── conversas do WhatsApp (aba Suporte; o texto chega aqui JÁ cifrado, ver lib/cofre.js) ─────────
+    /** Grava a mensagem e cria/atualiza a conversa dela, tudo num comando só (atômico). Repetida = ignorada. */
+    async zapGravarMensagem({ chat, msg }) {
+      await q(
+        'zapGravarMensagem',
+        `with c as (
+           insert into public.caju_zap_conversas (id, jid, numero, nome, dono_numero, nao_lidas, ultimo_em)
+           values ($1::text, $2::text, $3::text, $4::text, $5::text, $6::int, $7::timestamptz)
+           on conflict (id) do update set
+             nome = coalesce(excluded.nome, public.caju_zap_conversas.nome),
+             dono_numero = coalesce(excluded.dono_numero, public.caju_zap_conversas.dono_numero),
+             nao_lidas = excluded.nao_lidas,
+             ultimo_em = greatest(public.caju_zap_conversas.ultimo_em, excluded.ultimo_em)
+           returning id
+         )
+         insert into public.caju_zap_mensagens (chat_id, msg_id, de_mim, texto_cifrado, midia, em)
+         select id, $8::text, $9::boolean, $10::text, $11::boolean, $12::timestamptz from c
+         on conflict (chat_id, msg_id) do nothing`,
+        [chat.id, chat.jid, chat.numero, chat.nome, chat.donoNumero, chat.naoLidas, iso(chat.ultimoEm), msg.id, msg.deMim, msg.textoCifrado, msg.midia, iso(msg.em)],
+      );
+    },
+
+    /** Só o que muda sem mensagem nova: nome do contato e contagem de não lidas. */
+    async zapAtualizarConversa(id, { nome = null, naoLidas = null } = {}) {
+      await q('zapAtualizarConversa', 'update public.caju_zap_conversas set nome = coalesce($2::text, nome), nao_lidas = coalesce($3::int, nao_lidas) where id = $1', [id, nome, naoLidas]);
+    },
+
+    async zapApagarMensagens(chatId, msgIds) {
+      if (!msgIds.length) return 0;
+      return (await q('zapApagarMensagens', 'delete from public.caju_zap_mensagens where chat_id = $1 and msg_id = any($2::text[])', [chatId, msgIds])).rowCount ?? 0;
+    },
+
+    async zapApagarConversas(ids) {
+      if (!ids.length) return 0;
+      return (await q('zapApagarConversas', 'delete from public.caju_zap_conversas where id = any($1::text[])', [ids])).rowCount ?? 0; // as mensagens saem junto (on delete cascade)
+    },
+
+    /** Conversas ativas desde `desdeMs`, mais recentes primeiro, cada uma com as últimas `porConversa` mensagens em ordem cronológica. */
+    async zapCarregar({ desdeMs, maxConversas, porConversa }) {
+      const desde = iso(desdeMs);
+      const cs = (await q('zapCarregar', 'select id, jid, numero, nome, dono_numero, nao_lidas, ultimo_em from public.caju_zap_conversas where ultimo_em >= $1 order by ultimo_em desc limit $2', [desde, maxConversas])).rows;
+      if (!cs.length) return [];
+      const ms = (
+        await q(
+          'zapCarregarMensagens',
+          `select chat_id, msg_id, de_mim, texto_cifrado, midia, em from (
+             select m.*, row_number() over (partition by chat_id order by em desc) as rn
+             from public.caju_zap_mensagens m where chat_id = any($1::text[]) and em >= $2
+           ) t where rn <= $3 order by chat_id, em asc`,
+          [cs.map((c) => c.id), desde, porConversa],
+        )
+      ).rows;
+      const porChat = new Map(cs.map((c) => [c.id, []]));
+      for (const m of ms) porChat.get(m.chat_id)?.push({ id: m.msg_id, deMim: m.de_mim, textoCifrado: m.texto_cifrado, midia: m.midia, em: new Date(m.em).getTime() });
+      return cs.map((c) => ({ id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.dono_numero, naoLidas: Number(c.nao_lidas), ultimoEm: new Date(c.ultimo_em).getTime(), mensagens: porChat.get(c.id) }));
+    },
+
+    /** Retenção: apaga o que é anterior a `antesMs`. */
+    async zapExpirar(antesMs) {
+      const conversas = (await q('zapExpirarConversas', 'delete from public.caju_zap_conversas where ultimo_em < $1', [iso(antesMs)])).rowCount ?? 0;
+      const mensagens = (await q('zapExpirarMensagens', 'delete from public.caju_zap_mensagens where em < $1', [iso(antesMs)])).rowCount ?? 0;
+      return { conversas, mensagens };
+    },
+
+    /** "Desconectar": some tudo. */
+    async zapApagarTudo() {
+      return (await q('zapApagarTudo', 'delete from public.caju_zap_conversas', [])).rowCount ?? 0;
+    },
+
+    /** Trocou o número conectado: as conversas do número antigo não podem aparecer no novo. */
+    async zapApagarDeOutroNumero(numero) {
+      return (await q('zapApagarDeOutroNumero', 'delete from public.caju_zap_conversas where dono_numero is not null and dono_numero <> $1', [numero])).rowCount ?? 0;
+    },
+
     async contarAbordagens(desde) {
       return (await q('contarAbordagens', 'select count(*)::int as n from public.caju_crm_leads where abordado_em >= $1', [desde])).rows[0].n;
     },

@@ -1,8 +1,11 @@
 // WhatsApp conectado ao sistema (aba Suporte): a equipe lê o QR code uma vez e o número fica ligado ao servidor.
 // ⚠ Usa o protocolo NÃO oficial do WhatsApp Web (biblioteca Baileys). A Meta pode banir o número se houver spam.
 //   Por isso: número dedicado, limite de envios por minuto e só conversas 1 a 1 (grupos e transmissões são ignorados).
-// Segurança: a sessão fica cifrada em disco (lib/auth-cifrada.js); conversas ficam só na MEMÓRIA do servidor (somem ao
-// reiniciar); texto vindo do WhatsApp é tratado como não confiável (saneado aqui e mostrado com textContent no painel).
+// Segurança: a sessão fica cifrada em disco (lib/auth-cifrada.js). As conversas ficam na memória (é de onde a tela lê)
+// E são gravadas no banco com o TEXTO CIFRADO (lib/cofre.js), por `retencaoDias` (90 por padrão): assim sobrevivem a
+// reinícios e deploys, e o servidor apaga o que passou do prazo. Texto vindo do WhatsApp é tratado como não confiável
+// (saneado aqui e mostrado com textContent no painel). Falha ao gravar no banco nunca derruba o atendimento: só vai para o log.
+import { criarCofre } from '../lib/cofre.js';
 import { ErroHttp } from '../lib/erros.js';
 import { ErroAuth, apagarSessaoEmDisco, credsPareadas, existeSessao } from '../lib/auth-cifrada.js';
 import { abrirAuthReal, criarSocketReal, qrParaMatriz } from './whatsapp-baileys.js';
@@ -13,6 +16,9 @@ const MAX_TEXTO = 4000;
 const CODIGO_DESLOGADO = 401;
 const CODIGO_SUBSTITUIDA = 440;
 const CODIGO_REINICIAR = 515;
+const DIA_MS = 86_400_000;
+const FAXINA_MS = 6 * 3_600_000; // de quanto em quanto tempo o servidor apaga o que passou da retenção
+const ESPERA_FINAL_MS = 3_000; // ao desligar, espera as gravações pendentes por no máximo isso
 
 const controle = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩﻿]/g;
 const sanear = (t, max) => String(t ?? '').normalize('NFC').replace(controle, '').slice(0, max);
@@ -51,6 +57,7 @@ export function textoDaMensagem(message) {
 
 export function criarServicoWhatsapp({
   config,
+  repo,
   relogio = () => new Date(),
   log = console,
   abrirAuth = () => abrirAuthReal({ pasta: config.whatsapp.pasta, segredo: config.segredoSessao }),
@@ -74,15 +81,81 @@ export function criarServicoWhatsapp({
   const chats = new Map(); // id → { id, jid, numero, nome, mensagens[], naoLidas, ultimoEm }
   const lidParaTelefone = new Map(); // id "-l" → id "-s" (quando o WhatsApp informa os dois)
   let envios = []; // instantes dos envios do último minuto
+  const cofre = criarCofre(config.segredoSessao);
+  let fila = Promise.resolve(); // gravações no banco, uma de cada vez e na ordem em que aconteceram (nunca rejeita)
+  let carregou = null; // promessa do carregamento inicial (só guarda se deu certo)
+  let faxina = null;
 
   const agora = () => relogio().getTime();
+  const limiteRetencao = () => agora() - lim.retencaoDias * DIA_MS;
   const naoLidasTotal = () => [...chats.values()].reduce((s, c) => s + c.naoLidas, 0);
 
+  // ───────── banco (conversas guardadas) ─────────
+  function persistir(operacao, tarefa) {
+    fila = fila.then(tarefa).catch((e) => log.error(`[whatsapp] não consegui guardar no banco (${operacao}):`, e.message));
+    return fila;
+  }
+
+  const rotulo = (chatId, msgId) => `${chatId}|${msgId}`;
+
+  async function carregar() {
+    const lista = await repo.zapCarregar({ desdeMs: limiteRetencao(), maxConversas: lim.maxConversas, porConversa: lim.maxMensagens });
+    let ilegiveis = 0;
+    for (const r of lista) {
+      if (chats.has(r.id)) continue;
+      const mensagens = [];
+      for (const m of r.mensagens) {
+        const texto = cofre.decifrar(m.textoCifrado, rotulo(r.id, m.id));
+        if (texto === null) ilegiveis += 1; // segredo do servidor mudou ou linha adulterada: pula só essa mensagem
+        else mensagens.push({ id: m.id, deMim: m.deMim, texto: sanear(texto, MAX_TEXTO), em: m.em, midia: m.midia });
+      }
+      chats.set(r.id, { id: r.id, jid: jidDoId(r.id), numero: r.id.endsWith('-s') ? r.id.slice(0, -2) : null, nome: r.nome ? sanear(r.nome, 80) : null, donoNumero: r.donoNumero, mensagens, naoLidas: r.naoLidas, ultimoEm: r.ultimoEm });
+    }
+    if (ilegiveis) log.warn(`[whatsapp] ${ilegiveis} mensagem(ns) guardada(s) não puderam ser lidas (SESSION_SECRET mudou?).`);
+    if (lista.length) log.info(`[whatsapp] ${lista.length} conversa(s) restaurada(s) do banco`);
+  }
+
+  /** Lê as conversas do banco na primeira vez; se o banco falhar, tenta de novo na próxima conexão. */
+  const carregarUmaVez = () =>
+    (carregou ??= carregar().catch((e) => {
+      carregou = null;
+      log.error('[whatsapp] não consegui restaurar as conversas do banco:', e.message);
+    }));
+
+  /** Retenção: tira da memória e do banco o que passou do prazo. */
+  async function expirar() {
+    const antes = limiteRetencao();
+    for (const [id, c] of chats) {
+      if (c.ultimoEm < antes) chats.delete(id);
+      else c.mensagens = c.mensagens.filter((m) => m.em >= antes);
+    }
+    let resultado = { conversas: 0, mensagens: 0 };
+    await persistir('expirar', async () => {
+      resultado = await repo.zapExpirar(antes);
+    });
+    return resultado;
+  }
+
+  /** "Desconectar": apaga as conversas do banco AGORA e só segue se conseguiu (o aviso na tela promete que foram apagadas). */
+  async function apagarConversasDoBanco() {
+    await fila;
+    try {
+      await repo.zapApagarTudo();
+    } catch (e) {
+      log.error('[whatsapp] não consegui apagar as conversas do banco:', e.message);
+      throw new ErroHttp(502, 'APAGAR_FALHOU', 'Não consegui apagar as conversas guardadas agora. Tente de novo em instantes.');
+    }
+  }
+
   // ───────── conversas ─────────
+  /** Tira as conversas mais antigas quando passa do teto e devolve os ids removidos. */
   function podarChats() {
-    if (chats.size <= lim.maxConversas) return;
+    if (chats.size <= lim.maxConversas) return [];
     const velhos = [...chats.values()].sort((a, b) => a.ultimoEm - b.ultimoEm).slice(0, chats.size - lim.maxConversas);
     for (const c of velhos) chats.delete(c.id);
+    const ids = velhos.map((c) => c.id);
+    persistir('podar', () => repo.zapApagarConversas(ids));
+    return ids;
   }
 
   function resolverId(jid, jidAlternativo) {
@@ -96,7 +169,7 @@ export function criarServicoWhatsapp({
   function chatDe(id, nome = null) {
     let c = chats.get(id);
     if (!c) {
-      c = { id, jid: jidDoId(id), numero: id.endsWith('-s') ? id.slice(0, -2) : null, nome: null, mensagens: [], naoLidas: 0, ultimoEm: 0 };
+      c = { id, jid: jidDoId(id), numero: id.endsWith('-s') ? id.slice(0, -2) : null, nome: null, donoNumero: perfil.numero, mensagens: [], naoLidas: 0, ultimoEm: 0 };
       chats.set(id, c);
     }
     if (nome) c.nome = sanear(nome, 80).trim() || c.nome;
@@ -107,16 +180,27 @@ export function criarServicoWhatsapp({
     const id = resolverId(msg?.key?.remoteJid, msg?.key?.remoteJidAlt);
     const conteudo = textoDaMensagem(msg?.message);
     if (!id || !conteudo || !msg.key?.id) return;
-    const c = chatDe(id, msg.key.fromMe ? null : msg.pushName);
-    if (c.mensagens.some((m) => m.id === msg.key.id)) return; // eco/duplicada
     const segundos = Number(msg.messageTimestamp);
     const em = Number.isFinite(segundos) && segundos > 0 ? segundos * 1000 : agora();
-    c.mensagens.push({ id: sanear(msg.key.id, 64), deMim: !!msg.key.fromMe, texto: sanear(conteudo.texto, MAX_TEXTO), em, midia: conteudo.midia });
+    if (em < limiteRetencao()) return; // mais velha que o prazo de guarda: nem entra (o histórico do pareamento traz coisa antiga)
+    const c = chatDe(id, msg.key.fromMe ? null : msg.pushName);
+    const msgId = sanear(msg.key.id, 64);
+    if (c.mensagens.some((m) => m.id === msgId)) return; // eco/duplicada
+    const nova = { id: msgId, deMim: !!msg.key.fromMe, texto: sanear(conteudo.texto, MAX_TEXTO), em, midia: conteudo.midia };
+    c.mensagens.push(nova);
     c.mensagens.sort((a, b) => a.em - b.em);
-    if (c.mensagens.length > lim.maxMensagens) c.mensagens.splice(0, c.mensagens.length - lim.maxMensagens);
+    const saiu = c.mensagens.length > lim.maxMensagens ? c.mensagens.splice(0, c.mensagens.length - lim.maxMensagens) : [];
     c.ultimoEm = Math.max(c.ultimoEm, em);
     if (!msg.key.fromMe && !historico) c.naoLidas += 1;
-    podarChats();
+    const podadas = podarChats();
+    // o que a memória descartou também sai do banco; e o que já nasceu descartado nem chega a ser gravado
+    if (!saiu.includes(nova) && !podadas.includes(c.id)) {
+      const chat = { id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.donoNumero, naoLidas: c.naoLidas, ultimoEm: c.ultimoEm };
+      const registro = { id: nova.id, deMim: nova.deMim, textoCifrado: cofre.cifrar(nova.texto, rotulo(c.id, nova.id)), midia: nova.midia, em: nova.em };
+      persistir('mensagem', () => repo.zapGravarMensagem({ chat, msg: registro }));
+    }
+    const antigas = saiu.filter((m) => m !== nova).map((m) => m.id);
+    if (antigas.length && !podadas.includes(c.id)) persistir('aparar', () => repo.zapApagarMensagens(c.id, antigas));
   }
 
   // ───────── conexão ─────────
@@ -158,11 +242,23 @@ export function criarServicoWhatsapp({
       const id = String(sock?.user?.id ?? '');
       perfil = { numero: /^(\d{5,20})/.exec(id)?.[1] ?? null, nome: sanear(sock?.user?.name, 80) || null };
       log.info('[whatsapp] conectado');
+      adotarNumero();
     } else if (connection === 'connecting' && estado !== 'aguardando-qr') {
       estado = 'conectando';
     } else if (connection === 'close') {
       aoFechar(minha, s, lastDisconnect?.error?.output?.statusCode).catch((e) => log.error('[whatsapp] falha ao tratar a queda:', e.message));
     }
+  }
+
+  /** Conversas guardadas de OUTRO número não podem aparecer neste (trocou o chip/aparelho); as sem dono passam a ser deste. */
+  function adotarNumero() {
+    const numero = perfil.numero;
+    if (!numero) return;
+    for (const [id, c] of chats) {
+      if (c.donoNumero && c.donoNumero !== numero) chats.delete(id);
+      else c.donoNumero ??= numero;
+    }
+    persistir('outro-numero', () => repo.zapApagarDeOutroNumero(numero));
   }
 
   async function aoFechar(minha, s, codigo) {
@@ -173,7 +269,7 @@ export function criarServicoWhatsapp({
     if (codigo === CODIGO_DESLOGADO) {
       // saiu pelo celular (Aparelhos conectados → Desconectar): a sessão não vale mais
       log.warn('[whatsapp] sessão encerrada pelo celular');
-      await limparSessao('deslogado');
+      await limparSessao('deslogado'); // sair pelo celular apaga a sessão e também as conversas guardadas (memória e banco)
       return;
     }
     if (codigo === CODIGO_SUBSTITUIDA) {
@@ -203,6 +299,7 @@ export function criarServicoWhatsapp({
     estado = 'conectando';
     try {
       auth ??= await abrirAuth();
+      await carregarUmaVez(); // as conversas guardadas voltam ANTES de chegar qualquer mensagem nova
       if (minha !== geracao) return;
       const s = await criarSocket({ state: auth.state });
       if (minha !== geracao) {
@@ -222,10 +319,13 @@ export function criarServicoWhatsapp({
       });
       s.ev.on('contacts.upsert', (lista = []) => {
         if (!vigente(minha, s)) return;
-        for (const c of lista) {
-          const id = resolverId(c?.id, c?.phoneNumber);
-          const nome = c?.name ?? c?.notify;
-          if (id && nome && chats.has(id)) chatDe(id, nome);
+        for (const contato of lista) {
+          const id = resolverId(contato?.id, contato?.phoneNumber);
+          const nome = contato?.name ?? contato?.notify;
+          if (!id || !nome || !chats.has(id)) continue;
+          const antes = chats.get(id).nome;
+          const c = chatDe(id, nome);
+          if (c.nome !== antes) persistir('nome', () => repo.zapAtualizarConversa(id, { nome: c.nome }));
         }
       });
     } catch (e) {
@@ -242,7 +342,7 @@ export function criarServicoWhatsapp({
     }
   }
 
-  async function limparSessao(porque) {
+  async function limparSessao(porque, { apagarConversas = true } = {}) {
     geracao += 1;
     limparTimer();
     await fecharSocket();
@@ -252,8 +352,11 @@ export function criarServicoWhatsapp({
       log.error('[whatsapp] não consegui apagar a sessão do disco:', e.message);
     }
     auth = null;
-    chats.clear();
-    lidParaTelefone.clear();
+    if (apagarConversas) {
+      chats.clear();
+      lidParaTelefone.clear();
+      persistir('apagar-tudo', () => repo.zapApagarTudo()); // reforço: o `desconectar` já apagou antes e conferiu
+    }
     qr = null;
     perfil = { numero: null, nome: null };
     tentativas = 0;
@@ -264,7 +367,7 @@ export function criarServicoWhatsapp({
   /** Começa a conexão (mostra o QR se ainda não há aparelho pareado). */
   async function conectar() {
     if (estado !== 'desconectado') return estadoAtual();
-    if (motivo === 'sessao-ilegivel') await limparSessao(null); // sessão guardada não abre mais: começa do zero
+    if (motivo === 'sessao-ilegivel') await limparSessao(null, { apagarConversas: false }); // sessão guardada não abre mais: começa do zero (o histórico guardado fica)
     geracao += 1;
     tentativas = 0;
     motivo = null;
@@ -274,6 +377,7 @@ export function criarServicoWhatsapp({
 
   /** Sai do WhatsApp (some o aparelho da lista do celular) e apaga a sessão e as conversas do servidor. */
   async function desconectar() {
+    await apagarConversasDoBanco(); // se não conseguir apagar, nada muda e a pessoa pode tentar de novo
     const s = sock;
     if (s && estado === 'conectado') {
       try {
@@ -288,18 +392,25 @@ export function criarServicoWhatsapp({
 
   /** Ao subir o servidor: se já existe sessão guardada, reconecta sozinho. */
   async function retomar() {
+    await carregarUmaVez();
+    expirar().catch((e) => log.error('[whatsapp] falha ao apagar conversas vencidas:', e.message));
+    faxina ??= setInterval(() => expirar().catch((e) => log.error('[whatsapp] falha ao apagar conversas vencidas:', e.message)), FAXINA_MS);
+    faxina.unref?.();
     if (estado === 'desconectado' && (await temSessaoGuardada())) await conectar();
   }
 
   async function encerrar() {
     geracao += 1;
     limparTimer();
+    if (faxina) clearInterval(faxina);
+    faxina = null;
     await fecharSocket();
+    await Promise.race([fila, new Promise((ok) => setTimeout(ok, ESPERA_FINAL_MS).unref?.())]); // deixa as gravações pendentes terminarem
   }
 
   // ───────── consultas ─────────
   function estadoAtual() {
-    return { estado, motivo, qr, numero: perfil.numero, nome: perfil.nome, conversas: chats.size, naoLidas: naoLidasTotal() };
+    return { estado, motivo, qr, numero: perfil.numero, nome: perfil.nome, conversas: chats.size, naoLidas: naoLidasTotal(), retencaoDias: lim.retencaoDias };
   }
 
   const vista = (c) => {
@@ -318,7 +429,10 @@ export function criarServicoWhatsapp({
   function marcarLida(id) {
     const c = chats.get(id);
     if (!c) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Conversa não encontrada.');
-    c.naoLidas = 0;
+    if (c.naoLidas) {
+      c.naoLidas = 0;
+      persistir('lida', () => repo.zapAtualizarConversa(id, { naoLidas: 0 }));
+    }
     return { ok: true };
   }
 
@@ -374,5 +488,5 @@ export function criarServicoWhatsapp({
   /** O cartão da conversa para o número, se já existe uma. */
   const idPorNumero = (numero) => (chats.has(`${numero}-s`) ? `${numero}-s` : null);
 
-  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, conversas, conversa, marcarLida, enviar, iniciarConversa, idPorNumero };
+  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, iniciarConversa, idPorNumero };
 }

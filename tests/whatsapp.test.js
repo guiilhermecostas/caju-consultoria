@@ -56,7 +56,7 @@ function criarFalsos() {
   return { deps, socks, apagou, agendados, estadoAuth, atual: () => socks.at(-1) };
 }
 
-const msg = (id, de, texto, extra = {}) => ({ key: { id, remoteJid: `${de}@s.whatsapp.net`, fromMe: false }, pushName: 'Maria da Padaria', messageTimestamp: 1_780_000_000, message: { conversation: texto }, ...extra });
+const msg = (id, de, texto, extra = {}) => ({ key: { id, remoteJid: `${de}@s.whatsapp.net`, fromMe: false }, pushName: 'Maria da Padaria', messageTimestamp: 1_796_890_000, message: { conversation: texto }, ...extra });
 
 describe('funções puras do WhatsApp', () => {
   test('idDoJid/jidDoId: só conversa 1 a 1; grupo, status e canal são ignorados', () => {

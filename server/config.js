@@ -96,6 +96,8 @@ export function carregarConfig(env = process.env) {
       aberturasPorDia: inteiro(ler('WHATSAPP_ABERTURAS_POR_DIA') || '40', 'WHATSAPP_ABERTURAS_POR_DIA', 1, 500),
       maxConversas: 100,
       maxMensagens: 200,
+      // Por quanto tempo as conversas ficam guardadas no banco (texto cifrado). Passou disso, o servidor apaga (LGPD: guarda só o necessário).
+      retencaoDias: inteiro(ler('WHATSAPP_RETENCAO_DIAS') || '90', 'WHATSAPP_RETENCAO_DIAS', 1, 365),
     },
     // Ligar para clientes pelo navegador (aba Suporte). O segredo da chave e o token de autenticação só existem aqui, no servidor.
     twilio: twilioPreenchidas.length

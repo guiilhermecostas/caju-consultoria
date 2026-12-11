@@ -103,7 +103,11 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
             el('li', { textContent: 'Use um número dedicado ao atendimento, não o pessoal.' }),
             el('li', { textContent: 'Fale com quem pediu contato ou já conversou com você; evite disparo em massa.' }),
             el('li', { textContent: 'O sistema limita as mensagens por minuto e as abordagens por dia para proteger o número.' }),
-            el('li', { textContent: 'As conversas ficam só na memória do servidor: se ele reiniciar, o histórico daqui some (o do celular continua).' }),
+            (() => {
+              const li = el('li', { textContent: 'As conversas ficam guardadas por 90 dias, com o texto cifrado, e depois são apagadas. Ao desconectar, são apagadas na hora.' });
+              li.dataset.supRetencao = 'lista';
+              return li;
+            })(),
           ),
         ),
       ),
@@ -114,6 +118,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
           'div',
           { className: 'adm-sup__cab' },
           el('span', { className: 'adm-chip adm-chip--ok adm-sup__numero' }),
+          el('span', { className: 'adm-pequeno adm-sup__guarda' }),
           ...(gestor ? [(() => {
             const b = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Desconectar' });
             b.dataset.supDesconectar = '';
@@ -170,8 +175,10 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
     q('.adm-sup__chat').hidden = !conectado;
     if (conectado) {
       q('.adm-sup__numero').textContent = `Conectado${estado.numero ? `: ${formatarNumero(estado.numero)}` : ''}${estado.nome ? ` · ${estado.nome}` : ''}`;
+      if (estado.retencaoDias) q('.adm-sup__guarda').textContent = `Conversas guardadas por ${estado.retencaoDias} dias`;
       return;
     }
+    if (estado.retencaoDias) q('[data-sup-retencao]').textContent = `As conversas ficam guardadas por ${estado.retencaoDias} dias, com o texto cifrado, e depois são apagadas. Ao desconectar, são apagadas na hora.`;
     const titulos = { desconectado: 'WhatsApp não conectado', 'aguardando-qr': 'Leia o QR code', conectando: 'Conectando…' };
     q('.adm-sup__titulo').textContent = titulos[estado.estado] ?? 'WhatsApp';
     const texto = q('.adm-sup__texto');
@@ -189,7 +196,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
   }
 
   async function desconectar() {
-    if (!(await confirmar({ titulo: 'Desconectar o WhatsApp?', texto: 'O aparelho sai da lista do celular e as conversas guardadas aqui são apagadas. Para voltar, será preciso ler um novo QR.', ok: 'Desconectar', perigo: true }))) return;
+    if (!(await confirmar({ titulo: 'Desconectar o WhatsApp?', texto: 'O aparelho sai da lista do celular e as conversas guardadas aqui (inclusive as do banco de dados) são apagadas. Para voltar, será preciso ler um novo QR.', ok: 'Desconectar', perigo: true }))) return;
     try {
       estado = await chamar('/admin/suporte/desconectar', { metodo: 'POST' });
       conversas = [];

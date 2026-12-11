@@ -26,6 +26,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const comentarios = new Map(); // id → linha
   const retornos = new Map(); // id → linha
   const ligacoes = new Map(); // id → linha (ligações pelo painel)
+  const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
   const etiquetas = new Map(); // id → linha
   const vinculos = new Map(); // leadId → Set de etiquetaId
@@ -607,6 +608,67 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
 
     async removerArquivo(id) {
       return arquivos.delete(id);
+    },
+
+    // ───────── conversas do WhatsApp (aba Suporte; o texto chega aqui JÁ cifrado) ─────────
+    async zapGravarMensagem({ chat, msg }) {
+      const c = zapConversas.get(chat.id) ?? { id: chat.id, jid: chat.jid, numero: chat.numero, nome: null, donoNumero: null, naoLidas: 0, ultimoEm: 0, mensagens: new Map() };
+      c.nome = chat.nome ?? c.nome;
+      c.donoNumero = chat.donoNumero ?? c.donoNumero;
+      c.naoLidas = chat.naoLidas;
+      c.ultimoEm = Math.max(c.ultimoEm, chat.ultimoEm);
+      if (!c.mensagens.has(msg.id)) c.mensagens.set(msg.id, { id: msg.id, deMim: msg.deMim, textoCifrado: msg.textoCifrado, midia: msg.midia, em: msg.em });
+      zapConversas.set(c.id, c);
+    },
+
+    async zapAtualizarConversa(id, { nome = null, naoLidas = null } = {}) {
+      const c = zapConversas.get(id);
+      if (!c) return;
+      if (nome !== null) c.nome = nome;
+      if (naoLidas !== null) c.naoLidas = naoLidas;
+    },
+
+    async zapApagarMensagens(chatId, msgIds) {
+      const c = zapConversas.get(chatId);
+      return c ? msgIds.filter((id) => c.mensagens.delete(id)).length : 0;
+    },
+
+    async zapApagarConversas(ids) {
+      return ids.filter((id) => zapConversas.delete(id)).length;
+    },
+
+    async zapCarregar({ desdeMs, maxConversas, porConversa }) {
+      return [...zapConversas.values()]
+        .filter((c) => c.ultimoEm >= desdeMs)
+        .sort((a, b) => b.ultimoEm - a.ultimoEm)
+        .slice(0, maxConversas)
+        .map((c) => ({ id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.donoNumero, naoLidas: c.naoLidas, ultimoEm: c.ultimoEm, mensagens: [...c.mensagens.values()].filter((m) => m.em >= desdeMs).sort((a, b) => a.em - b.em).slice(-porConversa).map((m) => ({ ...m })) }));
+    },
+
+    async zapExpirar(antesMs) {
+      let conversas = 0;
+      let mensagens = 0;
+      for (const [id, c] of zapConversas) {
+        if (c.ultimoEm < antesMs) {
+          zapConversas.delete(id);
+          conversas += 1;
+          continue;
+        }
+        for (const [mid, m] of c.mensagens) if (m.em < antesMs) mensagens += c.mensagens.delete(mid) ? 1 : 0;
+      }
+      return { conversas, mensagens };
+    },
+
+    async zapApagarTudo() {
+      const n = zapConversas.size;
+      zapConversas.clear();
+      return n;
+    },
+
+    async zapApagarDeOutroNumero(numero) {
+      let n = 0;
+      for (const [id, c] of zapConversas) if (c.donoNumero && c.donoNumero !== numero) n += zapConversas.delete(id) ? 1 : 0;
+      return n;
     },
 
     async contarAbordagens(desde) {

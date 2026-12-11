@@ -160,7 +160,7 @@ function whatsappFalso() {
   };
   return { deps, atual: () => socks.at(-1) };
 }
-const mensagem = (id, de, texto, nome = 'Maria da Padaria') => ({ key: { id, remoteJid: de, fromMe: false }, pushName: nome, messageTimestamp: 1_780_000_000, message: { conversation: texto } });
+const mensagem = (id, de, texto, nome = 'Maria da Padaria') => ({ key: { id, remoteJid: de, fromMe: false }, pushName: nome, messageTimestamp: 1_796_890_000, message: { conversation: texto } });
 
 const CONVERSA = '5511988887777-s'; // celular brasileiro
 const FIXO = '551133334444-s';

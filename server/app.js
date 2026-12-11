@@ -39,7 +39,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   const crm = criarServicoCrm({ repo, equipe, relogio });
   const atividade = criarServicoAtividade({ repo, equipe, relogio, log });
   const metas = criarServicoMetas({ repo, equipe, mailer, config, relogio, log });
-  const whatsapp = criarServicoWhatsapp({ config, relogio, log, ...whatsappDeps }); // whatsappDeps: os testes trocam o WhatsApp real por um falso
+  const whatsapp = criarServicoWhatsapp({ config, repo, relogio, log, ...whatsappDeps }); // whatsappDeps: os testes trocam o WhatsApp real por um falso
   const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, config, relogio, log });
   const ligacoes = criarServicoLigacoes({ repo, crm, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });

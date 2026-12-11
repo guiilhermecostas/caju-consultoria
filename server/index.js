@@ -31,8 +31,8 @@ app.locals.servicos.whatsapp.retomar().catch((e) => console.error('[whatsapp] n�
 const encerrar = () => {
   salas.fechar();
   app.locals.servicos.lembretes.parar();
-  app.locals.servicos.whatsapp.encerrar().catch(() => {});
-  servidor.close(() => (pool ? pool.end() : Promise.resolve()).finally(() => process.exit(0)));
+  // termina as gravações de conversas pendentes ANTES de fechar o banco
+  app.locals.servicos.whatsapp.encerrar().catch(() => {}).finally(() => servidor.close(() => (pool ? pool.end() : Promise.resolve()).finally(() => process.exit(0))));
 };
 process.on('SIGTERM', encerrar);
 process.on('SIGINT', encerrar);
