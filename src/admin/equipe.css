@@ -1,0 +1,26 @@
+.adm-equipe__barra { margin: 14px 0 6px; }
+.adm-equipe__lista { margin-top: 10px; display: grid; gap: 12px; }
+.adm-pessoa { display: grid; gap: 10px; }
+.adm-pessoa--inativa { opacity: 0.65; }
+.adm-pessoa__topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.adm-pessoa__id { display: grid; min-width: 0; }
+.adm-pessoa__id strong { overflow-wrap: anywhere; }
+.adm-pessoa__id span { overflow-wrap: anywhere; }
+.adm-dialogo--largo { max-width: min(94vw, 560px); width: 100%; max-height: 92dvh; overflow: auto; }
+.adm-form-grade { display: grid; gap: 14px; }
+.adm-opcoes { display: grid; gap: 8px; }
+.adm-opcao { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); cursor: pointer; min-height: 52px; }
+.adm-opcao:has(input:checked) { border-color: var(--ink); background: #fff; }
+.adm-opcao input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--brand); }
+.adm-opcao span { display: grid; gap: 2px; min-width: 0; }
+.adm-opcao small { color: var(--muted); font-size: 13px; }
+.adm-opcao--off { opacity: 0.55; cursor: not-allowed; }
+.adm-opcao--curta { min-height: 48px; }
+@media (min-width: 560px) { .adm-equipe__areas .adm-opcoes { grid-template-columns: 1fr 1fr; } }
+
+.adm-form-nota {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}

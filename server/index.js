@@ -1,0 +1,39 @@
+// Ponto de entrada: `npm run api` (desenvolvimento) ou `npm start` (produção, serve também o site em dist/).
+import { criarApp } from './app.js';
+import { carregarConfig } from './config.js';
+import { criarMailerConsole, criarMailerResend } from './mailer/mailers.js';
+import { criarRepoMemoria } from './repo/memoria.js';
+import { ligarWebSocket } from './ws/salas.js';
+import { criarPoolPostgres, criarRepoPostgres } from './repo/postgres.js';
+
+const config = carregarConfig();
+
+const pool = config.databaseUrl ? criarPoolPostgres({ url: config.databaseUrl, ssl: config.databaseSsl }) : null;
+const repo = pool ? criarRepoPostgres(pool) : criarRepoMemoria(); // sem DATABASE_URL só fora de produção (config.js exige em produção)
+
+const mailer = config.resendKey
+  ? criarMailerResend({ chave: config.resendKey, remetente: config.remetente, responderPara: config.adminEmail })
+  : criarMailerConsole();
+
+if (repo.nome === 'memoria') console.warn('[aviso] DATABASE_URL ausente: usando banco EM MEMÓRIA (os dados somem ao reiniciar).');
+if (mailer.nome === 'console') console.warn('[aviso] RESEND_API_KEY ausente: e-mails aparecem só no terminal.');
+
+const app = criarApp({ config, repo, mailer, pastaSite: config.producao || process.env.SERVIR_SITE === '1' ? config.pastaSite : null });
+
+const servidor = app.listen(config.porta, config.producao ? '0.0.0.0' : '127.0.0.1', () => {
+  console.info(`Caju API em http://127.0.0.1:${config.porta} (${config.producao ? 'produção' : 'desenvolvimento'} · banco: ${repo.nome} · e-mail: ${mailer.nome})`);
+});
+
+const salas = ligarWebSocket({ servidor, config, ...app.locals.servicos });
+app.locals.servicos.lembretes.iniciar(); // lembretes de reunião (3 h, 1 h e 20 min antes)
+app.locals.servicos.whatsapp.retomar().catch((e) => console.error('[whatsapp] não consegui retomar a sessão:', e.message)); // reconecta sozinho se já houver aparelho pareado
+
+const encerrar = () => {
+  salas.fechar();
+  app.locals.servicos.lembretes.parar();
+  app.locals.servicos.whatsapp.encerrar().catch(() => {});
+  servidor.close(() => (pool ? pool.end() : Promise.resolve()).finally(() => process.exit(0)));
+};
+process.on('SIGTERM', encerrar);
+process.on('SIGINT', encerrar);
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e?.message ?? e));

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Painel · Caju Consultoria</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+</head>
+<body class="admin">
+  <header class="adm-topo">
+    <a class="adm-marca" href="/admin" aria-label="Painel da Caju"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>painel</b></span></a>
+    <div class="adm-topo__dir" data-usuario hidden>
+      <span class="adm-email" data-email-admin></span>
+      <button class="adm-btn adm-btn--fantasma" type="button" data-sair>Sair</button>
+    </div>
+  </header>
+
+  <main class="adm-main" id="app">
+    <p class="adm-carregando" data-tela="carregando" role="status">Carregando…</p>
+
+    <!-- 1 · e-mail -->
+    <section class="adm-cartao adm-login" data-tela="email" hidden aria-labelledby="t-email">
+      <h1 id="t-email">Entrar no painel</h1>
+      <p class="adm-sub">Digite o e-mail do administrador. Enviamos um código de 6 números, sem senha para decorar.</p>
+      <form data-form-email novalidate>
+        <label class="adm-campo">
+          <span>E-mail</span>
+          <input name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" required>
+        </label>
+        <p class="adm-erro" data-erro-email role="alert"></p>
+        <button class="adm-btn" type="submit">Receber código</button>
+      </form>
+    </section>
+
+    <!-- 2 · código -->
+    <section class="adm-cartao adm-login" data-tela="codigo" hidden aria-labelledby="t-codigo">
+      <h1 id="t-codigo">Digite o código</h1>
+      <p class="adm-sub" data-sub-codigo>Se o e-mail for o do administrador, o código chega em instantes e vale por 10 minutos.</p>
+      <form data-form-codigo novalidate>
+        <label class="adm-campo">
+          <span>Código de 6 números</span>
+          <input class="adm-codigo" name="codigo" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="000000" required>
+        </label>
+        <p class="adm-erro" data-erro-codigo role="alert"></p>
+        <button class="adm-btn" type="submit">Entrar</button>
+      </form>
+      <div class="adm-links">
+        <button class="adm-link" type="button" data-reenviar>Reenviar código</button>
+        <button class="adm-link" type="button" data-trocar-email>Usar outro e-mail</button>
+      </div>
+    </section>
+
+    <!-- 3 · painel -->
+    <section class="adm-painel" data-tela="painel" hidden aria-labelledby="t-painel">
+      <nav class="adm-lateral" aria-label="Seções do painel">
+        <button type="button" class="adm-nav" data-secao="reunioes" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Reuniões</span></button>
+        <button type="button" class="adm-nav" data-secao="meet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3z"/></svg><span>Meet</span></button>
+        <button type="button" class="adm-nav" data-secao="sdr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5V6M12 18v2.5M3.5 12H6M18 12h2.5"/></svg><span>SDR</span></button>
+        <button type="button" class="adm-nav" data-secao="crm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1.8"/><rect x="10" y="4.5" width="5" height="10" rx="1.8"/><rect x="16.5" y="4.5" width="4" height="6.5" rx="1.6"/></svg><span>CRM</span></button>
+        <button type="button" class="adm-nav" data-secao="suporte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10.5H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/></svg><span>Suporte</span></button>
+        <button type="button" class="adm-nav" data-secao="metas"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.8"/></svg><span>Metas</span></button>
+        <button type="button" class="adm-nav" data-secao="equipe" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Equipe</span></button>
+        <button type="button" class="adm-nav" data-secao="atividade" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></svg><span>Atividade</span></button>
+      </nav>
+
+      <div class="adm-conteudo">
+      <p class="adm-rastro-aviso" data-rastro-aviso role="note" hidden></p>
+      <div class="adm-faixa-metas" data-metas-faixa role="region" aria-label="Suas metas" hidden></div>
+      <div class="adm-cab">
+        <h1 id="t-painel" data-titulo-secao>Reuniões</h1>
+        <button class="adm-btn adm-btn--fantasma" type="button" data-atualizar>Atualizar</button>
+      </div>
+
+      <!-- seção: reuniões (calendário + dia + lista) -->
+      <div data-conteudo="reunioes" id="sec-reunioes">
+        <div class="adm-cal-wrap">
+          <section class="adm-cal" aria-label="Calendário de reuniões">
+            <div class="adm-cal__nav">
+              <button type="button" class="adm-seta" data-cal-ant aria-label="Mês anterior"></button>
+              <h2 data-cal-titulo aria-live="polite"></h2>
+              <button type="button" class="adm-seta adm-seta--dir" data-cal-prox aria-label="Próximo mês"></button>
+              <button type="button" class="adm-btn adm-btn--fantasma adm-btn--mini" data-cal-hoje>Hoje</button>
+            </div>
+            <div class="adm-cal__semana" aria-hidden="true"><span>dom</span><span>seg</span><span>ter</span><span>qua</span><span>qui</span><span>sex</span><span>sáb</span></div>
+            <div class="adm-cal__grade" data-cal-grade></div>
+          </section>
+          <section class="adm-dia" aria-labelledby="t-dia">
+            <h2 id="t-dia" data-dia-titulo></h2>
+            <p class="adm-aviso" data-dia-aviso role="status"></p>
+            <ul class="adm-lista" data-dia-lista></ul>
+          </section>
+        </div>
+
+        <h2 class="adm-subtitulo">Todas as conversas</h2>
+        <div class="adm-abas" role="group" aria-label="Filtro">
+          <button type="button" class="adm-aba" data-filtro="proximos" aria-pressed="true">Próximas</button>
+          <button type="button" class="adm-aba" data-filtro="passados" aria-pressed="false">Passadas</button>
+          <button type="button" class="adm-aba" data-filtro="cancelados" aria-pressed="false">Canceladas</button>
+        </div>
+        <p class="adm-aviso" data-aviso role="status"></p>
+        <ul class="adm-lista" data-lista></ul>
+      </div>
+
+      <!-- seção: Meet (criar sala ou entrar numa que já existe) -->
+      <div data-conteudo="meet" id="sec-meet" hidden>
+        <div class="adm-meet">
+          <section class="adm-cartao adm-meet__cartao" aria-labelledby="t-nova">
+            <h2 id="t-nova">Nova reunião</h2>
+            <p class="adm-sub">Cria uma sala agora, sem agendamento. Você entra como anfitrião e manda o link para quem vai participar. A sala fica aberta por 4 horas.</p>
+            <button class="adm-btn adm-btn--laranja" type="button" data-meet-criar>Criar sala</button>
+            <p class="adm-erro" data-meet-erro-criar role="alert"></p>
+            <div class="adm-meet__criada" data-meet-criada hidden>
+              <label class="adm-campo"><span>Link para compartilhar</span><input type="text" readonly data-meet-link></label>
+              <div class="adm-meet__acoes">
+                <a class="adm-btn adm-btn--laranja" data-meet-entrar-nova href="#" target="_blank" rel="noopener">Entrar agora</a>
+                <button class="adm-btn adm-btn--fantasma" type="button" data-copiar-nova>Copiar link</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="adm-cartao adm-meet__cartao" aria-labelledby="t-entrar">
+            <h2 id="t-entrar">Entrar em uma sala</h2>
+            <p class="adm-sub">Cole o link ou o código da sala (de uma reunião agendada ou de uma sala criada aqui).</p>
+            <form data-meet-form novalidate>
+              <label class="adm-campo"><span>Link ou código</span><input name="codigo" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/reuniao/…"></label>
+              <p class="adm-erro" data-meet-erro role="alert"></p>
+              <button class="adm-btn" type="submit">Entrar</button>
+            </form>
+          </section>
+        </div>
+
+        <div data-so-reunioes>
+          <h2 class="adm-subtitulo">Reuniões de hoje</h2>
+          <p class="adm-aviso" data-hoje-aviso role="status"></p>
+          <ul class="adm-lista" data-hoje-lista></ul>
+        </div>
+      </div>
+
+      <!-- seção: SDR (prospecção de empresas por região, busca inteligente com o Claude) -->
+      <div data-conteudo="sdr" id="sec-sdr" hidden>
+        <p class="adm-sub adm-sdr__intro">O Claude pesquisa na web as empresas de uma região e confere as fontes. Filtre quem tem (ou não) Instagram, site próprio e WhatsApp.</p>
+
+        <section class="adm-cartao adm-sdr__config" data-sdr-config hidden aria-labelledby="t-sdr-config-ia">
+          <h2 id="t-sdr-config-ia">Falta ativar a busca inteligente</h2>
+          <p class="adm-sub">A busca inteligente usa o Claude (Anthropic) com pesquisa na web. Ela precisa de uma chave da sua conta da Anthropic:</p>
+          <ol class="adm-passos">
+            <li>No console da Anthropic (platform.claude.com), adicione saldo e crie uma chave de API.</li>
+            <li>No arquivo <code>.env</code> do servidor, adicione <code>ANTHROPIC_API_KEY=sua-chave</code> e reinicie o servidor.</li>
+          </ol>
+          <p class="adm-pequeno">A chave fica só no servidor: nunca vai para o navegador.</p>
+        </section>
+
+        <form class="adm-cartao adm-sdr__form" data-sdr-form novalidate>
+          <button class="adm-sdr__cabeca" type="button" data-sdr-alternar aria-expanded="true" aria-controls="sdr-form-corpo">
+            <span class="adm-sdr__cabeca-txt"><strong data-sdr-cab-titulo>Buscar empresas</strong><small data-sdr-cab-sub hidden></small></span>
+            <span class="adm-sdr__cabeca-acao"><span data-sdr-cab-acao>Recolher</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+          </button>
+          <div class="adm-sdr__corpo" id="sdr-form-corpo" data-sdr-form-corpo>
+          <div class="adm-sdr__campos">
+            <label class="adm-campo"><span>O que você procura?</span><input name="segmento" type="text" list="sdr-segmentos" maxlength="80" required autocomplete="off" placeholder="ex.: clínica odontológica"></label>
+            <label class="adm-campo"><span>Onde?</span><input name="local" type="text" maxlength="100" required autocomplete="off" placeholder="ex.: Pinheiros, São Paulo - SP"></label>
+            <datalist id="sdr-segmentos" data-sdr-segmentos></datalist>
+          </div>
+          <fieldset class="adm-filtros">
+            <legend>Perfil desejado <small>orientam a pesquisa do Claude e valem na hora para as empresas já carregadas</small></legend>
+            <div class="adm-filtros__grade" data-sdr-filtros></div>
+            <div class="adm-seguidores" data-sdr-seguidores></div>
+          </fieldset>
+          <label class="adm-check"><input type="checkbox" name="verificarSites" checked><span>Abrir os sites das empresas para conferir <small>(acha Instagram e WhatsApp dentro do site; leva alguns segundos a mais)</small></span></label>
+          <p class="adm-erro" data-sdr-erro role="alert"></p>
+          <div class="adm-sdr__acoes">
+            <button class="adm-btn adm-btn--laranja" type="submit" data-sdr-buscar>Buscar empresas</button>
+            <span class="adm-pequeno" data-sdr-uso></span>
+          </div>
+          </div>
+        </form>
+
+        <section class="adm-sdr__res" data-sdr-resultados hidden aria-label="Resultados da busca">
+          <div class="adm-sdr__barra">
+            <p class="adm-sdr__resumo" data-sdr-resumo role="status"></p>
+            <div class="adm-sdr__ferramentas">
+              <div class="adm-vista" role="group" aria-label="Modo de visualização">
+                <button type="button" data-sdr-vista="cartoes" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>Cartões</button>
+                <button type="button" data-sdr-vista="lista" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>Lista</button>
+              </div>
+              <button class="adm-btn adm-btn--fantasma adm-btn--mini" type="button" data-sdr-csv>Exportar CSV</button>
+            </div>
+          </div>
+          <p class="adm-sdr__ia-aviso">Estes dados foram lidos da web por uma IA. Abra as fontes e confirme o contato antes de abordar.</p>
+          <p class="adm-aviso" data-sdr-vazio role="status"></p>
+          <ul class="adm-lista adm-sdr__lista" data-sdr-lista></ul>
+          <div class="adm-sdr__mais"><button class="adm-btn adm-btn--fantasma" type="button" data-sdr-mais hidden>Carregar mais empresas</button></div>
+        </section>
+      </div>
+
+      <!-- novas áreas: o conteúdo é montado por src/admin/crm.js, suporte.js e equipe.js -->
+      <div data-conteudo="crm" id="sec-crm" hidden></div>
+      <div data-conteudo="suporte" id="sec-suporte" hidden></div>
+      <div data-conteudo="metas" id="sec-metas" hidden></div>
+      <div data-conteudo="equipe" id="sec-equipe" hidden></div>
+      <div data-conteudo="atividade" id="sec-atividade" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="adm-dialogo" data-dialogo aria-labelledby="t-dialogo">
+    <form method="dialog">
+      <h2 id="t-dialogo">Cancelar esta conversa?</h2>
+      <p data-dialogo-texto></p>
+      <p class="adm-sub">O horário volta a ficar livre e o cliente recebe um e-mail avisando.</p>
+      <div class="adm-dialogo__acoes">
+        <button class="adm-btn adm-btn--fantasma" value="nao">Manter</button>
+        <button class="adm-btn adm-btn--perigo" value="sim">Cancelar conversa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/src/admin/admin.js"></script>
+</body>
+</html>

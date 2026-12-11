@@ -1,0 +1,450 @@
+// Painel do administrador. Todo texto de cliente entra no DOM por textContent (nunca innerHTML): sem XSS.
+import '@fontsource-variable/inter/wght.css';
+import './admin.css';
+import { podeAcessar, podeGerirEquipe } from '../../shared/acesso.js';
+import { AVISO_MONITORAMENTO } from '../../shared/atividade.js';
+import { EQUIPES, FATURAMENTOS, rotuloDe } from '../../shared/opcoes.js';
+import { ErroApi, chamar } from '../lib/http.js';
+import { criarAtividade } from './atividade.js';
+import { criarCrm } from './crm.js';
+import { $, $$, copiar, el } from './dom.js';
+import { criarEquipe } from './equipe.js';
+import { criarMetas } from './metas.js';
+import { criarFaixaMetas } from './metas-faixa.js';
+import { criarRastro } from './rastro.js';
+import { criarSdr } from './sdr.js';
+import { criarSuporte } from './suporte.js';
+
+const FUSO = 'America/Sao_Paulo';
+const fmt = (opcoes) => new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, ...opcoes });
+const fDia = fmt({ weekday: 'short', day: '2-digit', month: 'short' });
+const fHora = fmt({ hour: '2-digit', minute: '2-digit' });
+const fCriado = fmt({ day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+let filtro = 'proximos';
+let emailPedido = '';
+let reenvioTimer = null;
+
+function mostrar(tela) {
+  if (tela !== 'painel') {
+    pararAreas();
+    rastro.parar();
+  }
+  $$('[data-tela]').forEach((s) => (s.hidden = s.dataset.tela !== tela));
+  document.body.classList.toggle('no-painel', tela === 'painel'); // o painel usa a largura toda (barra lateral + conteúdo)
+  $('[data-usuario]').hidden = tela !== 'painel';
+  const foco = { email: 'input[name=email]', codigo: 'input[name=codigo]' }[tela];
+  if (foco) $(foco)?.focus();
+}
+
+/* ───────── login ───────── */
+function contagemReenvio() {
+  const b = $('[data-reenviar]');
+  let s = 30;
+  clearInterval(reenvioTimer);
+  b.disabled = true;
+  const atualiza = () => (b.textContent = s > 0 ? `Reenviar código (${s}s)` : 'Reenviar código');
+  atualiza();
+  reenvioTimer = setInterval(() => {
+    s -= 1;
+    atualiza();
+    if (s <= 0) {
+      clearInterval(reenvioTimer);
+      b.disabled = false;
+    }
+  }, 1000);
+}
+
+async function pedirCodigo(email) {
+  await chamar('/admin/codigo', { metodo: 'POST', corpo: { email } });
+  emailPedido = email;
+  $('[data-sub-codigo]').textContent = `Se ${email} for o e-mail do administrador, o código chega em instantes e vale por 10 minutos.`;
+  $('input[name=codigo]').value = '';
+  $('[data-erro-codigo]').textContent = '';
+  mostrar('codigo');
+  contagemReenvio();
+}
+
+$('[data-form-email]').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const erro = $('[data-erro-email]');
+  const botao = $('button[type=submit]', e.target);
+  const email = e.target.elements.email.value.trim().toLowerCase();
+  erro.textContent = '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return (erro.textContent = 'Digite um e-mail válido.');
+  botao.disabled = true;
+  try {
+    await pedirCodigo(email);
+  } catch (err) {
+    erro.textContent = err.message;
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+$('[data-form-codigo]').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const erro = $('[data-erro-codigo]');
+  const botao = $('button[type=submit]', e.target);
+  const codigo = e.target.elements.codigo.value.replace(/\D/g, '');
+  erro.textContent = '';
+  if (codigo.length !== 6) return (erro.textContent = 'O código tem 6 números.');
+  botao.disabled = true;
+  try {
+    await chamar('/admin/entrar', { metodo: 'POST', corpo: { email: emailPedido, codigo } });
+    await abrirPainel();
+  } catch (err) {
+    erro.textContent = err.message;
+    e.target.elements.codigo.select();
+  } finally {
+    botao.disabled = false;
+  }
+});
+$('input[name=codigo]').addEventListener('input', (e) => {
+  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+});
+$('[data-reenviar]').addEventListener('click', async () => {
+  try {
+    await pedirCodigo(emailPedido);
+  } catch (err) {
+    $('[data-erro-codigo]').textContent = err.message;
+  }
+});
+$('[data-trocar-email]').addEventListener('click', () => mostrar('email'));
+
+/* ───────── painel ───────── */
+const sessaoExpirou = (err) => {
+  if (!(err instanceof ErroApi) || err.status !== 401) return false;
+  mostrar('email');
+  $('[data-erro-email]').textContent = 'Sua sessão expirou. Entre de novo.';
+  return true;
+};
+
+const chaveDia = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(d); // AAAA-MM-DD no fuso de São Paulo
+const fMes = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+const fDiaLongo = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
+const urlDaSala = (sala) => `${location.origin}/reuniao/${sala}`;
+
+let secao = 'reunioes';
+let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servidor; o navegador só usa para esconder o que não é da pessoa (o servidor recusa de qualquer jeito)
+const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a) });
+let areas = {}; // crm, suporte, metas, equipe, atividade: criadas a cada login (dependem de quem entrou)
+let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
+const rastro = criarRastro({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')) }); // contador de atividade: só liga para quem não é o dono
+let confirmadas = []; // próximas + passadas confirmadas (alimenta calendário, "dia" e "hoje")
+let hojeChave = chaveDia(new Date());
+let mesVisto = { ano: Number(hojeChave.slice(0, 4)), mes: Number(hojeChave.slice(5, 7)) - 1 };
+let diaSel = hojeChave;
+
+const expirou = (err) => sessaoExpirou(err);
+const SECOES = { reunioes: 'Reuniões', meet: 'Meet', sdr: 'SDR', crm: 'CRM', suporte: 'Suporte', metas: 'Metas', equipe: 'Equipe', atividade: 'Atividade' };
+const liberada = (id) => !!usuario && (id === 'metas' ? true : id === 'atividade' ? usuario.papel === 'dono' : id === 'equipe' ? podeGerirEquipe(usuario) : podeAcessar(usuario, id)); // Atividade: só o dono
+const primeiraLiberada = () => Object.keys(SECOES).find(liberada) ?? 'reunioes';
+const secaoDoHash = () => {
+  const h = location.hash.slice(1);
+  return Object.hasOwn(SECOES, h) && liberada(h) ? h : primeiraLiberada();
+};
+
+function pararAreas() {
+  for (const a of Object.values(areas)) a.fechar?.();
+  faixaMetas?.parar();
+}
+
+function montarAreas() {
+  pararAreas();
+  for (const id of ['crm', 'suporte', 'metas', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
+  const base = { usuario, aoSessaoExpirar: expirou };
+  faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
+  areas = {
+    crm: criarCrm({ ...base, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
+    suporte: criarSuporte({ ...base, raiz: $('[data-conteudo=suporte]') }),
+    metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),
+    equipe: criarEquipe({ ...base, raiz: $('[data-conteudo=equipe]') }),
+    atividade: criarAtividade({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=atividade]') }),
+  };
+}
+
+async function abrirPainel() {
+  usuario = await chamar('/admin/sessao');
+  $('[data-email-admin]').textContent = usuario.nome && usuario.nome !== usuario.email ? `${usuario.nome} · ${usuario.email}` : usuario.email;
+  $$('[data-secao]').forEach((b) => (b.hidden = !liberada(b.dataset.secao)));
+  $('[data-so-reunioes]').hidden = !liberada('reunioes');
+  montarAreas();
+  const medido = usuario.papel !== 'dono'; // quem é medido vê um aviso fixo em todas as áreas
+  const aviso = $('[data-rastro-aviso]');
+  aviso.textContent = medido ? AVISO_MONITORAMENTO : '';
+  aviso.hidden = !medido;
+  mostrar('painel');
+  if (medido) rastro.iniciar();
+  faixaMetas.iniciar();
+  trocarSecao(secaoDoHash());
+  if (liberada('reunioes')) await carregarTudo();
+}
+
+function trocarSecao(nova, params = {}) {
+  if (!Object.hasOwn(SECOES, nova) || !liberada(nova)) nova = primeiraLiberada();
+  const mudou = nova !== secao;
+  if (mudou) areas[secao]?.fechar?.();
+  secao = nova;
+  if (mudou) faixaMetas?.atualizar(); // o andamento pode ter mudado com o que a pessoa acabou de fazer
+  $$('[data-secao]').forEach((b) => {
+    if (b.dataset.secao === nova) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  $('[data-secao][aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // barra de baixo rolável no celular: mantém a área atual à vista
+  $$('[data-conteudo]').forEach((c) => (c.hidden = c.dataset.conteudo !== nova));
+  rastro.navegou(nova);
+  document.body.classList.toggle('secao-larga', nova === 'crm' || nova === 'suporte'); // o quadro do CRM e as conversas pedem mais largura
+  $('[data-titulo-secao]').textContent = SECOES[nova];
+  $('[data-atualizar]').hidden = nova !== 'reunioes';
+  history.replaceState(null, '', nova === primeiraLiberada() ? location.pathname + location.search : `#${nova}`);
+  if (nova === 'sdr') sdr.abrir();
+  else areas[nova]?.abrir(params);
+  window.scrollTo({ top: 0 });
+}
+
+async function carregarTudo() {
+  hojeChave = chaveDia(new Date());
+  await Promise.all([carregar(), carregarCalendario()]);
+}
+
+async function carregar() {
+  const aviso = $('[data-aviso]');
+  const lista = $('[data-lista]');
+  aviso.textContent = 'Carregando…';
+  try {
+    const r = await chamar(`/admin/agendamentos?filtro=${filtro}`);
+    lista.replaceChildren(...r.agendamentos.map((a) => cartao(a)));
+    aviso.textContent = r.agendamentos.length ? '' : { proximos: 'Nenhuma conversa marcada pela frente.', passados: 'Nenhuma conversa passada.', cancelados: 'Nenhuma conversa cancelada.' }[filtro];
+  } catch (err) {
+    if (!sessaoExpirou(err)) aviso.textContent = err.message;
+  }
+}
+
+async function carregarCalendario() {
+  try {
+    const [p, q] = await Promise.all([chamar('/admin/agendamentos?filtro=proximos'), chamar('/admin/agendamentos?filtro=passados')]);
+    confirmadas = [...p.agendamentos, ...q.agendamentos].sort((a, b) => a.inicio.localeCompare(b.inicio));
+    pintarCalendario();
+    pintarDia();
+    pintarHoje();
+  } catch (err) {
+    if (!sessaoExpirou(err)) $('[data-dia-aviso]').textContent = err.message;
+  }
+}
+
+/* calendário do mês: cada dia mostra quantas reuniões tem; clicar mostra as do dia */
+function pintarCalendario() {
+  const { ano, mes } = mesVisto;
+  $('[data-cal-titulo]').textContent = fMes.format(new Date(Date.UTC(ano, mes, 1)));
+  const porDia = new Map();
+  for (const a of confirmadas) {
+    const k = chaveDia(new Date(a.inicio));
+    porDia.set(k, (porDia.get(k) ?? 0) + 1);
+  }
+  const vazios = new Date(Date.UTC(ano, mes, 1)).getUTCDay();
+  const total = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate();
+  const celulas = Array.from({ length: vazios }, () => el('span', { className: 'adm-cal__vazio' }));
+  for (let d = 1; d <= total; d++) {
+    const chave = `${ano}-${dois(mes + 1)}-${dois(d)}`;
+    const n = porDia.get(chave) ?? 0;
+    const b = el('button', { type: 'button', className: `adm-cal__dia${chave === hojeChave ? ' hoje' : ''}${n ? ' tem' : ''}` });
+    b.dataset.dia = chave;
+    b.setAttribute('aria-pressed', String(chave === diaSel));
+    b.setAttribute('aria-label', `${fDiaLongo.format(new Date(Date.UTC(ano, mes, d)))}${n ? `, ${n} ${n === 1 ? 'reunião' : 'reuniões'}` : ', sem reuniões'}`);
+    b.append(el('span', { className: 'adm-cal__n', textContent: String(d) }));
+    if (n) b.append(el('span', { className: 'adm-cal__qtd', textContent: String(n) }));
+    celulas.push(b);
+  }
+  $('[data-cal-grade]').replaceChildren(...celulas);
+}
+
+const dois = (n) => String(n).padStart(2, '0');
+
+function pintarDia() {
+  const [a, m, d] = diaSel.split('-').map(Number);
+  const rotulo = fDiaLongo.format(new Date(Date.UTC(a, m - 1, d)));
+  $('[data-dia-titulo]').textContent = diaSel === hojeChave ? `Hoje · ${rotulo}` : rotulo;
+  const doDia = confirmadas.filter((x) => chaveDia(new Date(x.inicio)) === diaSel);
+  $('[data-dia-lista]').replaceChildren(...doDia.map((x) => cartao(x)));
+  $('[data-dia-aviso]').textContent = doDia.length ? '' : 'Nenhuma reunião neste dia.';
+}
+
+function pintarHoje() {
+  const hoje = confirmadas.filter((x) => chaveDia(new Date(x.inicio)) === hojeChave);
+  $('[data-hoje-lista]').replaceChildren(
+    ...hoje.map((a) =>
+      el(
+        'li',
+        { className: 'adm-item adm-item--compacto' },
+        el('p', { className: 'adm-quando' }, el('span', { textContent: fHora.format(new Date(a.inicio)) }), ` · ${a.nome}`, el('small', { className: 'adm-pequeno', textContent: ` ${a.empresa}` })),
+        botoesDaSala(a),
+      ),
+    ),
+  );
+  $('[data-hoje-aviso]').textContent = hoje.length ? '' : 'Nenhuma reunião agendada para hoje.';
+}
+
+$('[data-cal-grade]').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-dia]');
+  if (!b) return;
+  diaSel = b.dataset.dia;
+  $$('[data-dia]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  pintarDia();
+});
+const irMes = (delta) => {
+  const d = new Date(Date.UTC(mesVisto.ano, mesVisto.mes + delta, 1));
+  mesVisto = { ano: d.getUTCFullYear(), mes: d.getUTCMonth() };
+  pintarCalendario();
+};
+$('[data-cal-ant]').addEventListener('click', () => irMes(-1));
+$('[data-cal-prox]').addEventListener('click', () => irMes(1));
+$('[data-cal-hoje]').addEventListener('click', () => {
+  hojeChave = chaveDia(new Date());
+  mesVisto = { ano: Number(hojeChave.slice(0, 4)), mes: Number(hojeChave.slice(5, 7)) - 1 };
+  diaSel = hojeChave;
+  pintarCalendario();
+  pintarDia();
+});
+
+function botoesDaSala(a) {
+  const copia = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Copiar link' });
+  copia.addEventListener('click', () => copiar(urlDaSala(a.sala), copia, 'Link copiado!'));
+  return el('div', { className: 'adm-sala' }, el('a', { className: 'adm-btn adm-btn--laranja adm-btn--mini', href: `/reuniao/${encodeURIComponent(a.sala)}`, target: '_blank', rel: 'noopener', textContent: 'Entrar na sala' }), copia);
+}
+
+const ROTULO_LEMBRETE = { '3h': '3 h', '1h': '1 h', '20min': '20 min' };
+const CANAL_LEMBRETE = { email: 'e-mail', whatsapp: 'WhatsApp' };
+const SITUACAO_LEMBRETE = { enviado: '✓', enviando: '…', falhou: 'não saiu', ignorado: 'número sem WhatsApp' };
+
+/** O que o cliente já recebeu de lembrete (3 h, 1 h e 20 min antes), ou o que vai receber. */
+function linhaLembretes(a) {
+  const lista = a.lembretes ?? [];
+  const futura = new Date(a.inicio) > new Date();
+  if (!lista.length) return futura ? 'Lembretes automáticos ao cliente: 3 h, 1 h e 20 min antes (e-mail e WhatsApp).' : 'Nenhum lembrete foi enviado.';
+  const partes = Object.keys(ROTULO_LEMBRETE)
+    .map((tipo) => {
+      const itens = lista.filter((l) => l.tipo === tipo).sort((x, y) => x.canal.localeCompare(y.canal)).map((l) => `${CANAL_LEMBRETE[l.canal] ?? l.canal} ${SITUACAO_LEMBRETE[l.estado] ?? l.estado}`);
+      return itens.length ? `${ROTULO_LEMBRETE[tipo]}: ${itens.join(', ')}` : null;
+    })
+    .filter(Boolean);
+  return `Lembretes ao cliente · ${partes.join(' · ')}`;
+}
+
+function cartao(a) {
+  const dia = fDia.format(new Date(a.inicio)).replace('.', '');
+  const chips = [`Equipe: ${rotuloDe(EQUIPES, a.equipe)}`, `Faturamento: ${rotuloDe(FATURAMENTOS, a.faturamento)}`];
+  const insta = a.instagram === 'N/A' ? el('span', { className: 'adm-chip', textContent: 'Sem Instagram' }) : el('a', { className: 'adm-chip', href: `https://www.instagram.com/${encodeURIComponent(a.instagram)}/`, target: '_blank', rel: 'noopener noreferrer', textContent: `@${a.instagram}` });
+  const contatos = el('div', { className: 'adm-contatos' }, el('a', { href: `mailto:${a.email}`, textContent: a.email }));
+  if (a.whatsapp) contatos.append(el('a', { href: `https://wa.me/${a.whatsapp.replace(/\D/g, '')}`, target: '_blank', rel: 'noopener noreferrer', textContent: `WhatsApp ${a.whatsapp.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3')}` }));
+
+  const topo = el('div', { className: 'adm-item__topo' }, el('p', { className: 'adm-quando' }, `${dia} · `, el('span', { textContent: fHora.format(new Date(a.inicio)) })));
+  if (a.status === 'cancelado') topo.append(el('span', { className: 'adm-selo adm-selo--cancelado', textContent: 'Cancelada' }));
+  else if (!a.email_enviado) topo.append(el('span', { className: 'adm-selo', textContent: 'E-mail não enviado', title: 'A confirmação não saiu. Fale com o cliente pelo WhatsApp ou e-mail.' }));
+
+  const rodape = el('div', { className: 'adm-item__rodape' }, el('span', { className: 'adm-pequeno', textContent: `Agendado em ${fCriado.format(new Date(a.criado_em))}${a.interesse ? ` · veio de "${a.interesse}"` : ''}` }));
+  if (a.status === 'confirmado' && new Date(a.inicio) > new Date()) {
+    const b = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Cancelar conversa' });
+    b.addEventListener('click', () => confirmarCancelamento(a, `${dia}, ${fHora.format(new Date(a.inicio))} com ${a.nome} (${a.empresa})`));
+    rodape.append(b);
+  }
+
+  return el(
+    'li',
+    { className: 'adm-item' },
+    topo,
+    el('p', { className: 'adm-quem' }, a.nome, el('span', { textContent: ` · ${a.empresa}` })),
+    el('div', { className: 'adm-meta' }, insta, ...chips.map((c) => el('span', { className: 'adm-chip', textContent: c }))),
+    contatos,
+    ...(a.status === 'confirmado' ? [el('p', { className: 'adm-pequeno adm-lembretes', textContent: linhaLembretes(a) })] : []),
+    el('details', {}, el('summary', { textContent: 'Maior dor' }), el('p', { textContent: a.dor })),
+    ...(a.status === 'confirmado' ? [botoesDaSala(a)] : []),
+    rodape,
+  );
+}
+
+function confirmarCancelamento(a, descricao) {
+  const d = $('[data-dialogo]');
+  $('[data-dialogo-texto]').textContent = descricao;
+  d.returnValue = '';
+  d.showModal();
+  d.addEventListener(
+    'close',
+    async () => {
+      if (d.returnValue !== 'sim') return;
+      try {
+        const r = await chamar(`/admin/agendamentos/${encodeURIComponent(a.id)}/cancelar`, { metodo: 'POST' });
+        await carregarTudo();
+        if (!r.emailEnviado) $('[data-aviso]').textContent = 'Cancelada, mas o e-mail de aviso não saiu. Avise o cliente por conta própria.';
+      } catch (err) {
+        if (!sessaoExpirou(err)) $('[data-aviso]').textContent = err.message;
+      }
+    },
+    { once: true },
+  );
+}
+
+$$('[data-filtro]').forEach((b) =>
+  b.addEventListener('click', () => {
+    filtro = b.dataset.filtro;
+    $$('[data-filtro]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    carregar();
+  }),
+);
+$('[data-atualizar]').addEventListener('click', carregarTudo);
+$$('[data-secao]').forEach((b) => b.addEventListener('click', () => trocarSecao(b.dataset.secao)));
+addEventListener('hashchange', () => !$('[data-tela=painel]').hidden && trocarSecao(secaoDoHash()));
+
+/* ───────── Meet: criar sala na hora ou entrar em uma existente ───────── */
+$('[data-meet-criar]').addEventListener('click', async (e) => {
+  const botao = e.currentTarget;
+  const erro = $('[data-meet-erro-criar]');
+  erro.textContent = '';
+  botao.disabled = true;
+  try {
+    const r = await chamar('/admin/salas', { metodo: 'POST' });
+    const local = urlDaSala(r.link.split('/reuniao/')[1]); // usa o endereço em que o painel está aberto
+    $('[data-meet-link]').value = local;
+    $('[data-meet-entrar-nova]').href = new URL(local).pathname;
+    $('[data-meet-criada]').hidden = false;
+    botao.textContent = 'Criar outra sala';
+    $('[data-meet-entrar-nova]').focus();
+  } catch (err) {
+    if (!sessaoExpirou(err)) erro.textContent = err.message;
+  } finally {
+    botao.disabled = false;
+  }
+});
+$('[data-copiar-nova]').addEventListener('click', (e) => copiar($('[data-meet-link]').value, e.currentTarget, 'Link copiado!'));
+$('[data-meet-link]').addEventListener('focus', (e) => e.target.select());
+
+$('[data-meet-form]').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const erro = $('[data-meet-erro]');
+  let valor = e.target.elements.codigo.value.trim();
+  try {
+    valor = decodeURIComponent(new URL(valor).pathname.split('/').filter(Boolean).pop() ?? '');
+  } catch {
+    /* não é um link: pode ser o código puro */
+  }
+  if (!/^[A-Za-z0-9_-]{32,64}$/.test(valor)) return (erro.textContent = 'Não reconhecemos esse link ou código. Cole o link completo da sala.');
+  erro.textContent = '';
+  window.open(`/reuniao/${encodeURIComponent(valor)}`, '_blank', 'noopener');
+});
+
+$('[data-sair]').addEventListener('click', async () => {
+  try {
+    await rastro.parar(); // manda os últimos cliques antes de encerrar a sessão
+    await chamar('/admin/sair', { metodo: 'POST' });
+  } finally {
+    mostrar('email');
+  }
+});
+
+/* a barra lateral é fixa logo abaixo do topo: mede a altura real do topo (muda com o botão "Sair") */
+const topo = $('.adm-topo');
+const medirTopo = () => document.documentElement.style.setProperty('--topo-h', `${topo.offsetHeight}px`);
+new ResizeObserver(medirTopo).observe(topo);
+medirTopo();
+
+/* ───────── início: já existe sessão? ───────── */
+abrirPainel().catch(() => mostrar('email'));

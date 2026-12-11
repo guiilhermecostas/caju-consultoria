@@ -1,0 +1,64 @@
+import { Router } from 'express';
+import { esquemaAnexo, esquemaChecklist, esquemaComentario, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaPagarParcela, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
+import { HORA, MIN, limitar } from './middleware.js';
+
+// CRM. Já dentro do roteador do admin: exige sessão E acesso à área "crm". Cada rota valida o id (uuid) e o corpo (zod strict).
+// O envio de arquivo (POST .../arquivos) é lido antes, em app.js, com limite maior e só para quem já tem sessão.
+export function rotasCrm({ crm, limites }) {
+  const r = Router();
+  const id = (req, nome = 'id') => validar(esquemaId, req.params[nome]);
+
+  r.get('/painel', async (req, res) => res.json(await crm.painel()));
+  r.get('/resumo', async (req, res) => res.json(await crm.resumo()));
+
+  // leads
+  r.post('/leads', limitar(MIN, limites.crmEscrita), async (req, res) => {
+    const { lead, jaExistia } = await crm.criarLead(req.admin, validar(esquemaLeadNovo, req.body));
+    res.status(jaExistia ? 200 : 201).json({ lead, jaExistia });
+  });
+  r.get('/leads/:id', async (req, res) => res.json(await crm.detalhe(id(req))));
+  r.patch('/leads/:id', async (req, res) => res.json(await crm.editarLead(req.admin, id(req), validar(esquemaLeadEditar, req.body))));
+  r.delete('/leads/:id', async (req, res) => res.json(await crm.removerLead(req.admin, id(req))));
+  r.post('/leads/:id/mover', async (req, res) => res.json(await crm.moverLead(req.admin, id(req), validar(esquemaLeadMover, req.body))));
+  r.put('/leads/:id/etiquetas', async (req, res) => res.json(await crm.definirEtiquetas(req.admin, id(req), validar(esquemaEtiquetasDoLead, req.body).ids)));
+
+  // comentários e arquivos
+  r.post('/leads/:id/comentarios', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.comentar(req.admin, id(req), validar(esquemaComentario, req.body).texto)));
+  r.delete('/comentarios/:id', async (req, res) => res.json(await crm.removerComentario(req.admin, id(req))));
+  r.post('/leads/:id/arquivos', limitar(HORA, limites.crmArquivos, 'Muitos arquivos enviados. Aguarde um pouco.'), async (req, res) => res.status(201).json(await crm.anexar(req.admin, id(req), validar(esquemaAnexo, req.body))));
+  r.get('/arquivos/:id', async (req, res) => {
+    const a = await crm.baixar(id(req));
+    // Sempre como anexo, sem deixar o navegador "adivinhar" o tipo e sem permitir script: um arquivo enviado nunca roda no painel.
+    res.set({
+      'Content-Type': a.tipo,
+      'Content-Disposition': `attachment; filename="arquivo"; filename*=UTF-8''${encodeURIComponent(a.nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+      'Content-Length': String(a.conteudo.length),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(a.conteudo);
+  });
+  r.delete('/arquivos/:id', async (req, res) => res.json(await crm.removerArquivo(req.admin, id(req))));
+
+  // etiquetas
+  r.get('/etiquetas', async (req, res) => res.json({ etiquetas: await crm.etiquetas() }));
+  r.post('/etiquetas', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.criarEtiqueta(req.admin, validar(esquemaEtiqueta, req.body))));
+  r.patch('/etiquetas/:id', async (req, res) => res.json(await crm.editarEtiqueta(req.admin, id(req), validar(esquemaEtiquetaEditar, req.body))));
+  r.delete('/etiquetas/:id', async (req, res) => res.json(await crm.removerEtiqueta(req.admin, id(req))));
+
+  // checklists e tarefas
+  r.post('/leads/:id/checklists', async (req, res) => res.status(201).json(await crm.criarChecklist(req.admin, id(req), validar(esquemaChecklist, req.body).titulo)));
+  r.patch('/checklists/:id', async (req, res) => res.json(await crm.renomearChecklist(req.admin, id(req), validar(esquemaChecklist, req.body).titulo)));
+  r.delete('/checklists/:id', async (req, res) => res.json(await crm.removerChecklist(req.admin, id(req))));
+  r.post('/checklists/:id/tarefas', async (req, res) => res.status(201).json(await crm.criarTarefa(req.admin, id(req), validar(esquemaTarefa, req.body).texto)));
+  r.patch('/tarefas/:id', async (req, res) => res.json(await crm.editarTarefa(req.admin, id(req), validar(esquemaTarefaEditar, req.body))));
+  r.delete('/tarefas/:id', async (req, res) => res.json(await crm.removerTarefa(req.admin, id(req))));
+
+  // vendas
+  r.post('/leads/:id/vendas', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.registrarVenda(req.admin, id(req), validar(esquemaVenda, req.body))));
+  r.delete('/vendas/:id', async (req, res) => res.json(await crm.removerVenda(req.admin, id(req))));
+  r.post('/parcelas/:id/pagamento', async (req, res) => res.json(await crm.marcarParcela(req.admin, id(req), validar(esquemaPagarParcela, req.body))));
+
+  return r;
+}

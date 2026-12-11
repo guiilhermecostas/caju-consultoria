@@ -1,0 +1,29 @@
+# Blueprint do Render. Nenhum segredo aqui: as chaves são cadastradas no painel (ou pela API) e ficam só no Render.
+services:
+  - type: web
+    name: caju-consultoria
+    runtime: node
+    plan: starter            # disco persistente (sessão do WhatsApp) exige plano pago; o gratuito dorme e para os lembretes
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/saude
+    autoDeploy: true
+    disk:
+      name: caju-dados
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: NODE_VERSION, value: "22" }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: WHATSAPP_PASTA, value: /var/data/whatsapp }
+      - { key: SITE_URL, sync: false }
+      - { key: ADMIN_EMAIL, sync: false }
+      - { key: SESSION_SECRET, sync: false }
+      - { key: DATABASE_URL, sync: false }
+      - { key: RESEND_API_KEY, sync: false }
+      - { key: EMAIL_REMETENTE, sync: false }
+      - { key: CLOUDFLARE_TURN_KEY_ID, sync: false }
+      - { key: CLOUDFLARE_TURN_API_TOKEN, sync: false }
+      - { key: ANTHROPIC_API_KEY, sync: false }

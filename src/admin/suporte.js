@@ -1,0 +1,338 @@
+// Suporte: WhatsApp conectado ao sistema (lê o QR uma vez) para a equipe atender os clientes.
+// O QR chega como grade de 0/1 e é desenhado num <canvas>; nome e texto das conversas vêm do WhatsApp (não confiável)
+// e entram no DOM só por textContent. A tela consulta o servidor de poucos em poucos segundos, e só enquanto está aberta.
+import { podeGerirEquipe } from '../../shared/acesso.js';
+import { ErroApi, chamar } from '../lib/http.js';
+import { $, el } from './dom.js';
+import { avisar, chipEtiqueta, comTrava, confirmar, diaMes, hora, textoDoErro } from './ui.js';
+import './suporte.css';
+
+const MOTIVOS = {
+  'qr-expirado': 'O QR venceu antes de ser lido. Gere um novo.',
+  substituida: 'Este WhatsApp foi aberto em outro lugar e a conexão aqui parou. Conecte de novo se quiser voltar.',
+  deslogado: 'O celular encerrou a conexão (Aparelhos conectados → Desconectar). Conecte de novo para continuar.',
+  'sessao-ilegivel': 'A conexão guardada não abre mais (o segredo do servidor mudou?). Conecte de novo com um novo QR.',
+  erro: 'Não foi possível conectar agora. Tente de novo em instantes.',
+};
+
+export function formatarNumero(d) {
+  const m = /^55(\d{2})(\d{4,5})(\d{4})$/.exec(d ?? '');
+  return m ? `+55 (${m[1]}) ${m[2]}-${m[3]}` : d ? `+${d}` : '';
+}
+export const nomeDaConversa = (c) => c.nome || formatarNumero(c.numero) || 'Contato';
+
+function desenharQr(canvas, { tamanho, linhas }) {
+  if (!Number.isInteger(tamanho) || tamanho < 10 || tamanho > 200 || !Array.isArray(linhas) || linhas.length !== tamanho || !linhas.every((l) => typeof l === 'string' && /^[01]+$/.test(l) && l.length === tamanho)) return false;
+  const margem = 4;
+  const escala = Math.max(2, Math.floor(300 / (tamanho + margem * 2)));
+  const lado = (tamanho + margem * 2) * escala;
+  canvas.width = lado;
+  canvas.height = lado;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, lado, lado);
+  g.fillStyle = '#000';
+  linhas.forEach((linha, y) => {
+    for (let x = 0; x < tamanho; x++) if (linha[x] === '1') g.fillRect((x + margem) * escala, (y + margem) * escala, escala, escala);
+  });
+  return true;
+}
+
+export function criarSuporte({ raiz, usuario, aoSessaoExpirar }) {
+  const gestor = podeGerirEquipe(usuario);
+  let montado = false;
+  let aberto = false;
+  let timer = null;
+  let rodada = 0;
+  let estado = { estado: 'desconectado', motivo: null, qr: null };
+  let conversas = [];
+  let selecionada = null;
+  let ultimaVista = ''; // assinatura da conversa aberta: só redesenha quando muda
+  const q = (s) => $(s, raiz);
+
+  const falha = (err) => {
+    if (aoSessaoExpirar(err)) return true;
+    avisar(textoDoErro(err), 'erro');
+    return false;
+  };
+
+  /* ───────── montagem ───────── */
+  function montar() {
+    const conectar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'button', textContent: 'Conectar WhatsApp' });
+    conectar.dataset.supConectar = '';
+    conectar.addEventListener('click', () =>
+      comTrava(conectar, async () => {
+        try {
+          estado = await chamar('/admin/suporte/conectar', { metodo: 'POST' });
+          desenharConexao();
+          agendar(600);
+        } catch (err) {
+          falha(err);
+        }
+      }),
+    );
+    const canvas = el('canvas', { className: 'adm-sup__qr' });
+    canvas.dataset.supQr = '';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'QR code para conectar o WhatsApp');
+
+    raiz.append(
+      el(
+        'section',
+        { className: 'adm-cartao adm-sup__conexao' },
+        el('h2', { className: 'adm-sup__titulo', textContent: 'WhatsApp não conectado' }),
+        el('p', { className: 'adm-sub adm-sup__texto' }),
+        canvas,
+        el(
+          'ol',
+          { className: 'adm-passos adm-sup__passos' },
+          el('li', { textContent: 'No celular, abra o WhatsApp.' }),
+          el('li', { textContent: 'Toque em Configurações (ou nos três pontinhos) → Aparelhos conectados → Conectar um aparelho.' }),
+          el('li', { textContent: 'Aponte a câmera para este QR. Ele muda sozinho a cada poucos segundos.' }),
+        ),
+        el('div', { className: 'adm-linha' }, conectar),
+        el(
+          'details',
+          { className: 'adm-sup__aviso' },
+          el('summary', { textContent: 'Importante antes de conectar' }),
+          el('p', { textContent: 'Esta conexão usa o mesmo caminho do WhatsApp Web, que não é o canal oficial para empresas. A Meta pode bloquear um número que mande muitas mensagens para quem não conversou antes.' }),
+          el('ul', { className: 'adm-sup__riscos' },
+            el('li', { textContent: 'Use um número dedicado ao atendimento, não o pessoal.' }),
+            el('li', { textContent: 'Fale com quem pediu contato ou já conversou com você; evite disparo em massa.' }),
+            el('li', { textContent: 'O sistema limita as mensagens por minuto e as abordagens por dia para proteger o número.' }),
+            el('li', { textContent: 'As conversas ficam só na memória do servidor: se ele reiniciar, o histórico daqui some (o do celular continua).' }),
+          ),
+        ),
+      ),
+      el(
+        'section',
+        { className: 'adm-sup__chat', hidden: true },
+        el(
+          'div',
+          { className: 'adm-sup__cab' },
+          el('span', { className: 'adm-chip adm-chip--ok adm-sup__numero' }),
+          ...(gestor ? [(() => {
+            const b = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Desconectar' });
+            b.dataset.supDesconectar = '';
+            b.addEventListener('click', desconectar);
+            return b;
+          })()] : []),
+        ),
+        el(
+          'div',
+          { className: 'adm-sup__painel' },
+          el('aside', { className: 'adm-sup__lista', 'aria-label': 'Conversas' }, el('ul', { className: 'adm-sup__ul' }), el('p', { className: 'adm-vazio adm-sup__vazia', textContent: 'Nenhuma conversa ainda. Quando alguém escrever (ou você abordar pelo SDR), aparece aqui.' })),
+          el(
+            'div',
+            { className: 'adm-sup__conversa', hidden: true },
+            el('div', { className: 'adm-sup__topo' }, (() => {
+              const v = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini adm-sup__voltar', type: 'button', textContent: '‹ Conversas' });
+              v.addEventListener('click', () => selecionar(null));
+              return v;
+            })(), el('div', { className: 'adm-sup__quem' }, el('strong'), el('span', { className: 'adm-pequeno' })), el('div', { className: 'adm-sup__etqs', 'aria-label': 'Etiquetas do cliente' })),
+            el('div', { className: 'adm-sup__msgs', tabIndex: 0, role: 'log', 'aria-live': 'polite', 'aria-label': 'Mensagens' }),
+            (() => {
+              const area = el('textarea', { className: 'adm-area adm-sup__texto-envio', rows: 2, maxLength: 4000, placeholder: 'Escreva a resposta…', 'aria-label': 'Mensagem' });
+              const enviar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: 'Enviar' });
+              const f = el('form', { className: 'adm-sup__envio' }, area, enviar);
+              f.noValidate = true;
+              f.addEventListener('submit', (e) => {
+                e.preventDefault();
+                enviarMensagem(area, enviar);
+              });
+              area.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer: fine)').matches) {
+                  e.preventDefault();
+                  f.requestSubmit();
+                }
+              });
+              return f;
+            })(),
+          ),
+        ),
+      ),
+    );
+    montado = true;
+  }
+
+  /* ───────── conexão ───────── */
+  function desenharConexao() {
+    const conectado = estado.estado === 'conectado';
+    q('.adm-sup__conexao').hidden = conectado;
+    q('.adm-sup__chat').hidden = !conectado;
+    if (conectado) {
+      q('.adm-sup__numero').textContent = `Conectado${estado.numero ? `: ${formatarNumero(estado.numero)}` : ''}${estado.nome ? ` · ${estado.nome}` : ''}`;
+      return;
+    }
+    const titulos = { desconectado: 'WhatsApp não conectado', 'aguardando-qr': 'Leia o QR code', conectando: 'Conectando…' };
+    q('.adm-sup__titulo').textContent = titulos[estado.estado] ?? 'WhatsApp';
+    const texto = q('.adm-sup__texto');
+    const canvas = q('[data-sup-qr]');
+    const botao = q('[data-sup-conectar]');
+    const qrOk = estado.estado === 'aguardando-qr' && estado.qr && desenharQr(canvas, estado.qr);
+    canvas.hidden = !qrOk;
+    q('.adm-sup__passos').hidden = !qrOk;
+    botao.hidden = !(estado.estado === 'desconectado' && gestor);
+    botao.textContent = estado.motivo === 'qr-expirado' ? 'Gerar novo QR' : 'Conectar WhatsApp';
+    if (estado.estado === 'desconectado') {
+      texto.textContent = MOTIVOS[estado.motivo] ?? (gestor ? 'Conecte o número de atendimento para a equipe responder os clientes por aqui.' : 'O WhatsApp ainda não está conectado. Peça a quem tem acesso total para conectar.');
+    } else if (estado.estado === 'conectando') texto.textContent = 'Abrindo a conexão com o WhatsApp…';
+    else texto.textContent = 'Escaneie com o celular do número de atendimento.';
+  }
+
+  async function desconectar() {
+    if (!(await confirmar({ titulo: 'Desconectar o WhatsApp?', texto: 'O aparelho sai da lista do celular e as conversas guardadas aqui são apagadas. Para voltar, será preciso ler um novo QR.', ok: 'Desconectar', perigo: true }))) return;
+    try {
+      estado = await chamar('/admin/suporte/desconectar', { metodo: 'POST' });
+      conversas = [];
+      selecionar(null);
+      desenharConexao();
+      avisar('WhatsApp desconectado.');
+    } catch (err) {
+      falha(err);
+    }
+  }
+
+  /* ───────── conversas ───────── */
+  const chaveEtiquetas = (c) => (c.etiquetas ?? []).map((e) => `${e.id}${e.nome}${e.cor}`).join(',');
+
+  /** Até 2 etiquetas do cliente sob o nome (as outras viram "+n"; a lista completa aparece ao abrir a conversa). */
+  function etiquetasDaLista(c) {
+    const todas = c.etiquetas ?? [];
+    if (!todas.length) return [];
+    const resto = todas.length - 2;
+    return [el('span', { className: 'adm-sup__etqs adm-sup__etqs--lista' }, ...todas.slice(0, 2).map(chipEtiqueta), ...(resto > 0 ? [el('span', { className: 'adm-etq adm-etq--cinza', textContent: `+${resto}`, title: todas.slice(2).map((e) => e.nome).join(', ') })] : []))];
+  }
+
+  function desenharLista() {
+    const ul = q('.adm-sup__ul');
+    q('.adm-sup__vazia').hidden = conversas.length > 0;
+    ul.replaceChildren(
+      ...conversas.map((c) => {
+        const b = el(
+          'button',
+          { className: 'adm-sup__item', type: 'button', 'data-rastro': 'Abrir conversa' },
+          el('span', { className: 'adm-sup__avatar', textContent: (nomeDaConversa(c).replace(/^\+/, '')[0] ?? '?').toUpperCase() }),
+          el('span', { className: 'adm-sup__resumo' }, el('strong', { textContent: nomeDaConversa(c) }), el('span', { className: 'adm-pequeno', textContent: c.ultima ? `${c.ultima.deMim ? 'Você: ' : ''}${c.ultima.texto}` : '' }), ...etiquetasDaLista(c)),
+          ...(c.naoLidas ? [el('span', { className: 'adm-sup__badge', textContent: String(c.naoLidas), 'aria-label': `${c.naoLidas} não lidas` })] : []),
+        );
+        if (c.id === selecionada) b.setAttribute('aria-current', 'true');
+        b.addEventListener('click', () => selecionar(c.id));
+        return el('li', {}, b);
+      }),
+    );
+  }
+
+  function selecionar(id) {
+    selecionada = id;
+    ultimaVista = '';
+    const painel = q('.adm-sup__painel');
+    painel.dataset.aberta = id ? 'sim' : 'nao';
+    q('.adm-sup__conversa').hidden = !id;
+    desenharLista();
+    if (id) carregarConversa(true);
+  }
+
+  async function carregarConversa(rolarFim = false) {
+    const id = selecionada;
+    if (!id) return;
+    try {
+      const c = await chamar(`/admin/suporte/conversas/${encodeURIComponent(id)}`);
+      if (id !== selecionada) return;
+      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${chaveEtiquetas(c)}`;
+      const caixa = q('.adm-sup__msgs');
+      if (assinatura !== ultimaVista) {
+        const noFim = rolarFim || caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 80;
+        ultimaVista = assinatura;
+        q('.adm-sup__quem strong').textContent = nomeDaConversa(c);
+        q('.adm-sup__quem span').textContent = formatarNumero(c.numero);
+        q('.adm-sup__topo .adm-sup__etqs').replaceChildren(...(c.etiquetas ?? []).map(chipEtiqueta)); // vêm do CRM (cliente com este WhatsApp)
+        let dia = '';
+        caixa.replaceChildren(
+          ...c.mensagens.flatMap((m) => {
+            const d = diaMes(m.em);
+            const partes = [];
+            if (d !== dia) {
+              dia = d;
+              partes.push(el('p', { className: 'adm-sup__dia', textContent: d }));
+            }
+            partes.push(el('div', { className: `adm-sup__msg${m.deMim ? ' adm-sup__msg--minha' : ''}` }, el('p', { textContent: m.texto }), el('time', { textContent: hora(m.em) })));
+            return partes;
+          }),
+        );
+        if (noFim) caixa.scrollTop = caixa.scrollHeight;
+      }
+      if (c.naoLidas) {
+        chamar(`/admin/suporte/conversas/${encodeURIComponent(id)}/ler`, { metodo: 'POST' }).catch(() => {});
+        const item = conversas.find((x) => x.id === id);
+        if (item) item.naoLidas = 0;
+        desenharLista();
+      }
+    } catch (err) {
+      if (err instanceof ErroApi && err.status === 404) selecionar(null);
+      else if (!aoSessaoExpirar(err)) return;
+    }
+  }
+
+  async function enviarMensagem(area, botao) {
+    const texto = area.value.trim();
+    if (!texto || !selecionada) return;
+    await comTrava(botao, async () => {
+      try {
+        await chamar(`/admin/suporte/conversas/${encodeURIComponent(selecionada)}/mensagens`, { metodo: 'POST', corpo: { texto }, tempoMs: 30_000 });
+        area.value = '';
+        ultimaVista = '';
+        await carregarConversa(true);
+      } catch (err) {
+        falha(err);
+      }
+    });
+    area.focus();
+  }
+
+  /* ───────── consulta periódica (só com a tela aberta) ───────── */
+  function agendar(ms) {
+    clearTimeout(timer);
+    if (aberto) timer = setTimeout(tique, ms);
+  }
+
+  async function tique() {
+    const minha = ++rodada;
+    if (!document.hidden) {
+      try {
+        estado = await chamar('/admin/suporte/estado');
+        if (minha !== rodada || !aberto) return;
+        desenharConexao();
+        if (estado.estado === 'conectado') {
+          const r = await chamar('/admin/suporte/conversas');
+          if (minha !== rodada || !aberto) return;
+          conversas = r.conversas;
+          desenharLista();
+          await carregarConversa();
+        }
+      } catch (err) {
+        if (aoSessaoExpirar(err)) return;
+      }
+    }
+    agendar(estado.estado === 'conectado' ? 3000 : 2000);
+  }
+
+  return {
+    abrir({ chat } = {}) {
+      if (!montado) montar();
+      aberto = true;
+      if (chat) selecionada = /^\d{5,20}-[sl]$/.test(chat) ? chat : null;
+      if (selecionada) {
+        q('.adm-sup__painel').dataset.aberta = 'sim';
+        q('.adm-sup__conversa').hidden = false;
+      }
+      clearTimeout(timer);
+      tique();
+    },
+    fechar() {
+      aberto = false;
+      clearTimeout(timer);
+      rodada += 1; // resposta que chegar depois de sair da tela é descartada
+    },
+  };
+}

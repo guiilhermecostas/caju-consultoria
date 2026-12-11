@@ -1,0 +1,537 @@
+// Repositório em memória: usado nos testes e no desenvolvimento sem Supabase. Imita as regras do banco
+// (horário único entre confirmados, tentativas por código, limite por hora). Nunca usar em produção.
+import { randomUUID } from 'node:crypto';
+import { IDS_ETAPAS } from '../../shared/crm.js';
+import { IDS_FORMAS } from '../../shared/vendas.js';
+import { ConflitoHorario } from '../lib/erros.js';
+import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
+
+const CAMPOS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
+// Colunas que o servidor pode gravar num lead (lista fechada: o Postgres usa a mesma, nunca nomes vindos do cliente).
+export const CAMPOS_META_EDITAVEIS = ['titulo', 'descricao', 'responsavel_email', 'responsavel_nome', 'tipo', 'alvo', 'nicho', 'regiao', 'inicio', 'prazo', 'progresso_manual', 'cancelada_em'];
+export const CAMPOS_LEAD_EDITAVEIS = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
+const CAMPOS_LEAD_NOVO = ['chave', 'origem', ...CAMPOS_LEAD_EDITAVEIS];
+const LEAD_VAZIO = { categoria: null, endereco: null, whatsapp: null, telefone: null, instagram: null, seguidores: null, site: null, cnpj: null, razao_social: null, socios: [], google_status: null, origem: 'sdr', etapa: 'primeiro-contato', ordem: 0, sdr_email: null, closer_email: null, notas: '', abordado_em: null, historico: [] };
+const pegar = (obj, chaves) => Object.fromEntries(chaves.filter((k) => k in obj).map((k) => [k, obj[k]]));
+
+export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
+  const agendamentos = [];
+  const codigos = [];
+  const sessoes = new Map();
+  const salas = new Map();
+  const membros = new Map(); // id → linha
+  const leads = new Map(); // id → linha
+  const comentarios = new Map(); // id → linha
+  const arquivos = new Map(); // id → linha (com `conteudo`)
+  const etiquetas = new Map(); // id → linha
+  const vinculos = new Map(); // leadId → Set de etiquetaId
+  const checklists = new Map(); // id → linha
+  const tarefas = new Map(); // id → linha
+  const vendas = new Map(); // id → linha (com `parcelas`)
+  let atividade = []; // eventos de uso do painel (já na ordem de chegada)
+  const lembretes = new Map(); // `${agendamentoId}|${tipo}|${canal}` → linha
+  const metas = new Map(); // id → linha (metas da equipe)
+  const agora = () => relogio().getTime();
+  const agoraIso = () => new Date(agora()).toISOString();
+  const apagarChecklist = (id) => {
+    for (const [k, t] of tarefas) if (t.checklist_id === id) tarefas.delete(k); // mesmo efeito do "on delete cascade"
+    return checklists.delete(id);
+  };
+  const comItens = (c) => ({ ...c, itens: [...tarefas.values()].filter((t) => t.checklist_id === c.id).sort((a, b) => a.criado_em.localeCompare(b.criado_em)).map((t) => ({ ...t })) });
+
+  return {
+    nome: 'memoria',
+
+    async listarOcupados(de, ate) {
+      return agendamentos
+        .filter((a) => a.status === 'confirmado' && +new Date(a.inicio) >= +de && +new Date(a.inicio) < +ate)
+        .map((a) => a.inicio);
+    },
+
+    async contarFuturosPorEmail(email, aPartirDe) {
+      return agendamentos.filter((a) => a.email === email && a.status === 'confirmado' && +new Date(a.inicio) >= +aPartirDe).length;
+    },
+
+    async criarAgendamento(registro) {
+      if (agendamentos.some((a) => a.status === 'confirmado' && a.inicio === registro.inicio)) throw new ConflitoHorario();
+      const linha = { id: randomUUID(), status: 'confirmado', email_enviado: false, criado_em: new Date(agora()).toISOString(), cancelado_em: null, whatsapp: null, interesse: null, ...registro };
+      agendamentos.push(linha);
+      return structuredClone(linha);
+    },
+
+    async obterPorSala(sala) {
+      const a = agendamentos.find((x) => x.sala === sala);
+      return a ? structuredClone(a) : null;
+    },
+
+    async criarSala({ sala, expiraEm }) {
+      if (salas.has(sala)) throw new Error('sala_repetida'); // o Postgres recusa pela chave primária
+      salas.set(sala, { sala, criada_em: new Date(agora()).toISOString(), expira_em: new Date(expiraEm).toISOString() });
+    },
+
+    async obterSalaAvulsa(sala) {
+      const s = salas.get(sala);
+      return s ? { ...s } : null;
+    },
+
+    async marcarEmail(id, enviado) {
+      const a = agendamentos.find((x) => x.id === id);
+      if (a) a.email_enviado = enviado;
+    },
+
+    async listarAgendamentos({ filtro, agora: ref, limite = 200 }) {
+      const t = ref ? +ref : agora();
+      const ok = {
+        proximos: (a) => a.status === 'confirmado' && +new Date(a.inicio) >= t,
+        passados: (a) => a.status === 'confirmado' && +new Date(a.inicio) < t,
+        cancelados: (a) => a.status === 'cancelado',
+      }[filtro];
+      const lista = agendamentos.filter(ok).sort((a, b) => +new Date(a.inicio) - +new Date(b.inicio));
+      return structuredClone(filtro === 'proximos' ? lista.slice(0, limite) : lista.reverse().slice(0, limite));
+    },
+
+    async cancelarAgendamento(id) {
+      const a = agendamentos.find((x) => x.id === id && x.status === 'confirmado');
+      if (!a) return null;
+      a.status = 'cancelado';
+      a.cancelado_em = new Date(agora()).toISOString();
+      return structuredClone(a);
+    },
+
+    async novoCodigo({ email, hash, expiraEm, maxPorHora }) {
+      const naHora = codigos.filter((c) => c.email === email && agora() - c.criado <= 3_600_000).length;
+      if (naHora >= maxPorHora) return false;
+      codigos.filter((c) => c.email === email && !c.usado).forEach((c) => (c.usado = true));
+      codigos.push({ email, hash, expiraEm: +expiraEm, criado: agora(), tentativas: 0, usado: false });
+      return true;
+    },
+
+    async tentarCodigo({ email, hash }) {
+      const c = codigos
+        .filter((x) => x.email === email && !x.usado && x.expiraEm > agora() && x.tentativas < 5)
+        .sort((a, b) => b.criado - a.criado)[0];
+      if (!c) return false;
+      if (c.hash === hash) {
+        c.usado = true;
+        return true;
+      }
+      c.tentativas += 1;
+      return false;
+    },
+
+    async criarSessao({ tokenHash, email, expiraEm }) {
+      sessoes.set(tokenHash, { email, expiraEm: +expiraEm });
+    },
+
+    async obterSessao(tokenHash, ref) {
+      const s = sessoes.get(tokenHash);
+      return s && s.expiraEm > (ref ? +ref : agora()) ? { email: s.email } : null;
+    },
+
+    async removerSessao(tokenHash) {
+      sessoes.delete(tokenHash);
+    },
+
+    // ───────── equipe (membros convidados) ─────────
+    async listarMembros() {
+      return structuredClone([...membros.values()].sort((a, b) => a.criado_em.localeCompare(b.criado_em)));
+    },
+
+    async obterMembro(id) {
+      const m = membros.get(id);
+      return m ? structuredClone(m) : null;
+    },
+
+    async obterMembroPorEmail(email) {
+      const m = [...membros.values()].find((x) => x.email === email);
+      return m ? structuredClone(m) : null;
+    },
+
+    async contarMembros() {
+      return membros.size;
+    },
+
+    /** Devolve null se o e-mail já está na equipe (no Postgres: índice único). */
+    async criarMembro({ email, nome, papel, funcao, permissoes, convidadoPor = null }) {
+      if ([...membros.values()].some((x) => x.email === email)) return null;
+      const linha = { id: randomUUID(), email, nome, papel, funcao, permissoes: [...permissoes], ativo: true, convidado_por: convidadoPor, criado_em: new Date(agora()).toISOString(), ultimo_acesso: null };
+      membros.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async atualizarMembro(id, campos) {
+      const m = membros.get(id);
+      if (!m) return null;
+      for (const k of CAMPOS_MEMBRO) if (k in campos) m[k] = Array.isArray(campos[k]) ? [...campos[k]] : campos[k];
+      return structuredClone(m);
+    },
+
+    async removerMembro(id) {
+      const m = membros.get(id);
+      membros.delete(id);
+      return m ? structuredClone(m) : null;
+    },
+
+    async removerSessoesDoEmail(email) {
+      for (const [h, s] of sessoes) if (s.email === email) sessoes.delete(h);
+    },
+
+    async registrarAcesso(email, quando) {
+      const m = [...membros.values()].find((x) => x.email === email);
+      if (m) m.ultimo_acesso = new Date(quando).toISOString();
+    },
+
+    // ───────── metas da equipe ─────────
+    async criarMeta(m) {
+      const agora = relogio().toISOString();
+      const linha = { id: randomUUID(), descricao: '', nicho: null, regiao: null, progresso_manual: 0, cancelada_em: null, ...m, criado_em: agora, atualizado_em: agora };
+      metas.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async listarMetas({ responsavel = null, limite = 500 } = {}) {
+      return structuredClone([...metas.values()].filter((m) => !responsavel || m.responsavel_email === responsavel).sort((a, b) => a.prazo.localeCompare(b.prazo) || a.criado_em.localeCompare(b.criado_em)).slice(0, limite));
+    },
+
+    async obterMeta(id) {
+      const m = metas.get(id);
+      return m ? structuredClone(m) : null;
+    },
+
+    async atualizarMeta(id, campos) {
+      const m = metas.get(id);
+      if (!m) return null;
+      Object.assign(m, structuredClone(pegar(campos, CAMPOS_META_EDITAVEIS)), { atualizado_em: relogio().toISOString() });
+      return structuredClone(m);
+    },
+
+    async removerMeta(id) {
+      return metas.delete(id);
+    },
+
+    // ───────── lembretes de reunião ─────────
+    /** true = esta chamada ficou com o envio (ninguém mais envia este aviso); false = já enviado/em andamento/sem tentativas. */
+    async reservarLembrete({ agendamentoId, tipo, canal, agora: quando }) {
+      if (!agendamentos.some((a) => a.id === agendamentoId)) return false;
+      const chave = `${agendamentoId}|${tipo}|${canal}`;
+      const atual = lembretes.get(chave);
+      const em = new Date(quando).toISOString();
+      if (!atual) {
+        lembretes.set(chave, { agendamento_id: agendamentoId, tipo, canal, estado: 'enviando', tentativas: 1, atualizado_em: em });
+        return true;
+      }
+      if (atual.estado !== 'falhou' || atual.tentativas >= MAX_TENTATIVAS_LEMBRETE) return false;
+      Object.assign(atual, { estado: 'enviando', tentativas: atual.tentativas + 1, atualizado_em: em });
+      return true;
+    },
+
+    async concluirLembrete({ agendamentoId, tipo, canal, estado, agora: quando }) {
+      const l = lembretes.get(`${agendamentoId}|${tipo}|${canal}`);
+      if (l) Object.assign(l, { estado, atualizado_em: new Date(quando).toISOString() });
+    },
+
+    async listarLembretes(ids) {
+      const quais = new Set(ids);
+      return structuredClone([...lembretes.values()].filter((l) => quais.has(l.agendamento_id)));
+    },
+
+    // ───────── atividade da equipe no painel ─────────
+    async registrarAtividade(lista) {
+      for (const e of lista) atividade.push({ id: randomUUID(), email: e.email, nome: e.nome, tipo: e.tipo, secao: e.secao ?? null, alvo: e.alvo ?? null, em: new Date(e.em).toISOString() });
+    },
+
+    /** Eventos com `de <= em < ate` (ISO), do mais antigo ao mais novo; `email` filtra uma pessoa. */
+    async listarAtividade({ de, ate, email = null, limite = 50_000 }) {
+      const d = new Date(de).toISOString();
+      const a = new Date(ate).toISOString();
+      return structuredClone(atividade.filter((e) => e.em >= d && e.em < a && (!email || e.email === email)).sort((x, y) => x.em.localeCompare(y.em)).slice(0, limite));
+    },
+
+    async contarAtividade(email, desde) {
+      const d = new Date(desde).toISOString();
+      return atividade.filter((e) => e.email === email && e.em >= d).length;
+    },
+
+    /** Apaga o que for anterior a `antes`; devolve quantos saíram. */
+    async apagarAtividadeAntes(antes) {
+      const limite = new Date(antes).toISOString();
+      const n = atividade.length;
+      atividade = atividade.filter((e) => e.em >= limite);
+      return n - atividade.length;
+    },
+
+    // ───────── CRM ─────────
+    async listarLeads() {
+      return structuredClone([...leads.values()].sort((a, b) => a.ordem - b.ordem || a.criado_em.localeCompare(b.criado_em)));
+    },
+
+    async obterLead(id) {
+      const l = leads.get(id);
+      return l ? structuredClone(l) : null;
+    },
+
+    async obterLeadPorChave(chave) {
+      const l = [...leads.values()].find((x) => x.chave === chave);
+      return l ? structuredClone(l) : null;
+    },
+
+    async contarLeads() {
+      return leads.size;
+    },
+
+    /** Devolve null se a chave já existe (mesmo contato). */
+    async criarLead(dados) {
+      if ([...leads.values()].some((x) => x.chave === dados.chave)) return null;
+      if (dados.etapa && !IDS_ETAPAS.includes(dados.etapa)) throw new Error('caju_leads_etapa');
+      const t = new Date(agora()).toISOString();
+      const linha = { ...LEAD_VAZIO, ...pegar(dados, CAMPOS_LEAD_NOVO), id: randomUUID(), criado_em: t, atualizado_em: t };
+      leads.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async atualizarLead(id, campos) {
+      const l = leads.get(id);
+      if (!l) return null;
+      if (campos.etapa && !IDS_ETAPAS.includes(campos.etapa)) throw new Error('caju_leads_etapa');
+      Object.assign(l, structuredClone(pegar(campos, CAMPOS_LEAD_EDITAVEIS)), { atualizado_em: new Date(agora()).toISOString() });
+      return structuredClone(l);
+    },
+
+    async removerLead(id) {
+      for (const [k, c] of comentarios) if (c.lead_id === id) comentarios.delete(k); // mesmo efeito do "on delete cascade"
+      for (const [k, a] of arquivos) if (a.lead_id === id) arquivos.delete(k);
+      vinculos.delete(id);
+      for (const [k, v] of vendas) if (v.lead_id === id) vendas.delete(k);
+      for (const [k, c] of checklists) if (c.lead_id === id) apagarChecklist(k);
+      return leads.delete(id);
+    },
+
+    async listarEtiquetas() {
+      return structuredClone([...etiquetas.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
+    },
+
+    /** Devolve null se já existe etiqueta com este nome (sem diferenciar maiúsculas). */
+    async criarEtiqueta({ nome, cor }) {
+      if ([...etiquetas.values()].some((e) => e.nome.toLowerCase() === nome.toLowerCase())) return null;
+      const linha = { id: randomUUID(), nome, cor, criado_em: new Date(agora()).toISOString() };
+      etiquetas.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    /** null = não existe; 'repetida' = outra etiqueta já tem esse nome. */
+    async atualizarEtiqueta(id, campos) {
+      const e = etiquetas.get(id);
+      if (!e) return null;
+      if (campos.nome && [...etiquetas.values()].some((x) => x.id !== id && x.nome.toLowerCase() === campos.nome.toLowerCase())) return 'repetida';
+      if (campos.nome) e.nome = campos.nome;
+      if (campos.cor) e.cor = campos.cor;
+      return structuredClone(e);
+    },
+
+    async removerEtiqueta(id) {
+      for (const set of vinculos.values()) set.delete(id);
+      return etiquetas.delete(id);
+    },
+
+    /** Troca o conjunto de etiquetas do lead (ids que não existem são ignorados). Devolve os ids gravados. */
+    async definirEtiquetasDoLead(leadId, ids) {
+      if (!leads.has(leadId)) return null;
+      const validos = [...new Set(ids)].filter((i) => etiquetas.has(i));
+      vinculos.set(leadId, new Set(validos));
+      return validos;
+    },
+
+    async etiquetasPorLead() {
+      return Object.fromEntries([...vinculos].filter(([, set]) => set.size).map(([k, set]) => [k, [...set]]));
+    },
+
+    async listarVendasComParcelas() {
+      return structuredClone([...vendas.values()].sort((a, b) => a.criado_em.localeCompare(b.criado_em)));
+    },
+
+    async listarVendas(leadId) {
+      return structuredClone([...vendas.values()].filter((v) => v.lead_id === leadId).sort((a, b) => a.criado_em.localeCompare(b.criado_em)));
+    },
+
+    async obterVenda(id) {
+      const v = vendas.get(id);
+      return v ? structuredClone(v) : null;
+    },
+
+    async contarVendas(leadId) {
+      return [...vendas.values()].filter((v) => v.lead_id === leadId).length;
+    },
+
+    /** Venda + parcelas de uma vez (no Postgres, num único comando: ou grava tudo ou nada). */
+    async criarVenda({ leadId, descricao = null, valorCentavos, forma, vendidoEm, criadoPor, parcelas }) {
+      if (!IDS_FORMAS.includes(forma)) throw new Error('caju_venda_forma'); // o banco tem um check igual
+      if (!leads.has(leadId)) return null;
+      const id = randomUUID();
+      const linha = {
+        id,
+        lead_id: leadId,
+        descricao,
+        valor_centavos: valorCentavos,
+        forma,
+        vendido_em: vendidoEm,
+        criado_por: criadoPor,
+        criado_em: agoraIso(),
+        parcelas: parcelas.map((p, i) => ({ id: randomUUID(), venda_id: id, numero: i + 1, valor_centavos: p.valorCentavos, vencimento: p.vencimento, pago_em: p.pagoEm ?? null })),
+      };
+      vendas.set(id, linha);
+      return structuredClone(linha);
+    },
+
+    async removerVenda(id) {
+      return vendas.delete(id);
+    },
+
+    /** A parcela com `lead_id` e `venda_id`, para o serviço conferir a quem pertence. */
+    async obterParcela(id) {
+      for (const v of vendas.values()) {
+        const p = v.parcelas.find((x) => x.id === id);
+        if (p) return { ...p, lead_id: v.lead_id };
+      }
+      return null;
+    },
+
+    async atualizarParcela(id, { pagoEm }) {
+      for (const v of vendas.values()) {
+        const p = v.parcelas.find((x) => x.id === id);
+        if (p) {
+          p.pago_em = pagoEm;
+          return { ...p, lead_id: v.lead_id };
+        }
+      }
+      return null;
+    },
+
+    async listarChecklists(leadId) {
+      return [...checklists.values()].filter((c) => c.lead_id === leadId).sort((a, b) => a.criado_em.localeCompare(b.criado_em)).map(comItens);
+    },
+
+    async obterChecklist(id) {
+      const c = checklists.get(id);
+      return c ? comItens(c) : null;
+    },
+
+    async contarChecklists(leadId) {
+      return [...checklists.values()].filter((c) => c.lead_id === leadId).length;
+    },
+
+    async criarChecklist({ leadId, titulo }) {
+      if (!leads.has(leadId)) return null;
+      const linha = { id: randomUUID(), lead_id: leadId, titulo, criado_em: agoraIso() };
+      checklists.set(linha.id, linha);
+      return comItens(linha);
+    },
+
+    async atualizarChecklist(id, { titulo }) {
+      const c = checklists.get(id);
+      if (!c) return null;
+      c.titulo = titulo;
+      return comItens(c);
+    },
+
+    async removerChecklist(id) {
+      return apagarChecklist(id);
+    },
+
+    async contarTarefas(checklistId) {
+      return [...tarefas.values()].filter((t) => t.checklist_id === checklistId).length;
+    },
+
+    async criarTarefa({ checklistId, texto }) {
+      if (!checklists.has(checklistId)) return null;
+      const linha = { id: randomUUID(), checklist_id: checklistId, texto, feito: false, feito_por: null, feito_em: null, criado_em: agoraIso() };
+      tarefas.set(linha.id, linha);
+      return { ...linha };
+    },
+
+    /** Devolve a tarefa já com `lead_id` (para o serviço registrar no histórico do lead). */
+    async obterTarefa(id) {
+      const t = tarefas.get(id);
+      return t ? { ...t, lead_id: checklists.get(t.checklist_id)?.lead_id ?? null } : null;
+    },
+
+    async atualizarTarefa(id, campos) {
+      const t = tarefas.get(id);
+      if (!t) return null;
+      for (const k of ['texto', 'feito', 'feito_por', 'feito_em']) if (k in campos) t[k] = campos[k] instanceof Date ? campos[k].toISOString() : campos[k];
+      return { ...t };
+    },
+
+    async removerTarefa(id) {
+      return tarefas.delete(id);
+    },
+
+    async contagensPorLead() {
+      const saida = {};
+      for (const t of tarefas.values()) {
+        const lead = checklists.get(t.checklist_id)?.lead_id;
+        if (!lead) continue;
+        const x = (saida[lead] ??= { comentarios: 0, arquivos: 0 });
+        x.tarefas = (x.tarefas ?? 0) + 1;
+        if (t.feito) x.tarefasFeitas = (x.tarefasFeitas ?? 0) + 1;
+      }
+      for (const c of comentarios.values()) (saida[c.lead_id] ??= { comentarios: 0, arquivos: 0 }).comentarios += 1;
+      for (const a of arquivos.values()) (saida[a.lead_id] ??= { comentarios: 0, arquivos: 0 }).arquivos += 1;
+      return saida;
+    },
+
+    async listarComentarios(leadId) {
+      return structuredClone([...comentarios.values()].filter((c) => c.lead_id === leadId).sort((a, b) => a.criado_em.localeCompare(b.criado_em)));
+    },
+
+    async obterComentario(id) {
+      const c = comentarios.get(id);
+      return c ? structuredClone(c) : null;
+    },
+
+    async criarComentario({ leadId, autorEmail, autorNome, texto }) {
+      if (!leads.has(leadId)) return null;
+      const linha = { id: randomUUID(), lead_id: leadId, autor_email: autorEmail, autor_nome: autorNome, texto, criado_em: new Date(agora()).toISOString() };
+      comentarios.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async removerComentario(id) {
+      return comentarios.delete(id);
+    },
+
+    /** Só os dados do arquivo; o conteúdo vem por obterArquivo. */
+    async listarArquivos(leadId) {
+      return [...arquivos.values()]
+        .filter((a) => a.lead_id === leadId)
+        .sort((a, b) => a.criado_em.localeCompare(b.criado_em))
+        .map(({ conteudo, ...meta }) => ({ ...meta }));
+    },
+
+    async obterArquivo(id) {
+      const a = arquivos.get(id);
+      return a ? { ...a, conteudo: Buffer.from(a.conteudo) } : null;
+    },
+
+    async criarArquivo({ leadId, nome, tipo, conteudo, enviadoPor }) {
+      if (!leads.has(leadId)) return null;
+      const linha = { id: randomUUID(), lead_id: leadId, nome, tipo, tamanho: conteudo.length, conteudo: Buffer.from(conteudo), enviado_por: enviadoPor, criado_em: new Date(agora()).toISOString() };
+      arquivos.set(linha.id, linha);
+      const { conteudo: _c, ...meta } = linha;
+      return { ...meta };
+    },
+
+    async removerArquivo(id) {
+      return arquivos.delete(id);
+    },
+
+    async contarAbordagens(desde) {
+      return [...leads.values()].filter((l) => l.abordado_em && +new Date(l.abordado_em) >= +desde).length;
+    },
+
+    async limparExpirados(ref) {
+      const t = ref ? +ref : agora();
+      for (const [h, s] of sessoes) if (s.expiraEm <= t) sessoes.delete(h);
+      for (const [k, s] of salas) if (+new Date(s.expira_em) < t - 86_400_000) salas.delete(k);
+    },
+  };
+}

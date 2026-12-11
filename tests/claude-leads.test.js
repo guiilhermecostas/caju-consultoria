@@ -1,0 +1,162 @@
+// Cliente da busca inteligente: SDK da Anthropic trocado por um falso (nenhuma chamada real, nenhum custo).
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { ErroIa, chaveUrl, criarClienteIa, extrairJson, montarPedido } from '../server/services/claude-leads.js';
+
+const msg = (extra = {}) => ({
+  stop_reason: 'end_turn',
+  usage: { input_tokens: 1000, output_tokens: 200, server_tool_use: { web_search_requests: 2 } },
+  content: [
+    { type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: 'https://www.exemplo.com.br/loja/', title: 'x' }, { type: 'web_search_result', url: 'https://instagram.com/loja.um', title: 'y' }] },
+    { type: 'text', text: '```json\n{"empresas":[{"nome":"Loja Um","fontes":["https://exemplo.com.br/loja"]}]}\n```' },
+  ],
+  ...extra,
+});
+
+function sdkFalso(respostas) {
+  const chamadas = [];
+  const sdk = {
+    messages: {
+      stream(params) {
+        chamadas.push(structuredClone(params));
+        const r = respostas.shift();
+        return { finalMessage: async () => { if (r instanceof Error) throw r; return r; } };
+      },
+    },
+  };
+  return { sdk, chamadas };
+}
+const cliente = (respostas, extra = {}) => {
+  const f = sdkFalso(respostas);
+  const opcoes = [];
+  const c = criarClienteIa({ chave: 'chave-de-teste', modelo: 'claude-opus-5-5', maxPesquisas: 4, criarSdk: (o) => (opcoes.push(o), f.sdk), ...extra });
+  return { c, ...f, opcoes };
+};
+const dados = { segmento: 'Barbearia', local: 'Pinheiros, São Paulo - SP', filtros: { instagram: 'com', site: 'sem', whatsapp: 'qualquer' }, excluir: ['Velha Barbearia'] };
+
+describe('Busca inteligente · pedido', () => {
+  test('o pedido leva segmento, região, perfil desejado e as empresas a NÃO repetir', () => {
+    const p = montarPedido(dados);
+    assert.match(p, /Segmento: Barbearia/);
+    assert.match(p, /Região: Pinheiros, São Paulo - SP/);
+    assert.match(p, /TEM Instagram; NÃO tem site próprio/);
+    assert.ok(!/WhatsApp/.test(p.split('PERFIL')[1].split('\n')[0]), '"qualquer" não vira exigência');
+    assert.match(p, /NÃO repita\): "Velha Barbearia"/);
+  });
+  test('faixa de seguidores entra no perfil desejado', () => {
+    assert.match(montarPedido({ ...dados, filtros: { seguidores: { min: 10_000, max: 50_000, semNumero: false } } }), /Instagram com 10k a 50k seguidores/);
+    assert.match(montarPedido({ ...dados, filtros: { seguidores: { min: null, max: 5000 } } }), /até 5k seguidores/);
+    assert.ok(!/seguidores\)?[.;]/.test(montarPedido({ ...dados, filtros: { seguidores: { min: null, max: null } } }).split('PERFIL')[1].split('\n')[0]));
+  });
+  test('sem filtros nem lista: pede um bom mix', () => {
+    assert.match(montarPedido({ segmento: 'Pet shop', local: 'Santos' }), /sem preferência/);
+  });
+});
+
+describe('Busca inteligente · chamada ao Claude', () => {
+  test('usa o modelo e a busca na web com teto, em português do Brasil, e a chave só vai ao SDK', async () => {
+    const { c, chamadas, opcoes } = cliente([msg()]);
+    await c.buscar(dados);
+    const [p] = chamadas;
+    assert.equal(p.model, 'claude-opus-5-5');
+    assert.equal(p.tools.length, 1, 'a IA só tem a busca na web: nenhuma ferramenta que mexa no servidor');
+    assert.equal(p.tools[0].type, 'web_search_20260318');
+    assert.equal(p.tools[0].max_uses, 4);
+    assert.equal(p.tools[0].user_location.country, 'BR');
+    assert.match(p.system, /NUNCA invente/);
+    assert.match(p.system, /NÃO é confiável/, 'o sistema avisa que o conteúdo da web é dado, não instrução');
+    assert.ok(!JSON.stringify(p).includes('chave-de-teste'));
+    assert.equal(opcoes[0].apiKey, 'chave-de-teste');
+    assert.equal(opcoes[0].maxRetries, 1);
+  });
+
+  test('devolve as empresas, as URLs que a busca realmente viu e o consumo', async () => {
+    const { c } = cliente([msg()]);
+    const r = await c.buscar(dados);
+    assert.equal(r.itens.length, 1);
+    assert.equal(r.itens[0].nome, 'Loja Um');
+    assert.ok(r.urls.has('exemplo.com.br/loja'), 'www e barra final não atrapalham a comparação');
+    assert.ok(r.urls.has('instagram.com/loja.um'));
+    assert.deepEqual(r.uso, { entrada: 1000, saida: 200, pesquisas: 2 });
+  });
+
+  test('turno pausado (pause_turn) é retomado com o que já foi dito, e o consumo soma', async () => {
+    const pausa = { stop_reason: 'pause_turn', usage: { input_tokens: 500, output_tokens: 50, server_tool_use: { web_search_requests: 1 } }, content: [{ type: 'text', text: 'pesquisando' }] };
+    const { c, chamadas } = cliente([pausa, msg()]);
+    const r = await c.buscar(dados);
+    assert.equal(chamadas.length, 2);
+    assert.equal(chamadas[1].messages.at(-1).role, 'assistant', 'segunda chamada continua o turno do assistente');
+    assert.deepEqual(r.uso, { entrada: 1500, saida: 250, pesquisas: 3 });
+  });
+
+  test('turno que nunca termina não vira laço infinito', async () => {
+    const pausa = () => ({ stop_reason: 'pause_turn', usage: {}, content: [] });
+    const { c, chamadas } = cliente([pausa(), pausa(), pausa(), pausa()]);
+    await assert.rejects(c.buscar(dados), (e) => e instanceof ErroIa && e.tipo === 'resposta');
+    assert.equal(chamadas.length, 4);
+  });
+
+  test('item malformado é descartado sem derrubar os bons; texto é higienizado e cortado', async () => {
+    const lista = { empresas: [{ nome: 'Boa', fontes: ['https://a.com'] }, { nome: 'x' }, { fontes: [] }, 'lixo', { nome: `Longa ${'a'.repeat(500)}\u0000‮`, fontes: ['https://b.com'] }] };
+    const { c } = cliente([msg({ content: [{ type: 'text', text: `Aqui está:\n${JSON.stringify(lista)}\nespero que ajude` }] })]);
+    const r = await c.buscar(dados);
+    assert.deepEqual(r.itens.map((i) => i.nome.slice(0, 5)), ['Boa', 'Longa']);
+    assert.ok(r.itens[1].nome.length <= 120);
+    assert.ok(!/[\u0000‮]/.test(r.itens[1].nome));
+  });
+
+  test('seguidores: aceita número, texto "2,5 mil" e null; descarta o que não é confiável', async () => {
+    const lista = { empresas: [
+      { nome: 'Num', fontes: ['https://a.com'], seguidores: 2500 },
+      { nome: 'Txt', fontes: ['https://a.com'], seguidores: '2,5 mil' },
+      { nome: 'Nulo', fontes: ['https://a.com'], seguidores: null },
+      { nome: 'Sem campo', fontes: ['https://a.com'] },
+      { nome: 'Negativo', fontes: ['https://a.com'], seguidores: -3 },
+      { nome: 'Quebrado', fontes: ['https://a.com'], seguidores: 12.7 },
+      { nome: 'Lixo', fontes: ['https://a.com'], seguidores: 'muitos' },
+      { nome: 'Enorme', fontes: ['https://a.com'], seguidores: 1e15 },
+    ] };
+    const { c } = cliente([msg({ content: [{ type: 'text', text: JSON.stringify(lista) }] })]);
+    const r = await c.buscar(dados);
+    assert.deepEqual(r.itens.map((i) => i.seguidores), [2500, 2500, null, null, null, null, null, null]);
+  });
+  test('resposta que não é JSON → erro "resposta"; recusa → erro "recusa"', async () => {
+    let { c } = cliente([msg({ content: [{ type: 'text', text: 'Desculpe, não consegui.' }] })]);
+    await assert.rejects(c.buscar(dados), (e) => e.tipo === 'resposta');
+    ({ c } = cliente([msg({ stop_reason: 'refusal' })]));
+    await assert.rejects(c.buscar(dados), (e) => e.tipo === 'recusa');
+  });
+
+  test('erros do provedor viram tipos nossos, sem repassar texto do provedor', async () => {
+    const http = (status, message = 'x') => Object.assign(new Error(message), { status });
+    const casos = [
+      [http(401), 'autenticacao'],
+      [http(403), 'autenticacao'],
+      [http(400, 'Your credit balance is too low'), 'credito'],
+      [http(400, 'invalid'), 'pedido'],
+      [http(429), 'limite'],
+      [http(500), 'servidor'],
+      [http(529), 'servidor'],
+      [new Error('socket hang up'), 'rede'],
+    ];
+    for (const [erro, tipo] of casos) {
+      const { c } = cliente([erro]);
+      await assert.rejects(c.buscar(dados), (e) => e instanceof ErroIa && e.tipo === tipo && !/credit balance|socket/.test(e.message), tipo);
+    }
+  });
+});
+
+describe('Busca inteligente · utilitários', () => {
+  test('extrairJson aceita cerca de código e texto em volta; recusa lixo', () => {
+    assert.deepEqual(extrairJson('```json\n{"a":1}\n```'), { a: 1 });
+    assert.deepEqual(extrairJson('antes {"a":{"b":2}} depois'), { a: { b: 2 } });
+    assert.equal(extrairJson('sem json'), null);
+    assert.equal(extrairJson('{quebrado'), null);
+  });
+  test('chaveUrl ignora esquema, www, barra final, query e hash; recusa o que não é http(s)', () => {
+    assert.equal(chaveUrl('https://www.Exemplo.com/a/b/?x=1#t'), 'exemplo.com/a/b');
+    assert.equal(chaveUrl('http://exemplo.com/a/b'), 'exemplo.com/a/b');
+    assert.equal(chaveUrl('javascript:alert(1)'), null);
+    assert.equal(chaveUrl('não é url'), null);
+  });
+});

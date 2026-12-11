@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules
+dist
+.DS_Store
+
+# sessão do WhatsApp (cifrada) e outros dados locais do servidor
+.data
+
+# versões descartadas do site (uma usa template licenciado): não vão para o repositório nem para o deploy
+versoes/

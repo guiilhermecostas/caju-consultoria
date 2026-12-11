@@ -1,0 +1,133 @@
+// Monta o app Express. Recebe tudo por parâmetro (repositório, e-mail, relógio): os testes trocam essas peças
+// por versões em memória, e a produção usa Supabase + Resend.
+import { existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import express from 'express';
+import helmet from 'helmet';
+import { podeAcessar } from '../shared/acesso.js';
+import { ErroHttp } from './lib/erros.js';
+import { lerCookie } from './lib/seguranca.js';
+import { NOME_COOKIE, protegerEscrita, semCache } from './http/middleware.js';
+import { rotasAdmin } from './http/rotas-admin.js';
+import { rotasAgenda } from './http/rotas-agenda.js';
+import { rotasReuniao } from './http/rotas-reuniao.js';
+import { criarServicoAdmin } from './services/admin.js';
+import { criarServicoAbordagem } from './services/abordagem.js';
+import { criarServicoAgenda } from './services/agenda.js';
+import { criarServicoAtividade } from './services/atividade.js';
+import { criarServicoCrm } from './services/crm.js';
+import { criarServicoEquipe } from './services/equipe.js';
+import { criarServicoReuniao } from './services/reuniao.js';
+import { criarServicoSdr } from './services/sdr.js';
+import { criarServicoWhatsapp } from './services/whatsapp.js';
+import { criarServicoLembretes } from './services/lembretes.js';
+import { criarServicoMetas } from './services/metas.js';
+
+const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40 };
+// O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
+const LIMITE_JSON_ARQUIVO = '7200kb';
+
+export function criarApp({ config, repo, mailer, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {} }) {
+  const lim = { ...LIMITES_PADRAO, ...limites };
+  const agenda = criarServicoAgenda({ repo, mailer, config, relogio, log });
+  const admin = criarServicoAdmin({ repo, mailer, config, relogio, log });
+  const reuniao = criarServicoReuniao({ repo, config, relogio });
+  const sdr = criarServicoSdr({ config, relogio, log, ...sdrDeps }); // sdrDeps: só os testes trocam rede/Google por versões falsas
+  const equipe = criarServicoEquipe({ repo, mailer, config, relogio, log });
+  const crm = criarServicoCrm({ repo, equipe, relogio });
+  const atividade = criarServicoAtividade({ repo, equipe, relogio, log });
+  const metas = criarServicoMetas({ repo, equipe, mailer, config, relogio, log });
+  const whatsapp = criarServicoWhatsapp({ config, relogio, log, ...whatsappDeps }); // whatsappDeps: os testes trocam o WhatsApp real por um falso
+  const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, config, relogio, log });
+  const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.confiarProxy);
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"], // o site usa style="--d:.." em atributos
+          imgSrc: ["'self'", 'data:'],
+          fontSrc: ["'self'"],
+          connectSrc: ["'self'", config.siteUrl.replace(/^http/, 'ws')], // WebSocket da sala (ws:// em dev, wss:// em produção)
+          mediaSrc: ["'self'", 'blob:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      strictTransportSecurity: config.producao ? { maxAge: 15_552_000, includeSubDomains: true } : false,
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+    }),
+  );
+  app.use((req, res, next) => {
+    res.set('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()');
+    next();
+  });
+
+  // ── API ──
+  const api = express.Router();
+  api.use(semCache);
+  api.use(protegerEscrita(config.origensPermitidas));
+  // Envio de arquivo do CRM: confere a sessão ANTES de ler o corpo grande (quem não está logado não consegue nem fazer o servidor processar 7 MB).
+  api.post(
+    '/admin/crm/leads/:id/arquivos',
+    async (req, res, next) => {
+      const u = await admin.sessao(lerCookie(req.get('cookie'), NOME_COOKIE));
+      if (!u) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
+      if (!podeAcessar(u, 'crm')) return next(new ErroHttp(403, 'SEM_PERMISSAO', 'Você não tem acesso a esta área.'));
+      next();
+    },
+    express.json({ limit: LIMITE_JSON_ARQUIVO }),
+  );
+  api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
+  api.get('/saude', (req, res) => res.json({ ok: true }));
+  api.use(rotasAgenda({ agenda, limites: lim }));
+  api.use('/admin', rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsapp, atividade, metas, config, limites: lim, log }));
+  api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
+  api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
+  app.use('/api', api);
+
+  // ── site estático (produção): dist/ + painel em /admin ──
+  if (pastaSite) {
+    const raiz = resolve(pastaSite);
+    if (!existsSync(join(raiz, 'index.html'))) throw new Error(`Pasta do site não encontrada em ${raiz}. Rode "npm run build" antes.`);
+    const naoIndexar = { 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' };
+    app.get(['/admin', '/admin/'], (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'admin', 'index.html')));
+    // /reuniao/<token> abre sempre a mesma página; é ela que consulta a API para saber se a sala está aberta.
+    app.get('/reuniao/:sala', (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'reuniao', 'index.html')));
+    app.use(
+      express.static(raiz, {
+        dotfiles: 'ignore',
+        setHeaders(res, caminho) {
+          if (caminho.includes(`${sep}assets${sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); // nome com hash
+          else res.setHeader('Cache-Control', 'no-cache');
+          if (caminho.includes(`${sep}admin${sep}`) || caminho.includes(`${sep}reuniao${sep}`)) res.set(naoIndexar);
+        },
+      }),
+    );
+    app.use((req, res) => res.status(404).type('text/plain; charset=utf-8').send('Página não encontrada.'));
+  }
+
+  // ── erros: mensagem amigável, sem stack trace e sem dados pessoais nos logs ──
+  app.use((erro, req, res, next) => {
+    if (res.headersSent) return next(erro);
+    if (erro instanceof ErroHttp) {
+      return res.status(erro.status).json({ codigo: erro.codigo, mensagem: erro.message, ...(erro.campos ? { campos: erro.campos } : {}) });
+    }
+    if (erro.type === 'entity.too.large') return res.status(413).json({ codigo: 'MUITO_GRANDE', mensagem: 'Dados grandes demais.' });
+    if (erro.type === 'entity.parse.failed' || erro.status === 400) return res.status(400).json({ codigo: 'REQUISICAO_INVALIDA', mensagem: 'Requisição inválida.' });
+    log.error(`[erro] ${req.method} ${req.path}:`, erro.message);
+    res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
+  });
+
+  app.locals.servicos = { reuniao, admin, whatsapp, lembretes };
+  return app;
+}

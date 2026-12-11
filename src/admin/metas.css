@@ -1,0 +1,55 @@
+/* Metas: faixa fixa no topo de todas as áreas, aba Metas e diálogo de detalhes. */
+
+/* barra de andamento */
+.adm-meta-barra { display: block; height: 8px; border-radius: 999px; background: rgba(11, 26, 51, 0.12); overflow: hidden; }
+.adm-meta-barra__cheio { display: block; height: 100%; border-radius: 999px; background: var(--brand); transition: width 0.4s ease; }
+.adm-meta-barra--concluida .adm-meta-barra__cheio { background: #2f9e57; }
+.adm-meta-barra--vencida .adm-meta-barra__cheio, .adm-meta-barra--cancelada .adm-meta-barra__cheio { background: #8b93a5; }
+@media (prefers-reduced-motion: reduce) { .adm-meta-barra__cheio { transition: none; } }
+
+/* faixa do topo (em todas as áreas) */
+.adm-faixa-metas { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px; border: 1.5px solid #e8c25a; border-radius: 16px; background: #fff6d6; color: #4d3a00; }
+.adm-faixa-metas__rotulo { flex: none; font-size: 12px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.adm-faixa-metas__lista { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 260px; min-width: 0; }
+.adm-faixa-metas__lista li { min-width: 0; flex: 1 1 240px; }
+.adm-faixa-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'titulo num' 'barra barra'; gap: 4px 10px; align-items: center; width: 100%; min-height: 48px; padding: 8px 12px; border: 1.5px solid #e8c25a; border-radius: 12px; background: #fff; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+.adm-faixa-meta:hover { background: #fffdf3; }
+.adm-faixa-meta .adm-meta-barra { grid-area: barra; height: 6px; }
+.adm-faixa-meta__titulo { grid-area: titulo; font-weight: 700; font-size: 14.5px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-faixa-meta__num { grid-area: num; font-size: 13px; font-weight: 800; color: var(--brand); white-space: nowrap; }
+.adm-faixa-meta--mais { display: inline-flex; justify-content: center; width: auto; padding: 0 16px; font-weight: 800; font-size: 14px; }
+
+/* aba Metas */
+.adm-metas__barra { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 14px 0 6px; }
+.adm-metas__lista { margin-top: 10px; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.adm-metas__duplo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.adm-meta-cartao { display: grid; gap: 12px; }
+.adm-meta-cartao--cancelada, .adm-meta-cartao--vencida { opacity: 0.78; }
+.adm-meta-cartao__topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.adm-meta-cartao__abrir { display: grid; gap: 3px; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; border-radius: 10px; }
+.adm-meta-cartao__titulo { font: 700 17px / 1.25 var(--display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.adm-meta-cartao__sub { overflow-wrap: anywhere; }
+.adm-meta-cartao__andamento { display: grid; gap: 6px; }
+.adm-meta-cartao__andamento strong { font-size: 14px; }
+
+/* diálogo de detalhes */
+.adm-meta-det { display: grid; gap: 14px; }
+.adm-meta-det h2 { overflow-wrap: anywhere; }
+.adm-meta-det__andamento { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.adm-meta-det__andamento strong { font: 800 20px var(--display); letter-spacing: -0.02em; }
+.adm-meta-det__desc { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding: 12px 14px; border-radius: 14px; background: var(--bg); }
+.adm-meta-det__lista { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.adm-meta-det__lista dt { font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
+.adm-meta-det__lista dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.adm-meta-det__marcar { display: grid; gap: 12px; padding: 14px; border: 1.5px solid var(--line); border-radius: 16px; }
+.adm-meta-det__passo { min-width: 76px; }
+.adm-meta-det__total { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.adm-meta-det__total .adm-campo { flex: 1 1 120px; }
+
+@media (max-width: 860px) {
+  .adm-metas__lista { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .adm-metas__duplo { grid-template-columns: 1fr; }
+  .adm-metas__barra .adm-btn, .adm-metas__barra .adm-select { width: 100%; }
+}

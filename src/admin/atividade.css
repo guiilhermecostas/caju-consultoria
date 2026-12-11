@@ -1,0 +1,38 @@
+/* Relatório de atividade da equipe + aviso fixo para quem é medido. */
+.adm-rastro-aviso { margin: 0; padding: 8px max(16px, env(safe-area-inset-left)); background: #fff2c2; color: #5b4500; border-bottom: 1px solid #ffe08a; font-size: 13px; line-height: 1.35; text-align: center; }
+.adm-rastro-aviso strong { font-weight: 800; }
+
+.atv-total { margin: 4px 0 12px; }
+.atv-lista { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); }
+.atv-pessoa { display: grid; gap: 12px; padding: 18px; border-radius: 20px; align-content: start; }
+.atv-pessoa--parada { opacity: 0.7; }
+.atv-pessoa__topo { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.atv-pessoa__id { display: grid; min-width: 0; }
+.atv-pessoa__id strong, .atv-pessoa__id span { overflow-wrap: anywhere; }
+.atv-tempo { display: grid; gap: 4px; }
+.atv-tempo strong { font: 800 26px var(--display); letter-spacing: -0.02em; }
+.atv-barra { display: block; height: 8px; border-radius: 999px; background: rgba(11, 26, 51, 0.1); overflow: hidden; }
+.atv-barra > span { display: block; height: 100%; background: var(--brand); border-radius: 999px; }
+.atv-nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin: 0; }
+.atv-num { min-width: 0; }
+.atv-num dt { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.atv-num dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+
+.atv-dialogo { width: min(96vw, 760px); }
+.atv-dias { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); max-height: 220px; overflow-y: auto; padding: 2px; }
+.atv-dia { display: grid; gap: 2px; width: 100%; min-height: 64px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; text-align: left; align-content: start; }
+.atv-dia:disabled { opacity: 0.5; cursor: default; background: var(--bg); }
+.atv-dia[aria-pressed='true'] { border-color: var(--ink); background: var(--ink); color: #fff; }
+.atv-dia[aria-pressed='true'] .adm-pequeno { color: rgba(255, 255, 255, 0.75); }
+.atv-linha { display: grid; gap: 8px; }
+.atv-sub { font: 800 18px var(--display); letter-spacing: -0.01em; margin-top: 6px; }
+.atv-sub2 { font: 800 14px var(--sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 8px; }
+.atv-blocos { display: grid; gap: 4px; }
+.atv-secoes { display: grid; gap: 6px; }
+.atv-secoes li { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.atv-eventos { display: grid; gap: 2px; max-height: 340px; overflow-y: auto; padding: 4px 0; border-top: 1px solid var(--line); }
+.atv-evento { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 10px; padding: 5px 2px; font-size: 14.5px; border-bottom: 1px dashed var(--line); }
+.atv-evento time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.atv-evento span { overflow-wrap: anywhere; }
+.atv-evento--entrada span:nth-child(2), .atv-evento--saida span:nth-child(2) { font-weight: 800; }
+@media (max-width: 480px) { .atv-nums { grid-template-columns: 1fr 1fr; } .atv-evento { grid-template-columns: 66px minmax(0, 1fr); } .atv-evento .adm-pequeno { grid-column: 2; } .atv-secoes li { grid-template-columns: 70px minmax(0, 1fr) auto; } }

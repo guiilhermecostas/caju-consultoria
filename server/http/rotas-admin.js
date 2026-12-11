@@ -1,0 +1,79 @@
+import { Router } from 'express';
+import { ErroHttp } from '../lib/erros.js';
+import { lerCookie } from '../lib/seguranca.js';
+import { esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, validar } from '../lib/validacao.js';
+import { HORA, MIN, NOME_COOKIE, exigir, limitar } from './middleware.js';
+import { rotasAtividade } from './rotas-atividade.js';
+import { rotasCrm } from './rotas-crm.js';
+import { rotasEquipe } from './rotas-equipe.js';
+import { rotasSdr } from './rotas-sdr.js';
+import { rotasSuporte } from './rotas-suporte.js';
+import { rotasMetas } from './rotas-metas.js';
+
+export function rotasAdmin({ admin, reuniao, sdr, abordagem, crm, equipe, whatsapp, atividade, metas, config, limites, log = console }) {
+  const r = Router();
+  const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
+  const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
+
+  // ── público: login ──
+  r.post('/codigo', limitar(15 * MIN, limites.codigo), (req, res) => {
+    const { email } = validar(esquemaPedirCodigo, req.body);
+    admin.pedirCodigo(email);
+    res.json({ ok: true, mensagem: 'Se o e-mail for o do administrador, o código foi enviado.' });
+  });
+
+  r.post('/entrar', limitar(15 * MIN, limites.entrar), async (req, res) => {
+    const { email, codigo } = validar(esquemaEntrar, req.body);
+    const novo = await admin.entrar(email, codigo);
+    if (!novo) throw new ErroHttp(401, 'CODIGO_INVALIDO', 'Código inválido ou expirado.');
+    admin.sessao(novo).then((u) => atividade.registrarMarco(u, 'entrada')).catch((e) => log.error('[atividade] entrada não registrada:', e.message)); // não atrasa nem derruba o login
+    res.cookie(NOME_COOKIE, novo, { ...opcoesCookie, maxAge: config.sessaoHoras * HORA });
+    res.json({ ok: true });
+  });
+
+  // ── tudo abaixo exige sessão de admin ──
+  r.use(async (req, res, next) => {
+    const s = await admin.sessao(token(req));
+    if (!s) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
+    req.admin = s;
+    next();
+  });
+  r.use(limitar(MIN, limites.painel));
+
+  // Cada área exige a permissão dela (o menu escondido no navegador é só conforto; quem recusa é o servidor).
+  r.use('/sdr', exigir('sdr'), rotasSdr({ sdr, abordagem, crm, limites }));
+  r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, limites }));
+  r.use('/crm', exigir('crm'), rotasCrm({ crm, limites }));
+  r.use('/equipe', rotasEquipe({ equipe }));
+  r.use('/atividade', rotasAtividade({ atividade, limites }));
+  r.use('/metas', rotasMetas({ metas, limites })); // sem permissão de área: toda pessoa logada tem as suas metas
+
+  r.get('/sessao', (req, res) => {
+    const u = req.admin;
+    res.json({ email: u.email, nome: u.nome, papel: u.papel, funcao: u.funcao, permissoes: u.permissoes });
+  });
+
+  r.post('/sair', async (req, res) => {
+    await admin.sessao(token(req)).then((u) => atividade.registrarMarco(u, 'saida')).catch((e) => log.error('[atividade] saída não registrada:', e.message));
+    await admin.sair(token(req));
+    res.clearCookie(NOME_COOKIE, opcoesCookie);
+    res.json({ ok: true });
+  });
+
+  r.get('/agendamentos', exigir('reunioes'), async (req, res) => {
+    const filtro = esquemaFiltro.parse(req.query.filtro);
+    res.json({ filtro, agendamentos: await admin.listar(filtro) });
+  });
+
+  // "Meet": cria uma sala na hora (sem agendamento). Quem cria entra como anfitrião; os convidados entram pelo link.
+  r.post('/salas', exigir('meet'), limitar(HORA, 30, 'Muitas salas criadas. Aguarde um pouco.'), async (req, res) => {
+    res.status(201).json(await reuniao.criarSalaAvulsa());
+  });
+
+  r.post('/agendamentos/:id/cancelar', exigir('reunioes'), async (req, res) => {
+    const id = validar(esquemaId, req.params.id);
+    res.json({ ok: true, ...(await admin.cancelar(id)) });
+  });
+
+  return r;
+}

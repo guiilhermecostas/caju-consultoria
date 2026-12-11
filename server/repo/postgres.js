@@ -1,0 +1,573 @@
+// Repositório Postgres (Supabase via pooler, com o usuário limitado caju_app). Mesmo contrato de repo/memoria.js.
+// Recebe `db` com `query(texto, parametros) => { rows }` (pg.Pool em produção, PGlite nos testes).
+// Só consultas parametrizadas: nada de montar SQL com texto vindo do cliente.
+import pg from 'pg';
+import { ConflitoHorario } from '../lib/erros.js';
+import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
+
+const iso = (d) => new Date(d).toISOString();
+const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
+
+const tempo = (v) => (v ? iso(v) : null);
+const membro = (r) => (r ? { ...r, criado_em: iso(r.criado_em), ultimo_acesso: tempo(r.ultimo_acesso) } : null);
+const tempos = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v instanceof Date ? v.toISOString() : v]));
+const venda = (r) => ({ ...tempos(r), valor_centavos: Number(r.valor_centavos), vendido_em: String(r.vendido_em) });
+const parcela = (r) => ({ ...tempos(r), valor_centavos: Number(r.valor_centavos), vencimento: String(r.vencimento), pago_em: r.pago_em ? String(r.pago_em) : null });
+// date do Postgres sai como texto 'AAAA-MM-DD' (o driver transformaria em Date no fuso do servidor e a data poderia "andar" um dia).
+const SELECT_VENDA = `id, lead_id, descricao, valor_centavos, forma, vendido_em::text as vendido_em, criado_por, criado_em`;
+const SELECT_PARCELA = `id, venda_id, numero, valor_centavos, vencimento::text as vencimento, pago_em::text as pago_em`;
+const SELECT_META = `id, titulo, descricao, responsavel_email, responsavel_nome, tipo, alvo, nicho, regiao, inicio::text as inicio, prazo::text as prazo, progresso_manual, cancelada_em, criado_por, criado_em, atualizado_em`;
+const COLUNAS_META = ['titulo', 'descricao', 'responsavel_email', 'responsavel_nome', 'tipo', 'alvo', 'nicho', 'regiao', 'inicio', 'prazo', 'progresso_manual', 'cancelada_em']; // lista fixa: nome de coluna nunca vem do cliente
+const meta = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), cancelada_em: r.cancelada_em ? iso(r.cancelada_em) : null } : null);
+const lead = (r) => (r ? { ...r, ordem: Number(r.ordem), criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), abordado_em: tempo(r.abordado_em) } : null);
+
+// Colunas que o servidor pode gravar (lista fechada: o texto do SQL nunca contém nome de coluna vindo do cliente).
+const COLUNAS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
+const COLUNAS_LEAD = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
+const JSONB = new Set(['socios', 'historico']);
+const valorLead = (coluna, v) => (JSONB.has(coluna) ? JSON.stringify(v ?? []) : v ?? null);
+const LIMITE_LEADS = 5000;
+
+export function criarPoolPostgres({ url, ssl = true }) {
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 5,
+    connectionTimeoutMillis: 8_000,
+    idleTimeoutMillis: 30_000,
+    ssl: ssl ? { rejectUnauthorized: false } : false, // conexão criptografada (o pooler usa certificado próprio da Supabase)
+  });
+  pool.on('error', (e) => console.error('[postgres] conexão ociosa caiu:', e.message));
+  return pool;
+}
+
+export function criarRepoPostgres(db) {
+  const q = async (operacao, texto, params) => {
+    try {
+      return await db.query(texto, params);
+    } catch (erro) {
+      if (erro.code === '23505') throw erro; // tratado por quem chama
+      const e = new Error(`postgres:${operacao}:${erro.code ?? 'erro'}`); // sem vazar SQL nem dados nos logs
+      e.cause = erro;
+      throw e;
+    }
+  };
+
+  return {
+    nome: 'postgres',
+
+    async listarOcupados(de, ate) {
+      const r = await q('listarOcupados', `select inicio from public.caju_agendamentos where status = 'confirmado' and inicio >= $1 and inicio < $2`, [de, ate]);
+      return r.rows.map((x) => iso(x.inicio));
+    },
+
+    async contarFuturosPorEmail(email, aPartirDe) {
+      const r = await q('contarFuturosPorEmail', `select count(*)::int as n from public.caju_agendamentos where email = $1 and status = 'confirmado' and inicio >= $2`, [email, aPartirDe]);
+      return r.rows[0].n;
+    },
+
+    async criarAgendamento(a) {
+      try {
+        const r = await q(
+          'criarAgendamento',
+          `insert into public.caju_agendamentos (inicio, fim, nome, empresa, instagram, equipe, faturamento, dor, email, whatsapp, interesse, sala)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *`,
+          [a.inicio, a.fim, a.nome, a.empresa, a.instagram, a.equipe, a.faturamento, a.dor, a.email, a.whatsapp, a.interesse, a.sala],
+        );
+        return normalizar(r.rows[0]);
+      } catch (erro) {
+        if (erro.code === '23505') throw new ConflitoHorario(); // índice único: outro cliente pegou o horário antes
+        throw erro;
+      }
+    },
+
+    async obterPorSala(sala) {
+      const r = await q('obterPorSala', 'select * from public.caju_agendamentos where sala = $1', [sala]);
+      return normalizar(r.rows[0]);
+    },
+
+    async criarSala({ sala, expiraEm }) {
+      await q('criarSala', 'insert into public.caju_salas (sala, criada_em, expira_em) values ($1, now(), $2)', [sala, expiraEm]);
+    },
+
+    async obterSalaAvulsa(sala) {
+      const r = await q('obterSalaAvulsa', 'select sala, criada_em, expira_em from public.caju_salas where sala = $1', [sala]);
+      const x = r.rows[0];
+      return x ? { sala: x.sala, criada_em: iso(x.criada_em), expira_em: iso(x.expira_em) } : null;
+    },
+
+    async marcarEmail(id, enviado) {
+      await q('marcarEmail', 'update public.caju_agendamentos set email_enviado = $2 where id = $1', [id, enviado]);
+    },
+
+    async listarAgendamentos({ filtro, agora, limite = 200 }) {
+      const consultas = {
+        proximos: [`select * from public.caju_agendamentos where status = 'confirmado' and inicio >= $1 order by inicio asc limit $2`, [agora, limite]],
+        passados: [`select * from public.caju_agendamentos where status = 'confirmado' and inicio < $1 order by inicio desc limit $2`, [agora, limite]],
+        cancelados: [`select * from public.caju_agendamentos where status = 'cancelado' order by cancelado_em desc limit $1`, [limite]],
+      };
+      const [texto, params] = consultas[filtro] ?? consultas.proximos;
+      return (await q('listarAgendamentos', texto, params)).rows.map(normalizar);
+    },
+
+    async cancelarAgendamento(id, quando) {
+      const r = await q('cancelarAgendamento', `update public.caju_agendamentos set status = 'cancelado', cancelado_em = $2 where id = $1 and status = 'confirmado' returning *`, [id, quando]);
+      return normalizar(r.rows[0]);
+    },
+
+    async novoCodigo({ email, hash, expiraEm, maxPorHora }) {
+      const r = await q('novoCodigo', 'select public.caju_admin_novo_codigo($1, $2, $3, $4) as ok', [email, hash, expiraEm, maxPorHora]);
+      return r.rows[0].ok === true;
+    },
+
+    async tentarCodigo({ email, hash }) {
+      const r = await q('tentarCodigo', 'select public.caju_admin_tentar_codigo($1, $2) as ok', [email, hash]);
+      return r.rows[0].ok === true;
+    },
+
+    async criarSessao({ tokenHash, email, expiraEm }) {
+      await q('criarSessao', 'insert into public.caju_admin_sessoes (token_hash, email, expira_em) values ($1, $2, $3)', [tokenHash, email, expiraEm]);
+    },
+
+    async obterSessao(tokenHash, agora) {
+      const r = await q('obterSessao', 'select email from public.caju_admin_sessoes where token_hash = $1 and expira_em > $2', [tokenHash, agora]);
+      return r.rows[0] ?? null;
+    },
+
+    async removerSessao(tokenHash) {
+      await q('removerSessao', 'delete from public.caju_admin_sessoes where token_hash = $1', [tokenHash]);
+    },
+
+    // ───────── equipe (membros convidados) ─────────
+    async listarMembros() {
+      return (await q('listarMembros', 'select * from public.caju_membros order by criado_em asc limit 200')).rows.map(membro);
+    },
+
+    async obterMembro(id) {
+      return membro((await q('obterMembro', 'select * from public.caju_membros where id = $1', [id])).rows[0]);
+    },
+
+    async obterMembroPorEmail(email) {
+      return membro((await q('obterMembroPorEmail', 'select * from public.caju_membros where email = $1', [email])).rows[0]);
+    },
+
+    async contarMembros() {
+      return (await q('contarMembros', 'select count(*)::int as n from public.caju_membros')).rows[0].n;
+    },
+
+    async criarMembro({ email, nome, papel, funcao, permissoes, convidadoPor = null }) {
+      const r = await q(
+        'criarMembro',
+        `insert into public.caju_membros (email, nome, papel, funcao, permissoes, convidado_por)
+         values ($1, $2, $3, $4, $5, $6) on conflict (email) do nothing returning *`,
+        [email, nome, papel, funcao, permissoes, convidadoPor],
+      );
+      return membro(r.rows[0]);
+    },
+
+    async atualizarMembro(id, campos) {
+      const chaves = COLUNAS_MEMBRO.filter((c) => c in campos);
+      if (!chaves.length) return this.obterMembro(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const r = await q('atualizarMembro', `update public.caju_membros set ${sets} where id = $1 returning *`, [id, ...chaves.map((c) => campos[c])]);
+      return membro(r.rows[0]);
+    },
+
+    async removerMembro(id) {
+      return membro((await q('removerMembro', 'delete from public.caju_membros where id = $1 returning *', [id])).rows[0]);
+    },
+
+    async removerSessoesDoEmail(email) {
+      await q('removerSessoesDoEmail', 'delete from public.caju_admin_sessoes where email = $1', [email]);
+    },
+
+    async registrarAcesso(email, quando) {
+      await q('registrarAcesso', 'update public.caju_membros set ultimo_acesso = $2 where email = $1', [email, quando]);
+    },
+
+    // ───────── atividade da equipe no painel ─────────
+    async registrarAtividade(lista) {
+      if (!lista.length) return;
+      await q(
+        'registrarAtividade',
+        `insert into public.caju_atividade (email, nome, tipo, secao, alvo, em)
+         select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[])`,
+        [lista.map((e) => e.email), lista.map((e) => e.nome), lista.map((e) => e.tipo), lista.map((e) => e.secao ?? null), lista.map((e) => e.alvo ?? null), lista.map((e) => new Date(e.em).toISOString())],
+      );
+    },
+
+    async listarAtividade({ de, ate, email = null, limite = 50_000 }) {
+      const r = await q(
+        'listarAtividade',
+        `select id, email, nome, tipo, secao, alvo, em from public.caju_atividade
+         where em >= $1 and em < $2 and ($3::text is null or email = $3) order by em asc limit $4`,
+        [new Date(de).toISOString(), new Date(ate).toISOString(), email, limite],
+      );
+      return r.rows.map((x) => ({ ...x, em: iso(x.em) }));
+    },
+
+    async contarAtividade(email, desde) {
+      const r = await q('contarAtividade', 'select count(*)::int as n from public.caju_atividade where email = $1 and em >= $2', [email, new Date(desde).toISOString()]);
+      return r.rows[0].n;
+    },
+
+    async apagarAtividadeAntes(antes) {
+      const r = await q('apagarAtividadeAntes', 'delete from public.caju_atividade where em < $1', [new Date(antes).toISOString()]);
+      return r.rowCount ?? 0;
+    },
+
+    // ───────── metas da equipe ─────────
+    async criarMeta(m) {
+      const r = await q(
+        'criarMeta',
+        `insert into public.caju_metas (titulo, descricao, responsavel_email, responsavel_nome, tipo, alvo, nicho, regiao, inicio, prazo, criado_por)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning ${SELECT_META}`,
+        [m.titulo, m.descricao ?? '', m.responsavel_email, m.responsavel_nome, m.tipo, m.alvo, m.nicho ?? null, m.regiao ?? null, m.inicio, m.prazo, m.criado_por],
+      );
+      return meta(r.rows[0]);
+    },
+
+    async listarMetas({ responsavel = null, limite = 500 } = {}) {
+      const r = await q('listarMetas', `select ${SELECT_META} from public.caju_metas where ($1::text is null or responsavel_email = $1) order by prazo asc, criado_em asc limit $2`, [responsavel, limite]);
+      return r.rows.map(meta);
+    },
+
+    async obterMeta(id) {
+      return meta((await q('obterMeta', `select ${SELECT_META} from public.caju_metas where id = $1`, [id])).rows[0]);
+    },
+
+    async atualizarMeta(id, campos) {
+      const chaves = COLUNAS_META.filter((c) => c in campos);
+      if (!chaves.length) return this.obterMeta(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const r = await q('atualizarMeta', `update public.caju_metas set ${sets}, atualizado_em = now() where id = $1 returning ${SELECT_META}`, [id, ...chaves.map((c) => campos[c])]);
+      return meta(r.rows[0]);
+    },
+
+    async removerMeta(id) {
+      return (await q('removerMeta', 'delete from public.caju_metas where id = $1', [id])).rowCount > 0;
+    },
+
+    // ───────── lembretes de reunião ─────────
+    async reservarLembrete({ agendamentoId, tipo, canal, agora }) {
+      try {
+        const r = await q(
+          'reservarLembrete',
+          `insert into public.caju_lembretes (agendamento_id, tipo, canal, estado, tentativas, atualizado_em) values ($1, $2, $3, 'enviando', 1, $4)
+           on conflict (agendamento_id, tipo, canal) do update set estado = 'enviando', tentativas = public.caju_lembretes.tentativas + 1, atualizado_em = $4
+           where public.caju_lembretes.estado = 'falhou' and public.caju_lembretes.tentativas < $5`,
+          [agendamentoId, tipo, canal, new Date(agora).toISOString(), MAX_TENTATIVAS_LEMBRETE],
+        );
+        return (r.rowCount ?? 0) > 0;
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return false; // a reunião não existe mais (chave estrangeira)
+        throw erro;
+      }
+    },
+
+    async concluirLembrete({ agendamentoId, tipo, canal, estado, agora }) {
+      await q('concluirLembrete', 'update public.caju_lembretes set estado = $4, atualizado_em = $5 where agendamento_id = $1 and tipo = $2 and canal = $3', [agendamentoId, tipo, canal, estado, new Date(agora).toISOString()]);
+    },
+
+    async listarLembretes(ids) {
+      if (!ids.length) return [];
+      const r = await q('listarLembretes', 'select agendamento_id, tipo, canal, estado, tentativas, atualizado_em from public.caju_lembretes where agendamento_id = any($1::uuid[])', [ids]);
+      return r.rows.map((x) => ({ ...x, atualizado_em: iso(x.atualizado_em) }));
+    },
+
+    // ───────── CRM ─────────
+    async listarLeads() {
+      return (await q('listarLeads', 'select * from public.caju_crm_leads order by ordem asc, criado_em asc limit $1', [LIMITE_LEADS])).rows.map(lead);
+    },
+
+    async obterLead(id) {
+      return lead((await q('obterLead', 'select * from public.caju_crm_leads where id = $1', [id])).rows[0]);
+    },
+
+    async obterLeadPorChave(chave) {
+      return lead((await q('obterLeadPorChave', 'select * from public.caju_crm_leads where chave = $1', [chave])).rows[0]);
+    },
+
+    async contarLeads() {
+      return (await q('contarLeads', 'select count(*)::int as n from public.caju_crm_leads')).rows[0].n;
+    },
+
+    async criarLead(entrada) {
+      const dados = { origem: 'sdr', ...entrada };
+      const colunas = ['chave', 'origem', ...COLUNAS_LEAD.filter((c) => dados[c] !== undefined)];
+      const params = colunas.map((c) => valorLead(c, dados[c]));
+      const marcas = colunas.map((c, i) => (JSONB.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`)).join(', ');
+      const r = await q('criarLead', `insert into public.caju_crm_leads (${colunas.join(', ')}) values (${marcas}) on conflict (chave) do nothing returning *`, params);
+      return lead(r.rows[0]);
+    },
+
+    async atualizarLead(id, campos) {
+      const chaves = COLUNAS_LEAD.filter((c) => c in campos);
+      if (!chaves.length) return this.obterLead(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}${JSONB.has(c) ? '::jsonb' : ''}`).join(', ');
+      const r = await q('atualizarLead', `update public.caju_crm_leads set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => valorLead(c, campos[c]))]);
+      return lead(r.rows[0]);
+    },
+
+    async removerLead(id) {
+      return (await q('removerLead', 'delete from public.caju_crm_leads where id = $1', [id])).rowCount > 0;
+    },
+
+    async listarEtiquetas() {
+      return (await q('listarEtiquetas', 'select * from public.caju_crm_etiquetas order by lower(nome) asc limit 100')).rows.map((e) => ({ ...e, criado_em: iso(e.criado_em) }));
+    },
+
+    async criarEtiqueta({ nome, cor }) {
+      try {
+        const e = (await q('criarEtiqueta', 'insert into public.caju_crm_etiquetas (nome, cor) values ($1, $2) returning *', [nome, cor])).rows[0];
+        return { ...e, criado_em: iso(e.criado_em) };
+      } catch (erro) {
+        if (erro.code === '23505') return null; // índice único em lower(nome)
+        throw erro;
+      }
+    },
+
+    async atualizarEtiqueta(id, campos) {
+      const chaves = ['nome', 'cor'].filter((c) => campos[c] !== undefined);
+      if (!chaves.length) return (await q('obterEtiqueta', 'select * from public.caju_crm_etiquetas where id = $1', [id])).rows[0] ?? null;
+      try {
+        const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+        const e = (await q('atualizarEtiqueta', `update public.caju_crm_etiquetas set ${sets} where id = $1 returning *`, [id, ...chaves.map((c) => campos[c])])).rows[0];
+        return e ? { ...e, criado_em: iso(e.criado_em) } : null;
+      } catch (erro) {
+        if (erro.code === '23505') return 'repetida';
+        throw erro;
+      }
+    },
+
+    async removerEtiqueta(id) {
+      return (await q('removerEtiqueta', 'delete from public.caju_crm_etiquetas where id = $1', [id])).rowCount > 0;
+    },
+
+    async definirEtiquetasDoLead(leadId, ids) {
+      const existe = (await q('leadExiste', 'select 1 from public.caju_crm_leads where id = $1', [leadId])).rows.length > 0;
+      if (!existe) return null;
+      await q('limparEtiquetasDoLead', 'delete from public.caju_crm_lead_etiquetas where lead_id = $1', [leadId]);
+      const r = await q(
+        'gravarEtiquetasDoLead',
+        `insert into public.caju_crm_lead_etiquetas (lead_id, etiqueta_id)
+         select $1, e.id from public.caju_crm_etiquetas e where e.id = any($2::uuid[]) on conflict do nothing returning etiqueta_id`,
+        [leadId, [...new Set(ids)]],
+      );
+      return r.rows.map((x) => x.etiqueta_id);
+    },
+
+    async etiquetasPorLead() {
+      const r = await q('etiquetasPorLead', 'select lead_id, array_agg(etiqueta_id) as ids from public.caju_crm_lead_etiquetas group by lead_id');
+      return Object.fromEntries(r.rows.map((x) => [x.lead_id, x.ids]));
+    },
+
+    async listarVendasComParcelas() {
+      const vs = (await q('listarVendasTodas', `select ${SELECT_VENDA} from public.caju_crm_vendas order by criado_em asc limit 5000`)).rows;
+      if (!vs.length) return [];
+      const ps = (await q('listarParcelasTodas', `select ${SELECT_PARCELA} from public.caju_crm_parcelas order by venda_id, numero limit 100000`)).rows.map(parcela);
+      return vs.map((v) => ({ ...venda(v), parcelas: ps.filter((p) => p.venda_id === v.id) }));
+    },
+
+    async listarVendas(leadId) {
+      const vs = (await q('listarVendas', `select ${SELECT_VENDA} from public.caju_crm_vendas where lead_id = $1 order by criado_em asc limit 100`, [leadId])).rows;
+      if (!vs.length) return [];
+      const ps = (await q('listarParcelas', `select ${SELECT_PARCELA} from public.caju_crm_parcelas where venda_id = any($1::uuid[]) order by numero`, [vs.map((v) => v.id)])).rows.map(parcela);
+      return vs.map((v) => ({ ...venda(v), parcelas: ps.filter((p) => p.venda_id === v.id) }));
+    },
+
+    async obterVenda(id) {
+      const v = (await q('obterVenda', `select ${SELECT_VENDA} from public.caju_crm_vendas where id = $1`, [id])).rows[0];
+      if (!v) return null;
+      const ps = (await q('obterParcelasDaVenda', `select ${SELECT_PARCELA} from public.caju_crm_parcelas where venda_id = $1 order by numero`, [id])).rows.map(parcela);
+      return { ...venda(v), parcelas: ps };
+    },
+
+    async contarVendas(leadId) {
+      return (await q('contarVendas', 'select count(*)::int as n from public.caju_crm_vendas where lead_id = $1', [leadId])).rows[0].n;
+    },
+
+    async criarVenda({ leadId, descricao = null, valorCentavos, forma, vendidoEm, criadoPor, parcelas }) {
+      const itens = parcelas.map((p, i) => ({ numero: i + 1, valor: p.valorCentavos, vencimento: p.vencimento }));
+      try {
+        // um único comando: a venda e TODAS as parcelas entram juntas ou nenhuma entra
+        const r = await q(
+          'criarVenda',
+          `with v as (
+             insert into public.caju_crm_vendas (lead_id, descricao, valor_centavos, forma, vendido_em, criado_por)
+             values ($1, $2, $3, $4, $5::date, $6) returning id
+           ), p as (
+             insert into public.caju_crm_parcelas (venda_id, numero, valor_centavos, vencimento)
+             select v.id, x.numero, x.valor, x.vencimento::date from v, jsonb_to_recordset($7::jsonb) as x(numero int, valor bigint, vencimento text)
+             returning 1
+           )
+           select id from v`,
+          [leadId, descricao, valorCentavos, forma, vendidoEm, criadoPor, JSON.stringify(itens)],
+        );
+        return this.obterVenda(r.rows[0].id);
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null;
+        throw erro;
+      }
+    },
+
+    async removerVenda(id) {
+      return (await q('removerVenda', 'delete from public.caju_crm_vendas where id = $1', [id])).rowCount > 0;
+    },
+
+    async obterParcela(id) {
+      const r = (await q('obterParcela', `select p.id, p.venda_id, p.numero, p.valor_centavos, p.vencimento::text as vencimento, p.pago_em::text as pago_em, v.lead_id from public.caju_crm_parcelas p join public.caju_crm_vendas v on v.id = p.venda_id where p.id = $1`, [id])).rows[0];
+      return r ? { ...parcela(r), lead_id: r.lead_id } : null;
+    },
+
+    async atualizarParcela(id, { pagoEm }) {
+      const ok = (await q('atualizarParcela', 'update public.caju_crm_parcelas set pago_em = $2::date where id = $1', [id, pagoEm])).rowCount > 0;
+      return ok ? this.obterParcela(id) : null;
+    },
+
+    async listarChecklists(leadId) {
+      const cs = (await q('listarChecklists', 'select * from public.caju_crm_checklists where lead_id = $1 order by criado_em asc, id asc limit 50', [leadId])).rows;
+      if (!cs.length) return [];
+      const ts = (await q('listarTarefas', 'select * from public.caju_crm_tarefas where checklist_id = any($1::uuid[]) order by criado_em asc, id asc', [cs.map((c) => c.id)])).rows;
+      return cs.map((c) => ({ ...tempos(c), itens: ts.filter((t) => t.checklist_id === c.id).map((t) => tempos(t)) }));
+    },
+
+    async obterChecklist(id) {
+      const c = (await q('obterChecklist', 'select * from public.caju_crm_checklists where id = $1', [id])).rows[0];
+      if (!c) return null;
+      const ts = (await q('listarTarefasDe', 'select * from public.caju_crm_tarefas where checklist_id = $1 order by criado_em asc, id asc', [id])).rows;
+      return { ...tempos(c), itens: ts.map((t) => tempos(t)) };
+    },
+
+    async contarChecklists(leadId) {
+      return (await q('contarChecklists', 'select count(*)::int as n from public.caju_crm_checklists where lead_id = $1', [leadId])).rows[0].n;
+    },
+
+    async criarChecklist({ leadId, titulo }) {
+      try {
+        const c = (await q('criarChecklist', 'insert into public.caju_crm_checklists (lead_id, titulo) values ($1, $2) returning *', [leadId, titulo])).rows[0];
+        return { ...tempos(c), itens: [] };
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null;
+        throw erro;
+      }
+    },
+
+    async atualizarChecklist(id, { titulo }) {
+      const r = await q('atualizarChecklist', 'update public.caju_crm_checklists set titulo = $2 where id = $1 returning id', [id, titulo]);
+      return r.rows[0] ? this.obterChecklist(id) : null;
+    },
+
+    async removerChecklist(id) {
+      return (await q('removerChecklist', 'delete from public.caju_crm_checklists where id = $1', [id])).rowCount > 0;
+    },
+
+    async contarTarefas(checklistId) {
+      return (await q('contarTarefas', 'select count(*)::int as n from public.caju_crm_tarefas where checklist_id = $1', [checklistId])).rows[0].n;
+    },
+
+    async criarTarefa({ checklistId, texto }) {
+      try {
+        return tempos((await q('criarTarefa', 'insert into public.caju_crm_tarefas (checklist_id, texto) values ($1, $2) returning *', [checklistId, texto])).rows[0]);
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null;
+        throw erro;
+      }
+    },
+
+    async obterTarefa(id) {
+      const t = (await q('obterTarefa', 'select t.*, c.lead_id from public.caju_crm_tarefas t join public.caju_crm_checklists c on c.id = t.checklist_id where t.id = $1', [id])).rows[0];
+      return t ? tempos(t) : null;
+    },
+
+    async atualizarTarefa(id, campos) {
+      const chaves = ['texto', 'feito', 'feito_por', 'feito_em'].filter((c) => c in campos);
+      if (!chaves.length) return this.obterTarefa(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const t = (await q('atualizarTarefa', `update public.caju_crm_tarefas set ${sets} where id = $1 returning *`, [id, ...chaves.map((c) => campos[c])])).rows[0];
+      return t ? tempos(t) : null;
+    },
+
+    async removerTarefa(id) {
+      return (await q('removerTarefa', 'delete from public.caju_crm_tarefas where id = $1', [id])).rowCount > 0;
+    },
+
+    async contagensPorLead() {
+      const r = await q(
+        'contagensPorLead',
+        `select l.id, (select count(*)::int from public.caju_crm_comentarios c where c.lead_id = l.id) as comentarios,
+                      (select count(*)::int from public.caju_crm_arquivos a where a.lead_id = l.id) as arquivos,
+                      (select count(*)::int from public.caju_crm_tarefas t join public.caju_crm_checklists c on c.id = t.checklist_id where c.lead_id = l.id) as tarefas,
+                      (select count(*)::int from public.caju_crm_tarefas t join public.caju_crm_checklists c on c.id = t.checklist_id where c.lead_id = l.id and t.feito) as tarefas_feitas
+           from public.caju_crm_leads l`,
+      );
+      return Object.fromEntries(
+        r.rows
+          .filter((x) => x.comentarios || x.arquivos || x.tarefas)
+          .map((x) => [x.id, { comentarios: x.comentarios, arquivos: x.arquivos, ...(x.tarefas ? { tarefas: x.tarefas, tarefasFeitas: x.tarefas_feitas } : {}) }]),
+      );
+    },
+
+    async listarComentarios(leadId) {
+      return (await q('listarComentarios', 'select * from public.caju_crm_comentarios where lead_id = $1 order by criado_em asc limit 500', [leadId])).rows.map((c) => ({ ...c, criado_em: iso(c.criado_em) }));
+    },
+
+    async obterComentario(id) {
+      const c = (await q('obterComentario', 'select * from public.caju_crm_comentarios where id = $1', [id])).rows[0];
+      return c ? { ...c, criado_em: iso(c.criado_em) } : null;
+    },
+
+    async criarComentario({ leadId, autorEmail, autorNome, texto }) {
+      try {
+        const c = (await q('criarComentario', 'insert into public.caju_crm_comentarios (lead_id, autor_email, autor_nome, texto) values ($1, $2, $3, $4) returning *', [leadId, autorEmail, autorNome, texto])).rows[0];
+        return { ...c, criado_em: iso(c.criado_em) };
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null; // lead apagado no meio do caminho
+        throw erro;
+      }
+    },
+
+    async removerComentario(id) {
+      return (await q('removerComentario', 'delete from public.caju_crm_comentarios where id = $1', [id])).rowCount > 0;
+    },
+
+    async listarArquivos(leadId) {
+      return (await q('listarArquivos', 'select id, lead_id, nome, tipo, tamanho, enviado_por, criado_em from public.caju_crm_arquivos where lead_id = $1 order by criado_em asc limit 100', [leadId])).rows.map((a) => ({ ...a, criado_em: iso(a.criado_em) }));
+    },
+
+    async obterArquivo(id) {
+      const a = (await q('obterArquivo', 'select * from public.caju_crm_arquivos where id = $1', [id])).rows[0];
+      return a ? { ...a, conteudo: Buffer.from(a.conteudo), criado_em: iso(a.criado_em) } : null;
+    },
+
+    async criarArquivo({ leadId, nome, tipo, conteudo, enviadoPor }) {
+      try {
+        const a = (
+          await q(
+            'criarArquivo',
+            `insert into public.caju_crm_arquivos (lead_id, nome, tipo, tamanho, conteudo, enviado_por) values ($1, $2, $3, $4, $5, $6)
+             returning id, lead_id, nome, tipo, tamanho, enviado_por, criado_em`,
+            [leadId, nome, tipo, conteudo.length, conteudo, enviadoPor],
+          )
+        ).rows[0];
+        return { ...a, criado_em: iso(a.criado_em) };
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null;
+        throw erro;
+      }
+    },
+
+    async removerArquivo(id) {
+      return (await q('removerArquivo', 'delete from public.caju_crm_arquivos where id = $1', [id])).rowCount > 0;
+    },
+
+    async contarAbordagens(desde) {
+      return (await q('contarAbordagens', 'select count(*)::int as n from public.caju_crm_leads where abordado_em >= $1', [desde])).rows[0].n;
+    },
+
+    async limparExpirados(agora) {
+      await q('limparSessoes', 'delete from public.caju_admin_sessoes where expira_em < $1', [agora]);
+      await q('limparSalas', `delete from public.caju_salas where expira_em < $1::timestamptz - interval '1 day'`, [agora]);
+      await q('limparCodigos', `delete from public.caju_admin_codigos where expira_em < $1::timestamptz - interval '1 day'`, [agora]);
+    },
+  };
+}

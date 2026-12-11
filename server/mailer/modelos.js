@@ -1,0 +1,237 @@
+// Modelos de e-mail. Todo dado vindo do cliente passa por escaparHtml() antes de entrar no HTML.
+import { AVISO_MONITORAMENTO } from '../../shared/atividade.js';
+import { quandoFalta } from '../../shared/lembretes.js';
+import { EQUIPES, FATURAMENTOS, rotuloDe } from '../../shared/opcoes.js';
+import { escaparHtml as e } from '../lib/seguranca.js';
+import { formatarSP } from '../lib/tempo.js';
+
+const COR = '#ff6a1a';
+const TINTA = '#0b1a33';
+
+const diaLongo = (inicio) => formatarSP(inicio, { weekday: 'long', day: 'numeric', month: 'long' });
+const diaCurto = (inicio) => formatarSP(inicio, { weekday: 'short', day: '2-digit', month: 'short' }).replace('.', '');
+const hora = (inicio) => formatarSP(inicio, { hour: '2-digit', minute: '2-digit' });
+const primeiroNome = (nome) => nome.split(' ')[0];
+
+function moldura(titulo, corpo) {
+  return `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(titulo)}</title></head>
+<body style="margin:0;padding:0;background:#fff7ee;font-family:Arial,Helvetica,sans-serif;color:${TINTA};">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff7ee;padding:24px 12px;"><tr><td align="center">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #f0dfcc;">
+      <tr><td style="background:${COR};padding:18px 24px;font-size:20px;font-weight:700;color:#ffffff;">Caju Consultoria</td></tr>
+      <tr><td style="padding:28px 24px;font-size:16px;line-height:1.55;">${corpo}</td></tr>
+      <tr><td style="padding:16px 24px;background:#fff7ee;font-size:12px;color:#5b6577;">Caju Consultoria · você recebeu este e-mail por causa de uma solicitação feita no nosso site.</td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+}
+
+const caixa = (linhas) =>
+  `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff7ee;border-radius:12px;margin:16px 0;"><tr><td style="padding:16px 18px;">${linhas}</td></tr></table>`;
+const rotulo = (nome, valor) => `<p style="margin:0 0 6px;"><span style="color:#5b6577;">${e(nome)}:</span> <strong>${e(valor)}</strong></p>`;
+
+export const linkDaSala = (cfg, ag) => `${cfg.siteUrl}/reuniao/${ag.sala}`;
+
+// ───────── e-mail para o cliente ─────────
+export function emailConfirmacao(ag, cfg) {
+  const quando = `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}`;
+  const url = linkDaSala(cfg, ag);
+  const link = `<p style="margin:0 0 12px;"><a href="${e(url)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px;">Entrar na reunião</a></p>
+     <p style="margin:0 0 16px;color:#5b6577;font-size:14px;">Ou copie este link: ${e(url)}<br>A sala abre 15 minutos antes e funciona direto no navegador, sem instalar nada.</p>`;
+  const html = moldura(
+    'Conversa confirmada',
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;">Tudo certo, ${e(primeiroNome(ag.nome))}! Sua conversa está confirmada.</h1>
+     ${caixa(`<p style="margin:0 0 4px;font-size:20px;font-weight:700;">${e(quando)}</p><p style="margin:0;color:#5b6577;">30 minutos · horário de Brasília</p>`)}
+     ${link}
+     <p style="margin:0 0 6px;font-weight:700;">O que você nos contou</p>
+     ${caixa(
+       rotulo('Empresa', ag.empresa) +
+         rotulo('Instagram', ag.instagram === 'N/A' ? 'não tem' : `@${ag.instagram}`) +
+         rotulo('Equipe', rotuloDe(EQUIPES, ag.equipe)) +
+         rotulo('Faturamento mensal', rotuloDe(FATURAMENTOS, ag.faturamento)) +
+         `<p style="margin:0;"><span style="color:#5b6577;">Maior dor:</span><br><span style="white-space:pre-wrap;">${e(ag.dor)}</span></p>`,
+     )}
+     <p style="margin:0 0 8px;">Na hora marcada, é só abrir o link acima. Vamos te lembrar por e-mail e WhatsApp 3 horas, 1 hora e 20 minutos antes. Precisa remarcar ou cancelar? É só responder este e-mail.</p>
+     <p style="margin:0;">Até lá!<br><strong>Equipe Caju</strong></p>`,
+  );
+  const texto = [
+    `Tudo certo, ${primeiroNome(ag.nome)}! Sua conversa com a Caju está confirmada.`,
+    '',
+    `Quando: ${quando} (30 minutos, horário de Brasília)`,
+    `Link da reunião: ${url}`,
+    '(a sala abre 15 minutos antes e funciona direto no navegador)',
+    '',
+    'O que você nos contou:',
+    `Empresa: ${ag.empresa}`,
+    `Instagram: ${ag.instagram === 'N/A' ? 'não tem' : '@' + ag.instagram}`,
+    `Equipe: ${rotuloDe(EQUIPES, ag.equipe)}`,
+    `Faturamento mensal: ${rotuloDe(FATURAMENTOS, ag.faturamento)}`,
+    `Maior dor: ${ag.dor}`,
+    '',
+    'Vamos te lembrar por e-mail e WhatsApp 3 horas, 1 hora e 20 minutos antes.',
+    'Precisa remarcar ou cancelar? É só responder este e-mail.',
+    '',
+    'Equipe Caju',
+  ].join('\n');
+  return {
+    assunto: `Conversa confirmada: ${diaCurto(ag.inicio)} às ${hora(ag.inicio)}`,
+    html,
+    texto,
+  };
+}
+
+// ───────── aviso para o admin ─────────
+export function emailAvisoAdmin(ag, cfg) {
+  const url = linkDaSala(cfg, ag);
+  const quando = `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}`;
+  const zap = ag.whatsapp ? `https://wa.me/${ag.whatsapp}` : null;
+  const html = moldura(
+    'Novo agendamento',
+    `<h1 style="margin:0 0 12px;font-size:22px;">Novo agendamento</h1>
+     ${caixa(`<p style="margin:0;font-size:20px;font-weight:700;">${e(quando)}</p>`)}
+     ${caixa(
+       rotulo('Nome', ag.nome) +
+         rotulo('Empresa', ag.empresa) +
+         rotulo('Instagram', ag.instagram === 'N/A' ? 'não tem' : `@${ag.instagram}`) +
+         rotulo('Equipe', rotuloDe(EQUIPES, ag.equipe)) +
+         rotulo('Faturamento mensal', rotuloDe(FATURAMENTOS, ag.faturamento)) +
+         rotulo('E-mail', ag.email) +
+         (zap ? rotulo('WhatsApp', ag.whatsapp) : '') +
+         (ag.interesse ? rotulo('Veio de', ag.interesse) : '') +
+         `<p style="margin:8px 0 0;"><span style="color:#5b6577;">Maior dor:</span><br><span style="white-space:pre-wrap;">${e(ag.dor)}</span></p>`,
+     )}
+     <p style="margin:0;"><a href="${e(url)}" style="color:${COR};font-weight:700;">Entrar na sala</a> <span style="color:#5b6577;font-size:14px;">(entre antes no painel para entrar como anfitrião)</span></p>`,
+  );
+  const texto = [
+    `Novo agendamento: ${quando}`,
+    `Nome: ${ag.nome}`,
+    `Empresa: ${ag.empresa}`,
+    `Instagram: ${ag.instagram === 'N/A' ? 'não tem' : '@' + ag.instagram}`,
+    `Equipe: ${rotuloDe(EQUIPES, ag.equipe)}`,
+    `Faturamento mensal: ${rotuloDe(FATURAMENTOS, ag.faturamento)}`,
+    `E-mail: ${ag.email}`,
+    zap ? `WhatsApp: ${zap}` : '',
+    `Maior dor: ${ag.dor}`,
+    `Sala: ${url} (entre antes no painel para entrar como anfitrião)`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return { assunto: `Novo agendamento: ${diaCurto(ag.inicio)} às ${hora(ag.inicio)} · ${ag.empresa}`, html, texto };
+}
+
+// ───────── cancelamento ─────────
+export function emailCancelamento(ag) {
+  const quando = `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}`;
+  const html = moldura(
+    'Conversa cancelada',
+    `<h1 style="margin:0 0 12px;font-size:22px;">Sua conversa foi cancelada</h1>
+     <p style="margin:0 0 12px;">Olá, ${e(primeiroNome(ag.nome))}. A conversa marcada para <strong>${e(quando)}</strong> foi cancelada.</p>
+     <p style="margin:0;">Quer escolher outro horário? Volte ao nosso site ou responda este e-mail.</p>`,
+  );
+  const texto = `Olá, ${primeiroNome(ag.nome)}. A conversa marcada para ${quando} foi cancelada.\nQuer escolher outro horário? Volte ao nosso site ou responda este e-mail.`;
+  return { assunto: `Conversa cancelada: ${diaCurto(ag.inicio)} às ${hora(ag.inicio)}`, html, texto };
+}
+
+// ───────── lembrete da reunião (3 h, 1 h e 20 min antes) ─────────
+export function emailLembrete(ag, cfg, tipo, restanteMin) {
+  const faltam = quandoFalta(tipo, restanteMin);
+  const quando = `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}`;
+  const url = linkDaSala(cfg, ag);
+  const html = moldura(
+    'Lembrete da sua conversa',
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;">${e(primeiroNome(ag.nome))}, sua conversa com a Caju começa em ${e(faltam)}.</h1>
+     ${caixa(`<p style="margin:0 0 4px;font-size:20px;font-weight:700;">${e(quando)}</p><p style="margin:0;color:#5b6577;">30 minutos · horário de Brasília</p>`)}
+     <p style="margin:0 0 12px;"><a href="${e(url)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px;">Entrar na reunião</a></p>
+     <p style="margin:0 0 16px;color:#5b6577;font-size:14px;">Ou copie este link: ${e(url)}<br>A sala abre 15 minutos antes e funciona direto no navegador, sem instalar nada.</p>
+     <p style="margin:0 0 8px;">Não vai conseguir participar? É só responder este e-mail que a gente remarca.</p>
+     <p style="margin:0;">Até já!<br><strong>Equipe Caju</strong></p>`,
+  );
+  const texto = [
+    `${primeiroNome(ag.nome)}, sua conversa com a Caju começa em ${faltam}.`,
+    '',
+    `Quando: ${quando} (30 minutos, horário de Brasília)`,
+    `Link da reunião: ${url}`,
+    '(a sala abre 15 minutos antes e funciona direto no navegador)',
+    '',
+    'Não vai conseguir participar? É só responder este e-mail que a gente remarca.',
+    '',
+    'Equipe Caju',
+  ].join('\n');
+  return { assunto: `Lembrete: sua conversa com a Caju começa em ${faltam} (${hora(ag.inicio)})`, html, texto };
+}
+
+// ───────── meta designada a alguém da equipe ─────────
+const dataBr = (d) => `${d.slice(8)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+export function emailNovaMeta({ nome, designadoPor, meta, tipoRotulo, unidade, url }) {
+  const linhas = [
+    rotulo('Meta', `${meta.alvo} ${unidade}`),
+    rotulo('Tipo', tipoRotulo),
+    ...(meta.nicho ? [rotulo('Nicho', meta.nicho)] : []),
+    ...(meta.regiao ? [rotulo('Região', meta.regiao)] : []),
+    rotulo('Período', `${dataBr(meta.inicio)} a ${dataBr(meta.prazo)}`),
+  ].join('');
+  const html = moldura(
+    'Nova meta para você',
+    `<h1 style="margin:0 0 12px;font-size:22px;line-height:1.25;">${e(primeiroNome(nome))}, você recebeu uma meta</h1>
+     <p style="margin:0 0 12px;">${e(designadoPor)} designou esta meta para você no painel da Caju:</p>
+     <p style="margin:0 0 4px;font-size:19px;font-weight:700;">${e(meta.titulo)}</p>
+     ${meta.descricao ? `<p style="margin:0 0 8px;white-space:pre-wrap;">${e(meta.descricao)}</p>` : ''}
+     ${caixa(linhas)}
+     <p style="margin:0 0 16px;"><a href="${e(url)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px;">Abrir o painel</a></p>
+     <p style="margin:0;color:#5b6577;font-size:14px;">A meta fica sempre à vista no topo do painel, com o andamento. Qualquer dúvida, fale com quem designou.</p>`,
+  );
+  const texto = [
+    `${primeiroNome(nome)}, você recebeu uma meta de ${designadoPor} no painel da Caju.`,
+    '',
+    meta.titulo,
+    ...(meta.descricao ? ['', meta.descricao] : []),
+    '',
+    `Meta: ${meta.alvo} ${unidade} (${tipoRotulo})`,
+    ...(meta.nicho ? [`Nicho: ${meta.nicho}`] : []),
+    ...(meta.regiao ? [`Região: ${meta.regiao}`] : []),
+    `Período: ${dataBr(meta.inicio)} a ${dataBr(meta.prazo)}`,
+    '',
+    `Abrir o painel: ${url}`,
+  ].join('\n');
+  return { assunto: `Nova meta para você: ${meta.titulo.slice(0, 80)}`, html, texto };
+}
+
+/** Mensagem curta do WhatsApp (sem formatação especial; o nome vem do cliente, então só vai como texto). */
+export function mensagemLembreteWhatsapp(ag, cfg, tipo, restanteMin) {
+  const mesmoDia = formatarSP(ag.inicio, { day: '2-digit', month: '2-digit' }) === formatarSP(cfg.agora ?? new Date(), { day: '2-digit', month: '2-digit' });
+  const quando = `${mesmoDia ? 'hoje' : diaCurto(ag.inicio)} às ${hora(ag.inicio)}`;
+  return [
+    `Olá, ${primeiroNome(ag.nome)}! Lembrete da Caju Consultoria: sua conversa começa em ${quandoFalta(tipo, restanteMin)} (${quando}).`,
+    `Para entrar, abra o link (a sala abre 15 minutos antes): ${linkDaSala(cfg, ag)}`,
+    'Não vai conseguir? É só responder esta mensagem que a gente remarca.',
+  ].join('\n\n');
+}
+
+// ───────── código de acesso do admin ─────────
+export function emailCodigoAdmin(codigo, minutos) {
+  const html = moldura(
+    'Código de acesso',
+    `<h1 style="margin:0 0 12px;font-size:22px;">Seu código de acesso</h1>
+     <p style="margin:0 0 8px;">Use este código para entrar no painel da Caju:</p>
+     ${caixa(`<p style="margin:0;font-size:34px;letter-spacing:8px;font-weight:700;text-align:center;">${e(codigo)}</p>`)}
+     <p style="margin:0;color:#5b6577;">Vale por ${minutos} minutos e só funciona uma vez. Se não foi você, ignore este e-mail.</p>`,
+  );
+  const texto = `Seu código de acesso ao painel da Caju: ${codigo}\nVale por ${minutos} minutos e só funciona uma vez. Se não foi você, ignore este e-mail.`;
+  return { assunto: 'Código de acesso ao painel da Caju', html, texto };
+}
+
+// ───────── convite para a equipe do painel ─────────
+export function emailConviteEquipe({ nome, convidadoPor, papel, secoes, url }) {
+  const acesso = papel === 'admin' ? 'acesso total ao painel' : `acesso às áreas: ${secoes.join(', ') || 'nenhuma ainda'}`;
+  const html = moldura(
+    'Convite para o painel da Caju',
+    `<h1 style="margin:0 0 12px;font-size:22px;">Você foi convidado(a) para o painel da Caju</h1>
+     <p style="margin:0 0 12px;">Olá, ${e(primeiroNome(nome))}. ${e(convidadoPor)} liberou para você ${e(acesso)}.</p>
+     <p style="margin:0 0 16px;"><a href="${e(url)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px;">Abrir o painel</a></p>
+     <p style="margin:0;color:#5b6577;font-size:14px;">Não existe senha: na tela de entrada, digite este mesmo e-mail e enviaremos um código de 6 números. Se você não esperava este convite, ignore a mensagem.</p>
+     <p style="margin:12px 0 0;color:#5b6577;font-size:14px;">${e(AVISO_MONITORAMENTO)}</p>`,
+  );
+  const texto = `Olá, ${primeiroNome(nome)}. ${convidadoPor} liberou para você ${acesso} no painel da Caju.\nAbra: ${url}\nNão existe senha: digite este mesmo e-mail e enviaremos um código de 6 números.\nSe você não esperava este convite, ignore a mensagem.\n${AVISO_MONITORAMENTO}`;
+  return { assunto: 'Você foi convidado(a) para o painel da Caju', html, texto };
+}

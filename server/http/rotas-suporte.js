@@ -1,0 +1,34 @@
+import { Router } from 'express';
+import { esquemaChatId, esquemaEnviarMensagem, validar } from '../lib/validacao.js';
+import { chaveZap } from '../../shared/zap.js';
+import { MIN, exigirGestor, limitar } from './middleware.js';
+
+// Aba Suporte (WhatsApp conectado). Já dentro do roteador do admin: exige sessão E acesso à área "suporte".
+// Conectar e desconectar o número são ações do time todo, então ficam com quem tem acesso total.
+export function rotasSuporte({ whatsapp, crm, limites }) {
+  const r = Router();
+
+  r.get('/estado', (req, res) => res.json(whatsapp.estado()));
+  r.post('/conectar', exigirGestor, limitar(MIN, limites.conexaoWhatsapp), async (req, res) => res.json(await whatsapp.conectar()));
+  r.post('/desconectar', exigirGestor, async (req, res) => res.json(await whatsapp.desconectar()));
+
+  // As etiquetas vêm do CRM (cliente com o mesmo WhatsApp). Só nome e cor: nada mais do cartão do cliente sai por aqui.
+  const comEtiquetas = (mapa, c) => ({ ...c, etiquetas: mapa.get(chaveZap(c.numero)) ?? [] });
+
+  r.get('/conversas', async (req, res) => {
+    const mapa = await crm.etiquetasPorWhatsapp();
+    res.json({ estado: whatsapp.estado().estado, conversas: whatsapp.conversas().map((c) => comEtiquetas(mapa, c)) });
+  });
+  r.get('/conversas/:id', async (req, res) => {
+    const c = whatsapp.conversa(validar(esquemaChatId, req.params.id));
+    res.json(comEtiquetas(await crm.etiquetasPorWhatsapp(), c));
+  });
+  r.post('/conversas/:id/ler', (req, res) => res.json(whatsapp.marcarLida(validar(esquemaChatId, req.params.id))));
+  r.post('/conversas/:id/mensagens', limitar(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {
+    const id = validar(esquemaChatId, req.params.id);
+    const { texto } = validar(esquemaEnviarMensagem, req.body);
+    res.status(201).json(await whatsapp.enviar(id, texto));
+  });
+
+  return r;
+}
