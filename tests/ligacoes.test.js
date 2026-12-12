@@ -424,6 +424,21 @@ describe('ligações: API', () => {
     assert.equal((await ana.post(`/api/admin/ligacoes/${feita.id}/resultado`, { resultado: 'caixa-postal' })).status, 200);
   });
 
+  test('painel aberto antes do deploy (rotas antigas em /suporte/ligacoes/:id) segue salvando o "Como foi?" com as mesmas regras', async () => {
+    const { id, callSid } = await discar();
+    await fim(id, { CallSid: callSid, DialCallStatus: 'completed', DialCallDuration: '40' });
+    assert.equal((await dono.get(`/api/admin/suporte/ligacoes/${id}`)).json.ligacao.id, id);
+    const r = await dono.post(`/api/admin/suporte/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: 'Ótimo papo' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ligacao.resultado, 'conversou');
+    assert.equal((await dono.post(`/api/admin/suporte/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 404, 'ligação inexistente');
+    assert.equal((await dono.post('/api/admin/suporte/ligacoes/x/resultado', { resultado: 'conversou' })).status, 422);
+    assert.equal((await cliente(s.url).post(`/api/admin/suporte/ligacoes/${id}/resultado`, { resultado: 'conversou' })).status, 401, 'sem sessão');
+    await dono.post('/api/admin/equipe', { email: 'sdr-antigo@exemplo.com', nome: 'Só SDR', papel: 'membro', funcao: 'sdr', permissoes: ['sdr'] });
+    const sdr = await entrarComo(s, 'sdr-antigo@exemplo.com');
+    assert.equal((await sdr.post(`/api/admin/suporte/ligacoes/${id}/resultado`, { resultado: 'conversou' })).status, 403, 'o caminho antigo continua exigindo a área Suporte');
+  });
+
   test('resultado: valida id, resultado, nota e campos extras', async () => {
     const { id } = await discar();
     assert.equal((await dono.post(`/api/admin/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 404);

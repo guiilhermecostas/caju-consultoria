@@ -39,7 +39,7 @@ describe('SDR inteligente · acesso e configuração', () => {
     assert.equal((await cliente(s.url).post('/api/admin/sdr/buscar', busca())).status, 401);
     const c = await loginAdmin(s);
     const e = await c.get('/api/admin/sdr/estado');
-    assert.deepEqual(e.json.ia, { configurado: false, uso: { hoje: 0, limite: 20 } });
+    assert.deepEqual(e.json.ia, { configurado: false, uso: { hoje: 0, limite: 20 }, cnpj: { ativo: false, uso: { hoje: 0, limite: 40 } } });
     const r = await c.post('/api/admin/sdr/buscar', busca());
     assert.equal(r.status, 503);
     assert.equal(r.json.codigo, 'IA_NAO_CONFIGURADA');
@@ -70,12 +70,14 @@ describe('SDR inteligente · busca', () => {
   after(() => s.fechar());
 
   test('estado mostra a busca inteligente ativa; o pedido leva segmento, região, filtros e exclusões ao Claude', async () => {
-    assert.deepEqual((await c.get('/api/admin/sdr/estado')).json.ia, { configurado: true, uso: { hoje: 0, limite: 40 } });
+    const estadoIa = (await c.get('/api/admin/sdr/estado')).json.ia;
+    assert.deepEqual({ configurado: estadoIa.configurado, uso: estadoIa.uso }, { configurado: true, uso: { hoje: 0, limite: 40 } });
+    assert.equal(estadoIa.cnpj.ativo, false, 'o Claude falso não sabe pesquisar CNPJ');
     ia.respostas.push(resposta([item('A')]));
     const filtros = { instagram: 'com', site: 'sem', whatsapp: 'qualquer' };
     const r = await c.post('/api/admin/sdr/buscar', busca({ filtros, excluir: ['Velha'] }));
     assert.equal(r.status, 200);
-    assert.deepEqual(ia.pedidos.at(-1), { segmento: 'Barbearia', local: 'Pinheiros, São Paulo - SP', filtros, excluir: ['Velha'], rodada: 1 });
+    assert.deepEqual(ia.pedidos.at(-1), { segmento: 'Barbearia', local: 'Pinheiros, São Paulo - SP', filtros: { ...filtros, funcionamento: 'qualquer', semHorario: true }, excluir: ['Velha'], rodada: 1 });
     assert.equal(r.json.fonte, 'ia');
     assert.deepEqual(r.json.uso, { hoje: 1, limite: 40 });
     assert.ok(!JSON.stringify(r.json).includes(CHAVE) && !JSON.stringify([...r.headers]).includes(CHAVE), 'a chave jamais volta ao navegador');
@@ -133,7 +135,7 @@ describe('SDR inteligente · busca', () => {
     const filtros = { instagram: 'com', seguidores: { min: 10_000, max: 50_000, semNumero: true } };
     const { status, json } = await c.post('/api/admin/sdr/buscar', busca({ filtros }));
     assert.equal(status, 200);
-    assert.deepEqual(ia.pedidos.at(-1).filtros, { instagram: 'com', site: 'qualquer', whatsapp: 'qualquer', seguidores: { min: 10_000, max: 50_000, semNumero: true } });
+    assert.deepEqual(ia.pedidos.at(-1).filtros, { instagram: 'com', site: 'qualquer', whatsapp: 'qualquer', funcionamento: 'qualquer', semHorario: true, seguidores: { min: 10_000, max: 50_000, semNumero: true } });
     const por = Object.fromEntries(json.empresas.map((e) => [e.nome, e]));
     assert.equal(por['Com Número'].instagram.seguidores, 12_500);
     assert.equal(por['Sem Insta'].instagram.seguidores, null, 'sem Instagram não existe número de seguidores');
@@ -328,7 +330,7 @@ describe('SDR inteligente · CNPJ, sócios e Google', () => {
 
   test('CNPJ escrito no site da própria empresa também vale (mesmo sem a IA ter achado)', async () => {
     const [e] = await busca1([item('Gama Corte', { site: 'https://www.gama.com.br' })]);
-    assert.deepEqual(consultas, ['11222333000181']);
+    assert.equal(e.registro.cnpj, '11222333000181');
     assert.equal(e.registro.fonte, 'site');
     assert.equal(e.registro.status, 'ok');
   });
@@ -341,7 +343,7 @@ describe('SDR inteligente · CNPJ, sócios e Google', () => {
 
   test('CNPJ do site com nome diferente (ex.: razão social "de pessoa") entra com confiança "média"', async () => {
     const [e] = await busca1([item('Beta Studio', { site: 'https://www.betastudio.com.br', cnpj: '11222333000181' })]);
-    assert.deepEqual(consultas, ['68316349000170'], 'o CNPJ do site vem primeiro e já resolve');
+    assert.equal(e.registro.cnpj, '68316349000170', 'o CNPJ do site vale; o da IA (nome de outra empresa) cai fora');
     assert.equal(e.registro.status, 'ok');
     assert.equal(e.registro.fonte, 'site');
     assert.equal(e.registro.confianca, 'media');
@@ -436,7 +438,7 @@ describe('SDR inteligente · lista nunca vazia à toa (diagnóstico, nova tentat
     assert.equal(status, 200);
     assert.deepEqual(json.empresas.map((e) => e.nome), ['Achada']);
     const [p1, p2] = ia.pedidos.slice(antes);
-    assert.deepEqual(p1.filtros, filtros);
+    assert.deepEqual(p1.filtros, { ...filtros, funcionamento: 'qualquer', semHorario: true });
     assert.deepEqual(p2.filtros, {}, 'a segunda tentativa não restringe por perfil');
     assert.equal(p2.ampliar, true);
     assert.equal(json.diagnostico.ampliada, true);
@@ -491,5 +493,160 @@ describe('SDR inteligente · lista nunca vazia à toa (diagnóstico, nova tentat
 
   test('rodada inválida (0, 6, texto, quebrada) → 422', async () => {
     for (const rodada of [0, 6, '2', 1.5, -1]) assert.equal((await c.post('/api/admin/sdr/buscar', busca({ rodada }))).status, 422, String(rodada));
+  });
+});
+
+describe('SDR inteligente · CNPJ: páginas institucionais do site, cruzamento e pesquisa dedicada', () => {
+  let s;
+  let ia;
+  let c;
+  let consultas;
+  let abertos;
+  const A = '11222333000181'; // Tatuapé Conceito
+  const B = '68316349000170'; // agência que fez o site
+  const receita = {
+    [A]: { cnpj: A, razaoSocial: 'TATUAPE CONCEITO COMERCIO DE ROUPAS LTDA', nomeFantasia: 'TATUAPE CONCEITO', situacao: 'ATIVA', abertura: '2018-01-02', atividade: 'Comércio de roupas', municipio: 'SAO PAULO', uf: 'SP', socios: [{ nome: 'ANA LIMA', qualificacao: 'Sócio-Administrador' }] },
+    [B]: { cnpj: B, razaoSocial: 'AGENCIA WEB DIGITAL LTDA', nomeFantasia: null, situacao: 'ATIVA', abertura: null, atividade: null, municipio: 'CAMPINAS', uf: 'SP', socios: [] },
+  };
+  const paginas = {
+    'https://www.tatuapeconceito.com.br/': '<a href="/politica-de-privacidade">Privacidade</a><a href="/produtos">Produtos</a>',
+    'https://www.tatuapeconceito.com.br/politica-de-privacidade': '<p>Tatuapé Conceito Comércio de Roupas Ltda · CNPJ 11.222.333/0001-81</p>',
+  };
+  before(async () => {
+    ia = iaFalsa();
+    consultas = [];
+    abertos = [];
+    ia.resolverCnpj = async (dados) => {
+      ia.cnpjPedidos ??= [];
+      ia.cnpjPedidos.push(structuredClone(dados));
+      const r = ia.cnpjRespostas.shift();
+      if (r instanceof Error) throw r;
+      if (typeof r === 'function') return r();
+      return r;
+    };
+    ia.cnpjRespostas = [];
+    s = await subir({
+      configExtra: { ANTHROPIC_API_KEY: CHAVE, SDR_IA_BUSCAS_POR_DIA: '40', SDR_CNPJ_BUSCAS_POR_DIA: '4' },
+      sdrDeps: {
+        clienteIa: ia,
+        baixarHtml: async (url) => {
+          abertos.push(url);
+          return { status: 200, html: paginas[url] ?? '' };
+        },
+        clienteCnpj: { consultar: async (n) => { consultas.push(n); return receita[n] ?? null; } },
+      },
+    });
+    c = await loginAdmin(s);
+  });
+  after(() => s.fechar());
+  const empresaId = async (nome, extra = {}) => {
+    ia.respostas.push(resposta([item(nome, extra)]));
+    return (await c.post('/api/admin/sdr/buscar', busca())).json.empresas[0];
+  };
+  const procurar = (empresas, local = 'São Paulo - SP') => c.post('/api/admin/sdr/cnpj', { local, empresas });
+  const resultado = (id, ...numeros) => ({ candidatos: new Map(numeros.length ? [[id, numeros.map((n) => ({ cnpj: n, razaoSocial: null, fonte: null }))]] : []), urls: new Set(), uso: { entrada: 10, saida: 5, pesquisas: 3 }, parcial: false });
+
+  test('estado avisa que a pesquisa de CNPJ pela IA está ativa e quanto já usou', async () => {
+    const e = (await c.get('/api/admin/sdr/estado')).json.ia;
+    assert.deepEqual(e.cnpj, { ativo: true, uso: { hoje: 0, limite: 4 } });
+  });
+
+  test('home sem CNPJ: abre a política de privacidade do MESMO site e acha o CNPJ lá', async () => {
+    const e = await empresaId('Tatuapé Conceito', { site: 'https://www.tatuapeconceito.com.br' });
+    assert.ok(abertos.includes('https://www.tatuapeconceito.com.br/politica-de-privacidade'));
+    assert.ok(!abertos.includes('https://www.tatuapeconceito.com.br/produtos'), 'só páginas com cara institucional');
+    assert.equal(e.registro.status, 'ok');
+    assert.equal(e.registro.cnpj, A);
+    assert.equal(e.registro.fonte, 'site');
+    assert.equal(e.registro.confianca, 'alta');
+    assert.equal(e.registro.municipio, 'SAO PAULO');
+  });
+
+  test('o mesmo CNPJ não é consultado de novo na Receita dentro de 1 h (cache)', async () => {
+    consultas.length = 0;
+    await empresaId('Tatuapé Conceito', { site: 'https://www.tatuapeconceito.com.br' });
+    assert.deepEqual(consultas, []);
+  });
+
+  test('sem login 401; sem corpo válido 422 (id, região, lista vazia, campos a mais)', async () => {
+    assert.equal((await cliente(s.url).post('/api/admin/sdr/cnpj', { local: 'SP', empresas: [{ id: 'ia-0123456789abcdef', nome: 'X Y' }] })).status, 401);
+    const ok = { id: 'ia-0123456789abcdef', nome: 'Loja Boa' };
+    assert.equal((await procurar([])).status, 422);
+    assert.equal((await procurar([{ ...ok, id: 'qualquer' }])).status, 422);
+    assert.equal((await procurar([{ ...ok, extra: 1 }])).status, 422);
+    assert.equal((await procurar([ok], '')).status, 422);
+    assert.equal((await procurar(Array.from({ length: 9 }, (_, i) => ({ ...ok, id: `ia-${String(i).padStart(16, '0')}` })))).status, 422, 'no máximo 8 por pedido');
+    assert.equal(ia.cnpjPedidos, undefined, 'nenhum pedido inválido chegou ao Claude');
+  });
+
+  test('pesquisa dedicada: o Claude acha o número, a Receita confere e o nome/cidade decidem', async () => {
+    const e = await empresaId('Tatuapé Conceito Outlet', { endereco: 'Rua Tuiuti, 1000, Tatuapé, São Paulo' });
+    assert.equal(e.registro.status, 'sem-registro');
+    ia.cnpjRespostas.push(resultado(e.id, B, A));
+    const r = await procurar([{ id: e.id, nome: e.nome, endereco: e.endereco }]);
+    assert.equal(r.status, 200);
+    assert.deepEqual(ia.cnpjPedidos.at(-1), { local: 'São Paulo - SP', empresas: [{ id: e.id, nome: e.nome, endereco: e.endereco }] });
+    const reg = r.json.registros[e.id];
+    assert.equal(reg.status, 'ok');
+    assert.equal(reg.cnpj, A, 'o CNPJ da agência (outra cidade, outro nome) perde');
+    assert.equal(reg.fonte, 'busca');
+    assert.equal(reg.confianca, 'alta');
+    assert.deepEqual(r.json.diagnostico, { pedidas: 1, encontradas: 1, parcial: false });
+    assert.deepEqual(r.json.uso, { hoje: 1, limite: 4 });
+  });
+
+  test('candidato que a Receita não conhece, ou de outra empresa, vira "sem registro" (nunca aparece dado alheio)', async () => {
+    const e = await empresaId('Loja Zeta Moda');
+    ia.cnpjRespostas.push(resultado(e.id, '45723174000110', B));
+    const r = await procurar([{ id: e.id, nome: e.nome }]);
+    assert.equal(r.json.registros[e.id].status, 'sem-registro');
+    assert.ok(!JSON.stringify(r.json).includes('AGENCIA WEB'));
+  });
+
+  test('a IA devolve candidato para empresa que ninguém pediu: ignorado', async () => {
+    ia.cnpjRespostas.push(resultado('ia-aaaaaaaaaaaaaaaa', A));
+    const r = await procurar([{ id: 'ia-bbbbbbbbbbbbbbbb', nome: 'Tatuapé Conceito' }]);
+    assert.equal(r.json.registros['ia-bbbbbbbbbbbbbbbb'].status, 'sem-registro');
+    assert.deepEqual(Object.keys(r.json.registros), ['ia-bbbbbbbbbbbbbbbb']);
+  });
+
+  test('falha do provedor antes de cobrar devolve a cota; teto diário (4) bloqueia a 5ª pesquisa com 429', async () => {
+    const antes = (await c.get('/api/admin/sdr/estado')).json.ia.cnpj.uso.hoje;
+    ia.cnpjRespostas.push(new ErroIa(503, 'servidor', 'x'));
+    const falha = await procurar([{ id: 'ia-cccccccccccccccc', nome: 'Qualquer Coisa' }]);
+    assert.equal(falha.status, 502);
+    assert.equal(falha.json.codigo, 'IA_INDISPONIVEL');
+    assert.equal((await c.get('/api/admin/sdr/estado')).json.ia.cnpj.uso.hoje, antes, 'nada foi cobrado: a cota volta');
+    let ultimo;
+    for (let i = 0; i < 4 - antes; i++) {
+      ia.cnpjRespostas.push(resultado('x'));
+      ultimo = await procurar([{ id: 'ia-cccccccccccccccc', nome: 'Qualquer Coisa' }]);
+      assert.equal(ultimo.status, 200);
+    }
+    const bloqueada = await procurar([{ id: 'ia-cccccccccccccccc', nome: 'Qualquer Coisa' }]);
+    assert.equal(bloqueada.status, 429);
+    assert.equal(bloqueada.json.codigo, 'CNPJ_LIMITE_DIARIO');
+  });
+
+  test('a chave e o texto do provedor nunca aparecem na resposta de erro', async () => {
+    const r = await procurar([{ id: 'ia-cccccccccccccccc', nome: 'Qualquer Coisa' }]);
+    assert.ok(!JSON.stringify(r.json).includes(CHAVE));
+  });
+});
+
+describe('SDR inteligente · CNPJ pela IA desligado', () => {
+  test('SDR_CNPJ_BUSCAS_POR_DIA=0 ou Claude sem o método → 503 CNPJ_BUSCA_DESLIGADA', async () => {
+    const ia = iaFalsa();
+    ia.resolverCnpj = async () => { throw new Error('não deveria chamar'); };
+    const s = await subir({ configExtra: { ANTHROPIC_API_KEY: CHAVE, SDR_CNPJ_BUSCAS_POR_DIA: '0' }, sdrDeps: { clienteIa: ia } });
+    try {
+      const c = await loginAdmin(s);
+      assert.equal((await c.get('/api/admin/sdr/estado')).json.ia.cnpj.ativo, false);
+      const r = await c.post('/api/admin/sdr/cnpj', { local: 'SP', empresas: [{ id: 'ia-0123456789abcdef', nome: 'Loja Boa' }] });
+      assert.equal(r.status, 503);
+      assert.equal(r.json.codigo, 'CNPJ_BUSCA_DESLIGADA');
+    } finally {
+      await s.fechar();
+    }
   });
 });

@@ -217,3 +217,88 @@ describe('Busca inteligente · utilitários', () => {
     assert.equal(chaveUrl('não é url'), null);
   });
 });
+
+describe('Pesquisa dedicada de CNPJ (resolverCnpj)', () => {
+  const pedidas = [
+    { id: 'ia-0123456789abcdef', nome: 'Tatuapé Conceito', endereco: 'Rua Tuiuti, 1000, São Paulo', site: 'https://tatuapeconceito.com.br' },
+    { id: 'ia-fedcba9876543210', nome: 'Loja Dois' },
+  ];
+  const resposta = (json, extra = {}) => ({
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 500, output_tokens: 100, server_tool_use: { web_search_requests: 3 } },
+    content: [
+      { type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: 'https://www.tatuapeconceito.com.br/politica-de-privacidade', title: 'x' }] },
+      { type: 'text', text: typeof json === 'string' ? json : JSON.stringify(json) },
+    ],
+    ...extra,
+  });
+  const ok = '11.222.333/0001-81';
+
+  test('o pedido leva a região e cada empresa com id; o roteiro manda ler rodapé/política e cadastros públicos', async () => {
+    const { c, chamadas } = cliente([resposta({ empresas: [] })], { modeloCnpj: 'claude-sonnet-5-5', maxPesquisasCnpj: 9 });
+    await c.resolverCnpj({ local: 'São Paulo - SP', empresas: pedidas });
+    const p = chamadas[0];
+    assert.equal(p.model, 'claude-sonnet-5-5');
+    assert.equal(p.tools[0].max_uses, 9);
+    assert.equal(p.output_config.effort, 'low');
+    assert.match(p.messages[0].content, /Região da pesquisa: São Paulo - SP/);
+    assert.match(p.messages[0].content, /id: ia-0123456789abcdef \| nome: Tatuapé Conceito \| endereço: Rua Tuiuti, 1000, São Paulo \| site: https:\/\/tatuapeconceito\.com\.br/);
+    assert.match(p.system, /Política de Privacidade/);
+    assert.match(p.system, /cnpj\.biz/);
+    assert.match(p.system, /NUNCA calcule/);
+  });
+  test('sem modelo/limite próprios usa os da busca', async () => {
+    const { c, chamadas } = cliente([resposta({ empresas: [] })]);
+    await c.resolverCnpj({ local: 'X', empresas: pedidas });
+    assert.equal(chamadas[0].model, 'claude-opus-5-5');
+    assert.equal(chamadas[0].tools[0].max_uses, 4);
+  });
+  test('aceita só CNPJ com dígitos verificadores certos, ids pedidos, até 3 candidatos sem repetir; fonte só se a busca viu', async () => {
+    const { c } = cliente([resposta({ empresas: [
+      { id: 'ia-0123456789abcdef', candidatos: [
+        { cnpj: ok, razao_social: 'TATUAPE CONCEITO LTDA', fonte: 'https://tatuapeconceito.com.br/politica-de-privacidade' },
+        { cnpj: '11222333000181', razao_social: 'repetido', fonte: null },
+        { cnpj: '11.222.333/0001-82', razao_social: 'dígito errado', fonte: null },
+        { cnpj: '45.723.174/0001-10', razao_social: 'OUTRA', fonte: 'https://inventada.example/pagina' },
+        { cnpj: '11.444.777/0001-61', razao_social: 'terceira vaga', fonte: null },
+        { cnpj: '68.316.349/0001-70', razao_social: 'quarta: fica de fora', fonte: null },
+      ] },
+      { id: 'ia-ffffffffffffffff', candidatos: [{ cnpj: ok }] },
+      { id: 'ia-fedcba9876543210', candidatos: [] },
+    ] })]);
+    const r = await c.resolverCnpj({ local: 'SP', empresas: pedidas });
+    assert.deepEqual([...r.candidatos.keys()], ['ia-0123456789abcdef'], 'id que ninguém pediu e empresa sem candidato ficam de fora');
+    const achados = r.candidatos.get('ia-0123456789abcdef');
+    assert.deepEqual(achados.map((a) => a.cnpj), ['11222333000181', '45723174000110', '11444777000161'], 'repetido e dígito errado caem; ficam só 3 válidos');
+    assert.equal(achados[0].fonte, 'https://tatuapeconceito.com.br/politica-de-privacidade', 'a busca viu essa página (www e barra final não importam)');
+    assert.equal(achados[1].fonte, null, 'URL que a busca nunca retornou não vira fonte');
+    assert.deepEqual(r.uso, { entrada: 500, saida: 100, pesquisas: 3 });
+  });
+  test('lixo no JSON, candidato torto e texto solto não derrubam; resposta sem lista é erro de formato', async () => {
+    const { c } = cliente([resposta('{"empresas":[{"id":"ia-0123456789abcdef","candidatos":[42,null,{"cnpj":12},{"cnpj":"11222333000181"}]},"x",7]}')]);
+    const r = await c.resolverCnpj({ local: 'SP', empresas: pedidas });
+    assert.deepEqual(r.candidatos.get('ia-0123456789abcdef').map((a) => a.cnpj), ['11222333000181']);
+    const { c: c2 } = cliente([resposta('não achei nada, desculpe')]);
+    await assert.rejects(c2.resolverCnpj({ local: 'SP', empresas: pedidas }), (e) => e instanceof ErroIa && e.tipo === 'resposta');
+  });
+  test('retoma pause_turn, soma o uso e traduz recusa e falha do provedor', async () => {
+    const pausa = resposta({ empresas: [] }, { stop_reason: 'pause_turn' });
+    const { c, chamadas } = cliente([pausa, resposta({ empresas: [{ id: 'ia-0123456789abcdef', candidatos: [{ cnpj: ok }] }] })]);
+    const r = await c.resolverCnpj({ local: 'SP', empresas: pedidas });
+    assert.equal(chamadas.length, 2);
+    assert.equal(r.uso.pesquisas, 6);
+    assert.equal(r.candidatos.size, 1);
+    const { c: recusa } = cliente([resposta({}, { stop_reason: 'refusal' })]);
+    await assert.rejects(recusa.resolverCnpj({ local: 'SP', empresas: pedidas }), (e) => e.tipo === 'recusa');
+    const falha = Object.assign(new Error('x'), { status: 529 });
+    const { c: fora } = cliente([falha]);
+    await assert.rejects(fora.resolverCnpj({ local: 'SP', empresas: pedidas }), (e) => e.tipo === 'servidor');
+  });
+  test('a busca de empresas pede "horarios" no roteiro e o filtro de funcionamento vira pedido', async () => {
+    const { c, chamadas } = cliente([msg()]);
+    await c.buscar({ ...dados, filtros: { funcionamento: 'domingo' } });
+    assert.match(chamadas[0].system, /"horarios"/);
+    assert.match(chamadas[0].messages[0].content, /ABERTA NO DOMINGO/i);
+    assert.ok(!/ABERTA/.test(montarPedido({ ...dados, filtros: { funcionamento: 'qualquer' } })));
+  });
+});

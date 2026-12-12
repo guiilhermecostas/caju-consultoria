@@ -88,6 +88,13 @@ export function carregarConfig(env = process.env) {
       iaMaxPesquisas: inteiro(ler('SDR_IA_MAX_PESQUISAS') || '8', 'SDR_IA_MAX_PESQUISAS', 1, 20),
       // Consulta de CNPJ (dados públicos da Receita, via BrasilAPI): sem chave. Só se troca o endereço nos testes.
       cnpjUrl: urlHttps(ler('SDR_CNPJ_URL') || 'https://brasilapi.com.br', producao, 'SDR_CNPJ_URL'),
+      // Reserva (Minha Receita, mesmo formato): só é usada se a BrasilAPI falhar. Vazio ("-") desliga.
+      cnpjUrlReserva: ler('SDR_CNPJ_URL_RESERVA') === '-' ? null : urlHttps(ler('SDR_CNPJ_URL_RESERVA') || 'https://minhareceita.org', producao, 'SDR_CNPJ_URL_RESERVA'),
+      // Pesquisa dedicada de CNPJ (segunda etapa, depois da lista): outra chamada ao Claude com busca na web, mais barata (esforço baixo).
+      // 0 desliga. Tem teto diário próprio, separado das buscas de empresas.
+      cnpjBuscasPorDia: inteiro(ler('SDR_CNPJ_BUSCAS_POR_DIA') || '40', 'SDR_CNPJ_BUSCAS_POR_DIA', 0, 500),
+      cnpjMaxPesquisas: inteiro(ler('SDR_CNPJ_MAX_PESQUISAS') || '12', 'SDR_CNPJ_MAX_PESQUISAS', 1, 30),
+      cnpjModelo: ler('SDR_CNPJ_MODELO') || ler('SDR_IA_MODELO') || 'claude-opus-5-5',
     },
     // WhatsApp conectado ao painel (aba Suporte). A sessão fica cifrada em disco: em hospedagem, aponte para um disco que não se apaga.
     whatsapp: {

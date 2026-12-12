@@ -7,6 +7,7 @@ import { LIMITES_ATIVIDADE, limparAlvo } from '../../shared/atividade.js';
 import { CORES_ETIQUETA, IDS_ETAPAS, LIMITES_ETIQUETAS } from '../../shared/crm.js';
 import { IDS_FORMAS, LIMITES_VENDA } from '../../shared/vendas.js';
 import { dataValida, somarDias } from './tempo.js';
+import { IDS_FUNCIONAMENTO } from '../../shared/funcionamento.js';
 import { ESTADOS_FILTRO, LIMITES_SDR, SEGUIDORES_MAX, normalizarCnpj } from '../../shared/sdr.js';
 import { ErroHttp } from './erros.js';
 import { IDS_TIPOS_META, LIMITES_META } from '../../shared/metas.js';
@@ -125,11 +126,40 @@ export const esquemaBuscaSdr = z.strictObject({
         })
         .refine((f) => f.min == null || f.max == null || f.min <= f.max, { error: 'O mínimo de seguidores não pode ser maior que o máximo.' })
         .optional(),
+      funcionamento: z.enum(IDS_FUNCIONAMENTO, { error: 'Funcionamento inválido.' }).default('qualquer'),
+      semHorario: z.boolean().default(true),
     })
     .optional(),
   excluir: z.array(texto(1, 120, { vazio: 'Nome inválido.', curto: 'Nome inválido.', longo: 'Nome longo demais.' })).max(60, { error: 'Itens demais.' }).optional(),
   // "Carregar mais": 2ª, 3ª… rodada (a IA explora outros bairros). A tela limita a 3; aqui só impede valor absurdo.
   rodada: z.number({ error: 'Rodada inválida.' }).int({ error: 'Rodada inválida.' }).min(1, { error: 'Rodada inválida.' }).max(5, { error: 'Rodada inválida.' }).default(1),
+});
+
+// SDR · procurar o CNPJ de empresas já listadas (segunda etapa, cada pedido custa uma pesquisa na web). Só o que identifica a empresa;
+// o servidor refaz toda a higienização (nada daqui vira link ou comando). `id` é o que o próprio servidor gerou na busca.
+const textoOpcional = (max) =>
+  z
+    .string({ error: 'Texto inválido.' })
+    .transform((s) => limpar(s))
+    .pipe(z.string().max(max, { error: 'Texto longo demais.' }))
+    .nullish()
+    .transform((v) => v || undefined);
+export const esquemaProcurarCnpj = z.strictObject({
+  local: texto(LIMITES_SDR.local.min, LIMITES_SDR.local.max, { vazio: 'Diga a região.', curto: 'Diga a região.', longo: 'Região longa demais.' }),
+  empresas: z
+    .array(
+      z.strictObject({
+        id: z.string({ error: 'Empresa inválida.' }).regex(/^ia-[0-9a-f]{16}$/, { error: 'Empresa inválida.' }),
+        nome: texto(2, 120, { vazio: 'Nome inválido.', curto: 'Nome inválido.', longo: 'Nome longo demais.' }),
+        endereco: textoOpcional(200),
+        site: textoOpcional(300),
+        instagram: textoOpcional(40),
+        telefone: textoOpcional(40),
+      }),
+      { error: 'Lista de empresas inválida.' },
+    )
+    .min(1, { error: 'Escolha ao menos uma empresa.' })
+    .max(8, { error: 'No máximo 8 empresas por vez.' }),
 });
 
 // ───────── equipe do painel ─────────

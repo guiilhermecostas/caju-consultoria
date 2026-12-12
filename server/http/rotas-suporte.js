@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
-import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaLigar, validar } from '../lib/validacao.js';
+import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
 import { chaveZap } from '../../shared/zap.js';
 import { MIN, exigirGestor, limitar } from './middleware.js';
 
@@ -42,6 +42,16 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, limites }) {
     const { conversa } = validar(esquemaFiltroLigacoes, { conversa: req.query.conversa });
     const c = whatsapp.conversa(conversa);
     res.json({ configurado: ligacoes.configurado, ligacoes: c.numero ? await ligacoes.recentes(c.numero) : [] });
+  });
+
+  // Compatibilidade: antes do deploy que moveu estas duas rotas para /api/admin/ligacoes, o painel já aberto num navegador continua
+  // chamando os caminhos antigos (a ligação em andamento perdia o "Como foi?" com "Recurso não encontrado"). Mesmas regras e
+  // mesmo serviço; a área Suporte continua obrigatória aqui. Podem sair quando não houver mais painel aberto da versão antiga.
+  r.post('/ligacoes/:id/resultado', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
+    res.json(await ligacoes.registrarResultado(req.admin, validar(esquemaId, req.params.id), validar(esquemaResultadoLigacao, req.body)));
+  });
+  r.get('/ligacoes/:id', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
+    res.json(await ligacoes.obter(req.admin, validar(esquemaId, req.params.id)));
   });
 
   return r;

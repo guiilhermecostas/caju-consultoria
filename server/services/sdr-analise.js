@@ -2,6 +2,7 @@
 // Funções puras (sem rede, sem relógio): fáceis de testar. Nada daqui confia no texto de terceiros:
 // só passam adiante usuários/números que casam com formatos estritos, e os links são montados por nós.
 import { createHash } from 'node:crypto';
+import { normalizarHorarios } from '../../shared/funcionamento.js';
 import { normalizarCnpj } from '../../shared/sdr.js';
 import { limpar } from '../lib/validacao.js';
 import { formatarTelefone, numeroParaLigar } from '../../shared/ligacao.js';
@@ -108,6 +109,44 @@ export function telefoneDoHtml(html) {
     }
   }
   return null;
+}
+
+const RE_LINK = /<a\b[^>]*?\shref\s*=\s*["']([^"'\s][^"']*)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi;
+const PAGINA_COM_CNPJ = /(privacidade|politica|termos|contato|fale-?conosco|sobre|quem-?somos|institucional|trocas|lgpd|atendimento|empresa)/i;
+const ARQUIVO = /\.(pdf|jpe?g|png|gif|webp|svg|zip|mp4|css|js|xml|ico)(\?|$)/i;
+
+/**
+ * Links do próprio site onde costuma estar o CNPJ no rodapé/institucional (política de privacidade, termos, contato, sobre…).
+ * Só o MESMO site (sem www), só http(s), sem arquivos, sem a própria página; no máximo `max`. A ordem do HTML é mantida.
+ */
+export function paginasParaCnpj(html, baseUrl, max = 3) {
+  let base;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    return [];
+  }
+  const host = (u) => u.hostname.toLowerCase().replace(/^www\./, '');
+  const achadas = [];
+  const vistas = new Set([`${host(base)}${base.pathname.replace(/\/+$/, '')}`]);
+  for (const m of String(html ?? '').matchAll(RE_LINK)) {
+    let u;
+    try {
+      u = new URL(m[1].trim(), base);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || host(u) !== host(base) || ARQUIVO.test(u.pathname)) continue;
+    const alvo = `${u.pathname} ${m[2].replace(/<[^>]*>/g, ' ')}`;
+    if (!PAGINA_COM_CNPJ.test(alvo)) continue;
+    const chave = `${host(u)}${u.pathname.replace(/\/+$/, '')}`;
+    if (vistas.has(chave)) continue;
+    vistas.add(chave);
+    u.hash = '';
+    achadas.push(u.href);
+    if (achadas.length >= max) break;
+  }
+  return achadas;
 }
 
 const RE_CNPJ_FORMATADO = /(?<![\d./-])\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}(?![\d])/g;
@@ -223,6 +262,7 @@ export function montarEmpresaIa(item, { urlVista = () => true } = {}) {
     whatsapp: { tem: false, nivel: 'nenhum', link: null, fonte: null },
     verificacao: site.tipo === 'proprio' ? 'pendente' : 'completa',
     origem: 'ia',
+    horarios: normalizarHorarios(item.horarios), // dias da semana no formato estrito, ou null se a pesquisa não achou
     registro: null, // preenchido depois, com a consulta ao CNPJ (sdr.js)
     google: statusGoogle(item, urlVista),
     observacao: txt(item.observacao, 240) || null,

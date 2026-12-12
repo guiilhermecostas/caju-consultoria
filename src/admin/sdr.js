@@ -2,12 +2,14 @@
 // Todo texto que veio da IA ou de sites de terceiros entra no DOM por textContent; links só se forem http(s).
 // Os filtros rodam aqui, na hora, sobre as empresas já carregadas (a regra é a mesma do servidor: shared/sdr.js).
 import { podeAcessar } from '../../shared/acesso.js';
+import { FILTROS_FUNCIONAMENTO, descreverFuncionamento, resumoDaSemana } from '../../shared/funcionamento.js';
 import { FILTROS_SDR, SEGMENTOS_SUGERIDOS, descreverFaixa, formatarCnpj, faixaAtiva, faixaPadrao, filtrosPadrao, formatarSeguidores, lerSeguidores, passaFiltros } from '../../shared/sdr.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, $$, copiar, el, urlSegura } from './dom.js';
 import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
 import { avisar, comTrava, textoDoErro } from './ui.js';
 
+const LOTE_CNPJ = 4; // empresas por pesquisa de CNPJ (cada pesquisa é um pedido à IA: poucas por vez dão resultado melhor)
 const MAX_PAGINAS = 3; // até 3 rodadas por busca (cada rodada traz até ~10 empresas e custa uma busca)
 const fNota = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const reduzMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -69,7 +71,7 @@ export function empresaParaLead(e) {
 }
 
 export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null }) {
-  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista() };
+  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
   let montado = false;
 
   /* ───────── montagem (uma vez) ───────── */
@@ -89,6 +91,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       grupo.setAttribute('aria-label', f.rotulo);
       grade.append(grupo);
     }
+    montarFuncionamento();
     montarSeguidores();
     grade.addEventListener('change', (e) => {
       const m = /^sdr-f-(\w+)$/.exec(e.target.name ?? '');
@@ -113,12 +116,53 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     aplicarVista();
   }
 
+  /* ───────── funcionamento: a empresa está aberta? (horário lido pela IA; a regra é a mesma do servidor: shared/funcionamento.js) ───────── */
+  const func = {};
+
+  function montarFuncionamento() {
+    const raiz = $('[data-sdr-funcionamento]');
+    const grupo = el('div', { className: 'adm-seg adm-seg--5', role: 'radiogroup' });
+    grupo.setAttribute('aria-label', 'Funcionamento');
+    for (const f of FILTROS_FUNCIONAMENTO) {
+      const id = `sdr-func-${f.id}`;
+      grupo.append(el('input', { type: 'radio', name: 'sdr-funcionamento', value: f.id, id, checked: f.id === estado.filtros.funcionamento }), el('label', { htmlFor: id, textContent: f.rotulo }));
+    }
+    func.radios = grupo;
+    func.sem = el('input', { type: 'checkbox', name: 'semHorario' });
+    func.semRotulo = el('label', { className: 'adm-check' }, func.sem, el('span', {}, 'Incluir quem não tem horário achado ', el('small', { textContent: 'a pesquisa nem sempre encontra o horário; sem marcar, essas empresas ficam de fora (feriados não entram na conta)' })));
+    raiz.append(
+      el('div', { className: 'adm-funcionamento__topo' }, el('span', { className: 'adm-filtro__nome', textContent: 'Funcionamento' }), el('small', { className: 'adm-pequeno', textContent: 'no fim de semana nem todo comércio abre' })),
+      grupo,
+      func.semRotulo,
+    );
+    grupo.addEventListener('change', (e) => {
+      if (e.target.name !== 'sdr-funcionamento') return;
+      estado.filtros.funcionamento = e.target.value;
+      sincronizarFuncionamento();
+      desenhar();
+    });
+    func.sem.addEventListener('change', () => {
+      estado.filtros.semHorario = func.sem.checked;
+      desenhar();
+    });
+    sincronizarFuncionamento();
+  }
+
+  function sincronizarFuncionamento() {
+    for (const r of func.radios.querySelectorAll('input')) r.checked = r.value === estado.filtros.funcionamento;
+    func.sem.checked = estado.filtros.semHorario;
+    func.sem.disabled = estado.filtros.funcionamento === 'qualquer';
+    func.semRotulo.classList.toggle('adm-check--off', func.sem.disabled);
+  }
+
   /* ───────── busca recolhida: uma faixa com o resumo e uma seta para editar ───────── */
   /** "Com Instagram · até 6k seguidores · sites conferidos": o perfil escolhido, em uma linha. */
   function resumoDoPerfil() {
     const f = estado.filtros;
     const partes = FILTROS_SDR.filter((x) => f[x.chave] !== 'qualquer').map((x) => (f[x.chave] === 'com' ? x.com : x.sem));
     if (faixaAtiva(f.seguidores)) partes.push(`${descreverFaixa(f.seguidores)} seguidores${f.seguidores.semNumero ? ' (inclui sem número)' : ''}`);
+    const fn = FILTROS_FUNCIONAMENTO.find((x) => x.id === f.funcionamento);
+    if (fn && fn.id !== 'qualquer') partes.push(`${fn.rotulo}${f.semHorario ? ' (inclui sem horário)' : ''}`);
     return partes.length ? partes.join(' · ') : 'Sem filtros de perfil';
   }
 
@@ -289,7 +333,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     try {
       const e = await chamar('/admin/sdr/estado');
       estado.configurado = !!e.ia?.configurado;
-      mostrarUso(e.ia?.uso);
+      estado.cnpjAtivo = !!e.ia?.cnpj?.ativo;
+      mostrarUso(e.ia?.uso, e.ia?.cnpj?.uso);
       aplicarConfigurado();
     } catch (err) {
       if (err instanceof ErroApi && err.status === 401) aoSessaoExpirar();
@@ -301,7 +346,14 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     $('[data-sdr-buscar]').disabled = !estado.configurado || estado.buscando;
   }
 
-  const mostrarUso = (uso) => ($('[data-sdr-uso]').textContent = uso ? `Buscas de hoje: ${uso.hoje} de ${uso.limite}` : '');
+  function mostrarUso(uso, usoCnpj) {
+    if (uso) estado.uso = uso;
+    if (usoCnpj) estado.usoCnpj = usoCnpj;
+    const partes = [];
+    if (estado.uso) partes.push(`Buscas de hoje: ${estado.uso.hoje} de ${estado.uso.limite}`);
+    if (estado.cnpjAtivo && estado.usoCnpj) partes.push(`Pesquisas de CNPJ: ${estado.usoCnpj.hoje} de ${estado.usoCnpj.limite}`);
+    $('[data-sdr-uso]').textContent = partes.join(' · ');
+  }
 
   /* ───────── busca ───────── */
   async function buscar(maisPaginas) {
@@ -332,6 +384,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
         estado.empresas = new Map();
         estado.consulta = { segmento: corpo.segmento, local: corpo.local, verificarSites: corpo.verificarSites, fonte: 'ia' };
         estado.rodadas = 0;
+        estado.geracao += 1; // pesquisas de CNPJ da busca anterior param de mexer na tela
+        estado.cnpjAndamento = new Set();
       }
       estado.rodadas += 1;
       estado.diagnostico = r.diagnostico ?? null;
@@ -340,6 +394,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       mostrarUso(r.uso);
       desenhar();
       if (!maisPaginas) $('[data-sdr-resultados]').scrollIntoView({ block: 'start', behavior: reduzMovimento() ? 'auto' : 'smooth' });
+      completarCnpjs(r.empresas.map((e) => estado.empresas.get(e.id)).filter(Boolean)); // sem esperar: a lista já está na tela
     } catch (err) {
       if (err instanceof ErroApi && err.status === 401) return aoSessaoExpirar();
       if (err instanceof ErroApi && err.codigo === 'IA_NAO_CONFIGURADA') {
@@ -381,6 +436,50 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     $('[data-sdr-resultados]').setAttribute('aria-busy', String(sim));
   }
 
+  /* ───────── CNPJ: 2ª pesquisa só para quem a 1ª não achou (o servidor confere tudo na Receita) ───────── */
+  const pedidoCnpj = (e) => ({
+    id: e.id,
+    nome: cortar(e.nome, 120),
+    endereco: cortar(e.endereco, 200),
+    site: e.site?.tipo === 'proprio' ? cortar(e.site.url, 300) : undefined,
+    instagram: e.instagram?.tem ? cortar(e.instagram.usuario, 40) : undefined,
+    telefone: cortar(e.telefone?.texto, 40),
+  });
+
+  async function completarCnpjs(empresas) {
+    if (!estado.cnpjAtivo || !estado.consulta) return;
+    const geracao = estado.geracao;
+    const andamento = estado.cnpjAndamento; // o conjunto DESTA busca (uma busca nova cria outro)
+    const fila = empresas.filter((e) => e.registro?.status === 'sem-registro' && !andamento.has(e.id));
+    if (!fila.length) return;
+    for (const e of fila) andamento.add(e.id);
+    desenhar();
+    const local = estado.consulta.local;
+    for (let i = 0; i < fila.length; i += LOTE_CNPJ) {
+      const lote = fila.slice(i, i + LOTE_CNPJ);
+      try {
+        const r = await chamar('/admin/sdr/cnpj', { metodo: 'POST', corpo: { local, empresas: lote.map(pedidoCnpj) }, tempoMs: 240_000 });
+        if (geracao !== estado.geracao) return;
+        for (const e of lote) {
+          const atual = estado.empresas.get(e.id);
+          if (atual && r.registros?.[e.id]) atual.registro = r.registros[e.id];
+        }
+        mostrarUso(null, r.uso);
+      } catch (err) {
+        if (geracao !== estado.geracao) return;
+        if (err instanceof ErroApi && err.status === 401) return aoSessaoExpirar();
+        if (err instanceof ErroApi && err.codigo === 'CNPJ_BUSCA_DESLIGADA') estado.cnpjAtivo = false;
+        else avisar(`Não deu para procurar o CNPJ agora: ${textoDoErro(err)}`, 'erro');
+        for (const e of fila.slice(i)) andamento.delete(e.id); // o resto do lote não será pesquisado: volta o botão manual
+        desenhar();
+        return;
+      } finally {
+        for (const e of lote) andamento.delete(e.id);
+      }
+      if (geracao === estado.geracao) desenhar();
+    }
+  }
+
   /* ───────── resultados ───────── */
   const filtradas = () => [...estado.empresas.values()].filter((e) => passaFiltros(e, estado.filtros));
 
@@ -393,7 +492,10 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     // Quantas ficaram de fora só porque a pesquisa não achou o número de seguidores (o usuário pode querer incluí-las).
     const f = estado.filtros;
     const semNumero = faixaAtiva(f.seguidores) && !f.seguidores.semNumero ? todas.filter((e) => passaFiltros(e, { ...f, seguidores: { ...f.seguidores, semNumero: true } }) && !passaFiltros(e, f)).length : 0;
-    $('[data-sdr-resumo]').textContent = `${lista.length} de ${todas.length} ${todas.length === 1 ? 'empresa combina' : 'empresas combinam'} com os filtros${parciais ? ` · ${parciais} com site não verificado` : ''}${semNumero ? ` · ${semNumero} com Instagram sem número de seguidores (fora da faixa)` : ''}`;
+    // O mesmo para o horário de funcionamento: quem ficou de fora só porque a pesquisa não achou o horário.
+    const semHorario = f.funcionamento !== 'qualquer' && !f.semHorario ? todas.filter((e) => passaFiltros(e, { ...f, semHorario: true }) && !passaFiltros(e, f)).length : 0;
+    const procurando = estado.cnpjAndamento.size;
+    $('[data-sdr-resumo]').textContent = `${lista.length} de ${todas.length} ${todas.length === 1 ? 'empresa combina' : 'empresas combinam'} com os filtros${parciais ? ` · ${parciais} com site não verificado` : ''}${semNumero ? ` · ${semNumero} com Instagram sem número de seguidores (fora da faixa)` : ''}${semHorario ? ` · ${semHorario} sem horário achado (fora do filtro de funcionamento)` : ''}${procurando ? ` · procurando o CNPJ de ${procurando} ${procurando === 1 ? 'empresa' : 'empresas'}…` : ''}`;
     const d = estado.diagnostico;
     const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
     $('[data-sdr-vazio]').textContent = !todas.length
@@ -401,7 +503,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       : !lista.length
         ? `Achamos ${plural(todas.length, 'empresa', 'empresas')}, mas nenhuma combina com os filtros atuais.`
         : '';
-    desenharSaidas(todas, lista, semNumero);
+    desenharSaidas(todas, lista, semNumero, semHorario);
     $('[data-sdr-lista]').replaceChildren(...lista.map((e) => (estado.vista === 'lista' ? linhaEmpresa(e) : cartaoEmpresa(e))));
     $('[data-sdr-csv]').disabled = !lista.length;
     const mais = $('[data-sdr-mais]');
@@ -411,7 +513,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   }
 
   /** Sem resultado na tela: botões de um toque para sair do beco (nunca deixa a pessoa olhando uma lista vazia). */
-  function desenharSaidas(todas, lista, semNumero) {
+  function desenharSaidas(todas, lista, semNumero, semHorario) {
     const caixa = $('[data-sdr-vazio-acoes]');
     const botoes = [];
     const botao = (texto, aoClicar, primario = false) => {
@@ -423,7 +525,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       botao('Tentar de novo', () => buscar(false), true);
     } else if (!lista.length) {
       if (semNumero) botao(`Incluir os ${semNumero} sem número de seguidores`, incluirSemNumero, true);
-      botao('Limpar os filtros', limparFiltros, !semNumero); // "Carregar mais empresas" já fica logo abaixo da lista
+      if (semHorario) botao(`Incluir os ${semHorario} sem horário achado`, incluirSemHorario, !semNumero);
+      botao('Limpar os filtros', limparFiltros, !semNumero && !semHorario); // "Carregar mais empresas" já fica logo abaixo da lista
     }
     caixa.replaceChildren(...botoes);
     caixa.hidden = !botoes.length;
@@ -435,9 +538,16 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     desenhar();
   }
 
+  function incluirSemHorario() {
+    estado.filtros.semHorario = true;
+    sincronizarFuncionamento();
+    desenhar();
+  }
+
   function limparFiltros() {
     estado.filtros = filtrosPadrao();
     for (const r of $$('[data-sdr-filtros] input[type="radio"]')) r.checked = r.value === 'qualquer';
+    sincronizarFuncionamento();
     sincronizarSeguidores();
     desenhar();
   }
@@ -453,11 +563,11 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   }
 
   /** Quadradinho de status: rótulo pequeno em cima, valor embaixo, cor pelo estado (tem / não tem / incerto / atenção). */
-  function bloco(rotulo, valor, tipo, { href, titulo } = {}) {
+  function bloco(rotulo, valor, tipo, { href, titulo, larga = false } = {}) {
     const v = href && urlSegura(href)
       ? el('a', { className: 'adm-bloco__valor', href, target: '_blank', rel: 'noopener noreferrer', textContent: valor })
       : el('span', { className: 'adm-bloco__valor', textContent: valor });
-    const b = el('div', { className: `adm-bloco adm-bloco--${tipo}` }, el('span', { className: 'adm-bloco__rotulo', textContent: rotulo }), v);
+    const b = el('div', { className: `adm-bloco adm-bloco--${tipo}${larga ? ' adm-bloco--larga' : ''}` }, el('span', { className: 'adm-bloco__rotulo', textContent: rotulo }), v);
     if (titulo) b.title = titulo;
     return b;
   }
@@ -469,10 +579,25 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     desconhecido: ['?', 'meio', 'Não deu para conferir se a empresa tem ficha no Google'],
   };
 
-  /** Bloco "Empresa": CNPJ + razão social + situação + sócios, ou "Empresa sem registro". */
-  function blocoRegistro(reg) {
+  /** Bloco "Empresa": CNPJ + razão social + situação + sócios, ou "Empresa sem registro" (com a saída de procurar de novo). */
+  function blocoRegistro(e) {
+    const reg = e.registro;
     if (!reg) return null;
-    if (reg.status === 'sem-registro') return el('div', { className: 'adm-reg adm-reg--vazio', title: 'Não encontramos um CNPJ para esta empresa. Ela pode ter registro, mas ele não apareceu na pesquisa.' }, el('span', { className: 'adm-reg__titulo', textContent: 'Empresa' }), el('strong', { textContent: 'Empresa sem registro' }));
+    if (reg.status !== 'ok' && estado.cnpjAndamento.has(e.id)) {
+      const caixa = el('div', { className: 'adm-reg adm-reg--vazio adm-reg--procurando', role: 'status' }, el('span', { className: 'adm-reg__titulo', textContent: 'Empresa' }), el('strong', { textContent: 'Procurando o CNPJ em cadastros públicos…' }));
+      caixa.append(el('small', { className: 'adm-pequeno', textContent: 'Leva de 30 s a 2 min. Você pode continuar usando a lista.' }));
+      return caixa;
+    }
+    if (reg.status === 'sem-registro') {
+      const caixa = el('div', { className: 'adm-reg adm-reg--vazio', title: 'Não encontramos um CNPJ para esta empresa. Ela pode ter registro, mas ele não apareceu na pesquisa.' }, el('span', { className: 'adm-reg__titulo', textContent: 'Empresa' }), el('strong', { textContent: 'Empresa sem registro' }));
+      if (estado.cnpjAtivo) {
+        const b = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Procurar o CNPJ' });
+        b.title = 'A IA pesquisa o CNPJ na web (rodapé do site, cadastros públicos) e a Receita confere. Conta nas pesquisas de CNPJ do dia.';
+        b.addEventListener('click', () => comTrava(b, () => completarCnpjs([e])));
+        caixa.append(b);
+      }
+      return caixa;
+    }
     if (reg.status !== 'ok') return el('div', { className: 'adm-reg adm-reg--vazio' }, el('span', { className: 'adm-reg__titulo', textContent: 'Empresa' }), el('strong', { textContent: 'Registro não consultado agora' }));
 
     const cnpjTexto = formatarCnpj(reg.cnpj);
@@ -489,6 +614,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       el('div', { className: 'adm-reg__linha' }, el('strong', { className: 'adm-reg__cnpj', textContent: cnpjTexto }), copia, ...(situacao ? [situacao] : [])),
       ...(reg.razaoSocial ? [el('p', { className: 'adm-reg__razao', textContent: reg.razaoSocial })] : []),
       ...(reg.confianca === 'media' ? [el('p', { className: 'adm-reg__aviso', textContent: 'Confira: o nome do CNPJ não parece o da empresa (pode ser o nome do dono ou de quem fez o site).' })] : []),
+      ...(reg.municipio ? [el('p', { className: 'adm-reg__local adm-pequeno', textContent: `${[reg.bairro, reg.municipio && reg.uf ? `${reg.municipio}/${reg.uf}` : reg.municipio].filter(Boolean).join(' · ')}${reg.matriz === true ? ' · matriz' : reg.matriz === false ? ' · filial' : ''}${{ site: ' · CNPJ do site da empresa', busca: ' · achado na pesquisa de CNPJ', ia: ' · achado na pesquisa' }[reg.fonte] ?? ''}` })] : []),
       socios,
     );
   }
@@ -559,6 +685,13 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     const g = GOOGLE_BLOCO[e.google?.status] ?? GOOGLE_BLOCO.desconhecido;
     const google = bloco('Google Meu Negócio', g[0], g[1], { href: e.google?.url, titulo: g[2] });
 
+    const fn = descreverFuncionamento(e.horarios ?? null, new Date());
+    const funcionamento = bloco('Funcionamento', fn.texto, { aberta: 'tem', fechada: 'nao', desconhecido: 'meio' }[fn.tipo], {
+      larga: true,
+      titulo: resumoDaSemana(e.horarios) || 'A pesquisa não achou o horário de funcionamento: confirme ao ligar. Feriados não são considerados.',
+    });
+    const semana = e.horarios ? el('p', { className: 'adm-emp__semana adm-pequeno', textContent: `Horário: ${resumoDaSemana(e.horarios)}` }) : null;
+
     const acoes = el('div', { className: 'adm-emp__acoes' });
     const lead = empresaParaLead(e);
     const feito = estado.acoes.get(e.id) ?? {};
@@ -599,18 +732,19 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       ? el('a', { className: 'adm-emp__tel', href: `tel:+${e.telefone.digitos}`, textContent: e.telefone.texto })
       : el('span', { className: 'adm-pequeno', textContent: e.telefone?.texto ?? 'Sem telefone encontrado' });
 
-    return { ig, site, zap, google, acoes, nota, telefone };
+    return { ig, site, zap, google, funcionamento, semana, acoes, nota, telefone };
   }
 
   function cartaoEmpresa(e) {
-    const { ig, site, zap, google, acoes, nota, telefone } = partesDaEmpresa(e);
+    const { ig, site, zap, google, funcionamento, semana, acoes, nota, telefone } = partesDaEmpresa(e);
     return el(
       'li',
       { className: 'adm-item adm-emp' },
       el('div', { className: 'adm-emp__topo' }, el('h3', { className: 'adm-emp__nome', textContent: e.nome }), ...(nota ? [nota] : [])),
       el('p', { className: 'adm-pequeno', textContent: [e.categoria, e.endereco].filter(Boolean).join(' · ') }),
-      el('div', { className: 'adm-blocos' }, ig, site, zap, google),
-      ...[blocoRegistro(e.registro)].filter(Boolean),
+      el('div', { className: 'adm-blocos' }, ig, site, zap, google, funcionamento),
+      ...(semana ? [semana] : []),
+      ...[blocoRegistro(e)].filter(Boolean),
       ...(e.observacao ? [el('p', { className: 'adm-emp__obs', textContent: e.observacao })] : []),
       ...(e.evidencias?.length ? [fontesDaEmpresa(e.evidencias)] : []),
       el('div', { className: 'adm-emp__contato' }, telefone, acoes),
@@ -619,8 +753,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
 
   /** Uma linha compacta por empresa; CNPJ/sócios, observação e fontes ficam em "Detalhes". */
   function linhaEmpresa(e) {
-    const { ig, site, zap, google, acoes, nota, telefone } = partesDaEmpresa(e);
-    const detalhes = [blocoRegistro(e.registro), e.observacao ? el('p', { className: 'adm-emp__obs', textContent: e.observacao }) : null, e.evidencias?.length ? fontesDaEmpresa(e.evidencias) : null].filter(Boolean);
+    const { ig, site, zap, google, funcionamento, semana, acoes, nota, telefone } = partesDaEmpresa(e);
+    const detalhes = [semana, blocoRegistro(e), e.observacao ? el('p', { className: 'adm-emp__obs', textContent: e.observacao }) : null, e.evidencias?.length ? fontesDaEmpresa(e.evidencias) : null].filter(Boolean);
     return el(
       'li',
       { className: 'adm-item adm-emp adm-emp--linha' },
@@ -630,7 +764,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
         el('div', { className: 'adm-emp__topo' }, el('h3', { className: 'adm-emp__nome', textContent: e.nome }), ...(nota ? [nota] : [])),
         el('p', { className: 'adm-pequeno', textContent: [e.categoria, e.endereco].filter(Boolean).join(' · ') }),
       ),
-      el('div', { className: 'adm-blocos adm-blocos--linha' }, ig, site, zap, google),
+      el('div', { className: 'adm-blocos adm-blocos--linha' }, ig, site, zap, google, funcionamento),
       el('div', { className: 'adm-emp__contato' }, telefone, acoes),
       ...(detalhes.length ? [el('details', { className: 'adm-emp__mais' }, el('summary', { textContent: 'Detalhes: empresa, observações e fontes' }), ...detalhes)] : []),
     );
@@ -647,8 +781,9 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   function exportarCsv() {
     const lista = filtradas();
     if (!lista.length) return;
-    const cab = ['Empresa', 'Categoria', 'Endereço', 'Telefone', 'WhatsApp', 'Tipo de WhatsApp', 'Instagram', 'Seguidores', 'Site próprio', 'Verificação do site', 'Google Meu Negócio', 'CNPJ', 'Razão social', 'Situação do CNPJ', 'Sócios', 'Observação', 'Fontes'];
-    const linhas = lista.map((e) => [e.nome, e.categoria, e.endereco, e.telefone?.texto, e.whatsapp.tem ? e.whatsapp.link : '', e.whatsapp.tem ? WHATS_ROTULO[e.whatsapp.nivel] : '', e.instagram.tem ? e.instagram.url : '', e.instagram.seguidores, e.site.tipo === 'proprio' ? e.site.url : '', e.verificacao === 'parcial' && e.site.tipo === 'proprio' ? 'parcial' : 'completa', { on: 'ON', off: 'OFF' }[e.google?.status] ?? 'não verificado', e.registro?.status === 'ok' ? formatarCnpj(e.registro.cnpj) : e.registro ? 'Empresa sem registro' : '', e.registro?.razaoSocial, e.registro?.situacao, (e.registro?.socios ?? []).map((so) => so.nome).join(' | '), e.observacao, (e.evidencias ?? []).join(' ')]);
+    const agoraCsv = new Date();
+    const cab = ['Empresa', 'Categoria', 'Endereço', 'Telefone', 'WhatsApp', 'Tipo de WhatsApp', 'Instagram', 'Seguidores', 'Site próprio', 'Verificação do site', 'Google Meu Negócio', 'Funcionamento', 'Horários da semana', 'CNPJ', 'Razão social', 'Situação do CNPJ', 'Sócios', 'Observação', 'Fontes'];
+    const linhas = lista.map((e) => [e.nome, e.categoria, e.endereco, e.telefone?.texto, e.whatsapp.tem ? e.whatsapp.link : '', e.whatsapp.tem ? WHATS_ROTULO[e.whatsapp.nivel] : '', e.instagram.tem ? e.instagram.url : '', e.instagram.seguidores, e.site.tipo === 'proprio' ? e.site.url : '', e.verificacao === 'parcial' && e.site.tipo === 'proprio' ? 'parcial' : 'completa', { on: 'ON', off: 'OFF' }[e.google?.status] ?? 'não verificado', descreverFuncionamento(e.horarios ?? null, agoraCsv).texto, resumoDaSemana(e.horarios), e.registro?.status === 'ok' ? formatarCnpj(e.registro.cnpj) : e.registro ? 'Empresa sem registro' : '', e.registro?.razaoSocial, e.registro?.situacao, (e.registro?.socios ?? []).map((so) => so.nome).join(' | '), e.observacao, (e.evidencias ?? []).join(' ')]);
     const texto = `﻿${[cab, ...linhas].map((l) => l.map(celula).join(';')).join('\r\n')}\r\n`; // BOM + ";" = abre certo no Excel em português
     const url = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
     const slug = `${estado.consulta.segmento}-${estado.consulta.local}`.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);

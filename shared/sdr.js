@@ -1,5 +1,6 @@
 // SDR: regras que o front e o servidor compartilham (fonte única, como shared/opcoes.js).
 // "Tem site" significa site PRÓPRIO: só Instagram/Facebook/Linktree no campo "site" do Google não conta.
+import { passaFuncionamento } from './funcionamento.js';
 
 export const LIMITES_SDR = { segmento: { min: 2, max: 80 }, local: { min: 2, max: 100 } };
 export const ESTADOS_FILTRO = ['qualquer', 'com', 'sem'];
@@ -14,7 +15,8 @@ export const FILTROS_SDR = [
 export const SEGUIDORES_MAX = 1_000_000_000;
 /** Faixa de seguidores vazia = sem restrição. `semNumero` (ligado por padrão): incluir quem tem Instagram mas a pesquisa não achou o número de seguidores (a maioria dos perfis não mostra o número nos resultados da busca). */
 export const faixaPadrao = () => ({ min: null, max: null, semNumero: true });
-export const filtrosPadrao = () => ({ ...Object.fromEntries(FILTROS_SDR.map((f) => [f.chave, 'qualquer'])), seguidores: faixaPadrao() });
+/** `funcionamento`: 'qualquer' | 'agora' | 'hoje' | 'sabado' | 'domingo' (ver shared/funcionamento.js). `semHorario` (ligado por padrão): incluir quem a pesquisa não achou o horário. */
+export const filtrosPadrao = () => ({ ...Object.fromEntries(FILTROS_SDR.map((f) => [f.chave, 'qualquer'])), seguidores: faixaPadrao(), funcionamento: 'qualquer', semHorario: true });
 
 /**
  * Texto digitado → número de seguidores. Aceita "500", "10k", "1,5k", "1.5k", "10 mil", "2m", "2 mi", "1.500" (milhar).
@@ -55,10 +57,10 @@ export function descreverFaixa({ min, max }) {
 export const faixaAtiva = (f) => f?.min != null || f?.max != null;
 
 /**
- * `filtros` = { instagram, site, whatsapp: 'qualquer'|'com'|'sem', seguidores: { min, max, semNumero } }. Valor desconhecido = "qualquer".
+ * `filtros` = { instagram, site, whatsapp: 'qualquer'|'com'|'sem', seguidores: { min, max, semNumero }, funcionamento, semHorario }. Valor desconhecido = "qualquer".
  * Faixa de seguidores só vale para quem TEM Instagram; quem tem Instagram mas sem número só passa se `semNumero` estiver ligado.
  */
-export function passaFiltros(empresa, filtros) {
+export function passaFiltros(empresa, filtros, agora = new Date()) {
   const basicos = FILTROS_SDR.every(({ chave, tem }) => {
     const f = filtros?.[chave];
     if (f === 'com') return tem(empresa);
@@ -66,6 +68,7 @@ export function passaFiltros(empresa, filtros) {
     return true;
   });
   if (!basicos) return false;
+  if (!passaFuncionamento(empresa.horarios ?? null, filtros?.funcionamento, filtros?.semHorario ?? true, agora)) return false;
   const faixa = filtros?.seguidores;
   if (!faixaAtiva(faixa)) return true;
   if (!empresa.instagram?.tem) return false;

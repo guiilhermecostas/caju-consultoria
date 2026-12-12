@@ -172,6 +172,11 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
 .adm-seg label:hover { background: rgba(11, 26, 51, 0.06); }
 .adm-seg input:checked + label { background: var(--ink); color: #fff; }
 .adm-seg input:focus-visible + label { outline: 3px solid var(--azul); outline-offset: -3px; }
+.adm-funcionamento { margin-top: 18px; display: grid; gap: 8px; }
+.adm-funcionamento__topo { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.adm-seg--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.5px; background: var(--line); }
+.adm-seg--5 label { border-left: 0; background: #fff; }
+.adm-seg--5 label:hover { background: #f0f2f6; }
 .adm-check { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; font-weight: 600; font-size: 14.5px; cursor: pointer; }
 .adm-check input { width: 22px; height: 22px; flex: none; margin: 1px 0 0; accent-color: var(--brand); }
 .adm-check small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
@@ -213,6 +218,14 @@ a.adm-bloco__valor { text-decoration: underline; text-underline-offset: 3px; }
 .adm-reg__situacao--alerta { background: #fde4e1; color: var(--perigo); border: 1.5px solid var(--perigo); }
 .adm-reg__razao { font-size: 13.5px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .adm-reg__socios { font-size: 13.5px; margin: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.adm-reg--procurando { border-style: dashed; border-color: var(--brand); color: var(--ink); }
+.adm-reg--procurando strong::after { content: ''; display: inline-block; width: 12px; height: 12px; margin-left: 8px; vertical-align: -1px; border: 2px solid var(--brand); border-right-color: transparent; border-radius: 50%; animation: adm-gira 0.9s linear infinite; }
+@keyframes adm-gira { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .adm-reg--procurando strong::after { animation: none; } }
+.adm-reg .adm-btn { justify-self: start; margin-top: 4px; min-height: 44px; }
+.adm-reg__local { margin: 0; }
+.adm-emp__semana { margin: 0; line-height: 1.4; }
+.adm-bloco--larga { grid-column: 1 / -1; }
 .adm-reg__aviso { font-size: 12.5px; margin: 0; color: #7a5200; font-weight: 600; }
 .adm-emp__contato { display: grid; gap: 8px; }
 .adm-emp__tel { font-weight: 600; text-underline-offset: 3px; min-height: 32px; display: inline-flex; align-items: center; justify-self: start; }
@@ -278,7 +291,8 @@ a.adm-bloco__valor { text-decoration: underline; text-underline-offset: 3px; }
 .adm-sdr__lista--linhas { grid-template-columns: 1fr; }
 .adm-emp--linha { grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); gap: 10px 20px; align-items: center; padding: 14px 18px; }
 .adm-emp--linha .adm-emp__id { display: grid; gap: 4px; min-width: 0; }
-.adm-emp--linha .adm-blocos--linha { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); }
+.adm-emp--linha .adm-blocos--linha { grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr)); }
+.adm-emp--linha .adm-blocos--linha .adm-bloco--larga { grid-column: auto; }
 .adm-emp--linha .adm-emp__contato, .adm-emp--linha .adm-emp__mais { grid-column: 1 / -1; }
 .adm-emp--linha .adm-emp__contato { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .adm-emp__mais { border-top: 1px solid var(--line); padding-top: 4px; }
@@ -286,9 +300,11 @@ a.adm-bloco__valor { text-decoration: underline; text-underline-offset: 3px; }
 .adm-emp__mais > :not(summary) { margin-top: 10px; }
 
 @media (max-width: 860px) {
+  .adm-reg__copiar { min-height: 44px; min-width: 44px; }
   .adm-sdr__campos, .adm-sdr__lista { grid-template-columns: 1fr; }
   .adm-emp--linha { grid-template-columns: 1fr; }
   .adm-emp--linha .adm-blocos--linha { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-emp--linha .adm-blocos--linha .adm-bloco--larga { grid-column: 1 / -1; }
 }
 @media (max-width: 360px) {
   .adm-bloco { padding: 8px 9px; }
@@ -296,6 +312,8 @@ a.adm-bloco__valor { text-decoration: underline; text-underline-offset: 3px; }
 }
 @media (max-width: 560px) {
   .adm-filtros__grade { grid-template-columns: 1fr; }
+  .adm-seg--5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-seg--5 label:first-of-type { grid-column: 1 / -1; }
   .adm-sdr__acoes .adm-btn { width: 100%; }
 }
 

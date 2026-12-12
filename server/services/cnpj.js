@@ -1,4 +1,5 @@
 // Consulta de CNPJ na BrasilAPI (dados públicos da Receita Federal): razão social, situação e quadro de sócios.
+// Se a BrasilAPI estiver fora do ar ou no limite, tenta a Minha Receita (mesmo formato de resposta, outra infraestrutura).
 // Só mandamos o CNPJ (dado público de empresa). Nada do usuário, nada de chave. Falha de rede nunca derruba a busca.
 import { normalizarCnpj } from '../../shared/sdr.js';
 import { limpar } from '../lib/validacao.js';
@@ -29,18 +30,18 @@ export function resumirCnpj(r, cnpj) {
     atividade: txt(r?.cnae_fiscal_descricao, 120) || null,
     municipio: txt(r?.municipio, 60) || null,
     uf: /^[A-Z]{2}$/.test(String(r?.uf ?? '')) ? r.uf : null,
+    bairro: txt(r?.bairro, 60) || null,
+    cep: /^\d{8}$/.test(String(r?.cep ?? '')) ? String(r.cep) : null,
+    matriz: r?.identificador_matriz_filial === 1 ? true : r?.identificador_matriz_filial === 2 ? false : null, // 1 = matriz, 2 = filial
     socios,
   };
 }
 
-export function criarClienteCnpj({ baseUrl = 'https://brasilapi.com.br', fetchFn = fetch, timeoutMs = 6000 } = {}) {
-  /** → dados resumidos, ou null se o CNPJ não existe na Receita (404). Lança ErroCnpj em falha de rede/limite/servidor. */
-  async function consultar(cnpjBruto) {
-    const cnpj = normalizarCnpj(cnpjBruto);
-    if (!cnpj) return null;
+export function criarClienteCnpj({ baseUrl = 'https://brasilapi.com.br', reservaUrl = null, fetchFn = fetch, timeoutMs = 6000 } = {}) {
+  async function pedir(url, cnpj) {
     let resp;
     try {
-      resp = await fetchFn(`${baseUrl}/api/cnpj/v1/${cnpj}`, { headers: { Accept: 'application/json', 'User-Agent': 'caju-sdr' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      resp = await fetchFn(url, { headers: { Accept: 'application/json', 'User-Agent': 'caju-sdr' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
     } catch {
       throw new ErroCnpj('rede');
     }
@@ -54,6 +55,18 @@ export function criarClienteCnpj({ baseUrl = 'https://brasilapi.com.br', fetchFn
       throw new ErroCnpj('servidor', resp.status);
     }
     return resumirCnpj(json, cnpj);
+  }
+
+  /** → dados resumidos, ou null se o CNPJ não existe na Receita (404). Lança ErroCnpj em falha de rede/limite/servidor das DUAS fontes. */
+  async function consultar(cnpjBruto) {
+    const cnpj = normalizarCnpj(cnpjBruto);
+    if (!cnpj) return null;
+    try {
+      return await pedir(`${baseUrl}/api/cnpj/v1/${cnpj}`, cnpj);
+    } catch (erro) {
+      if (!reservaUrl || !(erro instanceof ErroCnpj)) throw erro;
+      return pedir(`${reservaUrl}/${cnpj}`, cnpj); // a reserva também pode falhar: o erro dela segue
+    }
   }
   return { consultar };
 }

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { esquemaAbordar, esquemaBuscaSdr, esquemaLeadNovo, validar } from '../lib/validacao.js';
+import { esquemaAbordar, esquemaBuscaSdr, esquemaLeadNovo, esquemaProcurarCnpj, validar } from '../lib/validacao.js';
 import { MIN, limitar } from './middleware.js';
 
 // Todas estas rotas ficam DENTRO do roteador do admin: só chegam aqui com sessão válida e acesso à área "sdr".
@@ -12,6 +12,12 @@ export function rotasSdr({ sdr, abordagem, crm, limites }) {
   r.post('/buscar', limitar(MIN, limites.sdr, 'Muitas buscas seguidas. Aguarde um minuto.'), async (req, res) => {
     const dados = validar(esquemaBuscaSdr, req.body);
     res.json(await sdr.buscar(dados));
+  });
+
+  // Pesquisa dedicada de CNPJ para as empresas que ficaram sem registro (2º pedido à IA; também custa dinheiro: POST + limite por minuto).
+  r.post('/cnpj', limitar(MIN, limites.sdr, 'Muitas pesquisas seguidas. Aguarde um minuto.'), async (req, res) => {
+    const dados = validar(esquemaProcurarCnpj, req.body);
+    res.json(await sdr.procurarCnpjs(dados));
   });
 
   // Chamar no WhatsApp: o servidor manda "Olá, <saudação>! Tudo bem?" pelo número conectado e salva o contato no CRM.
