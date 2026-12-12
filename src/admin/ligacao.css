@@ -54,3 +54,10 @@ body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--top
 /* Botão "Ligar" do CRM, dos retornos e do SDR: alvo de toque de 44 px no celular. */
 .adm-btn--ligar { min-height: 44px; }
 .adm-btn--ligar[aria-disabled='true'] { opacity: 0.55; }
+
+/* som ao ligar */
+.adm-lig__som { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.adm-lig__som[hidden] { display: none; }
+.adm-lig__som-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-lig__som-acoes [hidden] { display: none; }
+.adm-lig__som p { margin: 0; }

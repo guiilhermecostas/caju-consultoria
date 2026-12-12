@@ -34,6 +34,7 @@ const mensagem = z.discriminatedUnion('tipo', [
   z.strictObject({ tipo: z.literal('estado'), mic: bool, cam: bool, tela: bool }),
   z.strictObject({ tipo: z.literal('chat'), texto: z.string().max(4_000) }),
   z.strictObject({ tipo: z.literal('remover'), id: z.string().max(64) }),
+  z.strictObject({ tipo: z.literal('renomear'), id: z.string().max(64), nome: z.string().max(200) }), // anfitrião corrige o nome de alguém
   z.strictObject({ tipo: z.literal('encerrar') }),
   z.strictObject({ tipo: z.literal('vendeu') }), // anfitrião: celebração para todos na sala
 ]);
@@ -173,6 +174,15 @@ export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () 
           enviar(alvo, { tipo: 'removido' });
           alvo.ws.close(CODIGOS.REMOVIDO, 'removido');
         }
+        break;
+      }
+      case 'renomear': {
+        if (p.papel !== 'anfitriao') return enviar(p, { tipo: 'erro', codigo: 'sem-permissao' });
+        const alvo = sala?.get(msg.id);
+        const nome = limpar(msg.nome).slice(0, 40);
+        if (!alvo || nome.length < 1) break;
+        alvo.nome = nome;
+        paraTodos(p.sala, { tipo: 'renomeado', id: alvo.id, nome }); // todos, inclusive quem foi renomeado
         break;
       }
       case 'vendeu': {

@@ -103,6 +103,13 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       return structuredClone(a);
     },
 
+    async renomearAgendamento(id, nome) {
+      const a = agendamentos.find((x) => x.id === id && x.status === 'confirmado');
+      if (!a) return null;
+      a.nome = nome;
+      return structuredClone(a);
+    },
+
     async novoCodigo({ email, hash, expiraEm, maxPorHora }) {
       const naHora = codigos.filter((c) => c.email === email && agora() - c.criado <= 3_600_000).length;
       if (naHora >= maxPorHora) return false;

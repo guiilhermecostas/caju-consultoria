@@ -1,6 +1,6 @@
 /* Encaixe: formulário em janela. Mobile primeiro: horários em grade de toque (≥ 44 px), campos com 16 px (sem zoom no iPhone). */
 .adm-encaixe { max-height: 94dvh; overflow: auto; }
-.adm-encaixe__horas { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin-top: 8px; }
+.adm-encaixe__horas { max-height: 300px; overflow-y: auto; padding: 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin-top: 8px; }
 .adm-encaixe__hora { min-height: 48px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); font: 700 16px var(--display); color: var(--ink); cursor: pointer; display: grid; place-content: center; padding: 4px 6px; }
 .adm-encaixe__hora small { font: 500 11px var(--sans, inherit); color: var(--muted); }
 .adm-encaixe__hora[aria-checked='true'] { background: var(--ink); color: #fff; border-color: var(--ink); }

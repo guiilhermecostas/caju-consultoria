@@ -338,3 +338,15 @@ body.no-painel.secao-larga .adm-main { width: min(100%, 1680px); }
   /* o conteúdo ocupa toda a largura ao lado da barra (sem limite fixo), com respiro nas laterais */
   body.no-painel .adm-main, body.no-painel.secao-larga .adm-main { width: auto; max-width: none; margin: 0 0 0 220px; padding-left: clamp(24px, 2.5vw, 48px); padding-right: clamp(16px, 2.5vw, 48px); }
 }
+
+/* lista de ligações: escolher empresas do SDR */
+.adm-emp__sel { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -10px 0 -10px -10px; cursor: pointer; }
+.adm-emp__sel input { width: 22px; height: 22px; margin: 0; accent-color: var(--brand); cursor: pointer; }
+.adm-emp__sel input:disabled { cursor: not-allowed; opacity: 0.4; }
+.adm-emp__topo .adm-emp__nome { flex: 1; min-width: 0; }
+.adm-sdr__selecao { position: sticky; top: calc(var(--topo-h, 73px) + 6px); z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 10px 14px; border: 1.5px solid var(--ink); border-radius: 16px; background: #fff; box-shadow: 3px 3px 0 var(--ink); }
+.adm-sdr__selecao[hidden] { display: none; }
+.adm-sdr__selecao-txt { margin: 0; font-weight: 700; }
+.adm-sdr__selecao-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-sdr__selecao-acoes .adm-btn { min-height: 44px; }
+@media (max-width: 860px) { .adm-sdr__selecao { top: calc(var(--topo-h, 73px) + 6px); } .adm-sdr__selecao-acoes { width: 100%; } .adm-sdr__selecao-acoes .adm-btn { flex: 1 1 auto; } }

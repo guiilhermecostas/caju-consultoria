@@ -32,11 +32,12 @@ export const AGENDA = Object.freeze({
   diasAFrente: 7, // D+1 até D+7 (hoje não entra)
 });
 
-// Encaixe: reunião incluída pelo painel, inclusive para o mesmo dia. Janela mais larga que a do site (que fica em AGENDA).
+// Encaixe: reunião incluída pelo painel, em qualquer dia (de hoje até 1 ano à frente) e a QUALQUER hora do dia, até de madrugada.
+// A grade mostra de 30 em 30 min (00:00 a 23:30); além dela dá para digitar o minuto exato (ex.: 04:10). O site continua em AGENDA.
 export const ENCAIXE = Object.freeze({
-  horaInicio: 8, // primeira 08:00
-  horaFim: 21, // a última começa 20:30
-  diasAFrente: 30, // de hoje até hoje + 30 dias
+  horaInicio: 0, // primeira da grade: 00:00
+  horaFim: 24, // a última da grade começa 23:30
+  diasAFrente: 365, // de hoje até hoje + 365 dias
 });
 
 export const rotuloDe = (lista, valor) => lista.find((o) => o.valor === valor)?.rotulo ?? valor;

@@ -235,3 +235,75 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ── abertura e entrada (só para o cliente): tela totalmente preta, texto que troca de frase, marca ───────────── */
+.reu-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
+body.na-escuro { background: #000; color: #fff; overflow: hidden; }
+.reu-escuro { position: fixed; inset: 0; z-index: 20; background: #000; color: #fff; overflow: hidden; }
+.ab-palco { position: absolute; inset: 0; }
+.ab-cena { position: absolute; inset: 0; display: grid; place-content: center; padding: 0 max(20px, env(safe-area-inset-left)); text-align: center; opacity: 0; pointer-events: none; font: 800 clamp(40px, 11vw, 96px) / 1.06 var(--display); letter-spacing: -0.035em; text-wrap: balance; }
+.ab-cena:not(.ab-cena--logo) { display: flex; flex-wrap: wrap; justify-content: center; align-content: center; column-gap: 0.28em; } /* palavras lado a lado (em grade cada palavra viraria uma linha) */
+.ab-cena[data-estado='entra'], .ab-cena[data-estado='sai'] { opacity: 1; }
+.ab-cena--grande { font-size: clamp(56px, 17vw, 150px); }
+.ab-palavra { display: inline-block; opacity: 0; transform: translateY(0.45em) scale(0.96); filter: blur(14px); will-change: transform, opacity, filter; }
+.ab-cena[data-estado='entra'] .ab-palavra { animation: ab-entra 0.72s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i) * 0.14s); }
+.ab-cena[data-estado='sai'] .ab-palavra { opacity: 1; transform: none; filter: none; animation: ab-sai 0.55s cubic-bezier(0.5, 0, 0.9, 0.4) both; animation-delay: calc(var(--i) * 0.045s); }
+.ab-amarelo { color: var(--amarelo); position: relative; }
+.ab-sublinhado::after { content: ''; position: absolute; left: 0; right: 0; bottom: -0.04em; height: 0.07em; border-radius: 999px; background: var(--amarelo); transform: scaleX(0); transform-origin: left; }
+.ab-cena[data-estado='entra'] .ab-sublinhado::after { animation: ab-linha 0.7s 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) forwards; }
+@keyframes ab-entra { to { opacity: 1; transform: none; filter: blur(0); } }
+@keyframes ab-sai { to { opacity: 0; transform: translateY(-0.45em) scale(1.05); filter: blur(14px); } }
+@keyframes ab-linha { to { transform: scaleX(1); } }
+
+/* a marca: logo que "pousa" com um aro amarelo e a frase embaixo */
+.ab-cena--logo { gap: 22px; align-content: center; justify-items: center; grid-auto-flow: row; font: 600 clamp(14px, 3.8vw, 22px) / 1.3 var(--sans); letter-spacing: 0; }
+.ab-logo__img { position: relative; width: clamp(96px, 26vw, 148px); height: auto; border-radius: 28px; opacity: 0; transform: scale(0.6) rotate(-8deg); }
+.ab-logo__aro { position: absolute; width: clamp(96px, 26vw, 148px); aspect-ratio: 1; border-radius: 32px; border: 3px solid var(--amarelo); opacity: 0; }
+.ab-cena--logo { grid-template-areas: 'marca' 'texto'; }
+.ab-logo__aro, .ab-logo__img { grid-area: marca; justify-self: center; align-self: center; }
+.ab-logo__txt { grid-area: texto; margin: 0; opacity: 0; color: var(--amarelo); text-transform: uppercase; font-weight: 700; letter-spacing: 0.45em; transform: translateY(10px); }
+.ab-cena--logo[data-estado='entra'] .ab-logo__img { animation: ab-logo 0.9s cubic-bezier(0.2, 1.2, 0.3, 1) 0.1s both; }
+.ab-cena--logo[data-estado='entra'] .ab-logo__aro { animation: ab-aro 1.4s ease-out 0.35s both; }
+.ab-cena--logo[data-estado='entra'] .ab-logo__txt { animation: ab-legenda 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.9s both; }
+.ab-cena--logo[data-estado='sai'] { animation: ab-some 0.6s ease-in both; }
+@keyframes ab-logo { to { opacity: 1; transform: none; } }
+@keyframes ab-aro { 0% { opacity: 0.9; transform: scale(1); } 100% { opacity: 0; transform: scale(2.1); } }
+@keyframes ab-legenda { to { opacity: 1; transform: none; letter-spacing: 0.16em; } }
+@keyframes ab-some { to { opacity: 0; filter: blur(10px); } }
+.ab-pular { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); min-height: 44px; min-width: 44px; padding: 0 20px; border-radius: 999px; border: 1.5px solid rgba(255, 255, 255, 0.4); color: rgba(255, 255, 255, 0.85); font-weight: 600; font-size: 14px; opacity: 0; animation: ab-pular-entra 0.5s 1s ease-out forwards; }
+.ab-pular:hover { border-color: #fff; color: #fff; }
+.reu-escuro :focus-visible { outline-color: var(--amarelo); }
+@keyframes ab-pular-entra { to { opacity: 1; } }
+
+/* "Entrando…" → "Bons negócios!" */
+.reu-entrando { display: grid; place-content: center; text-align: center; padding: 0 20px; }
+.en-texto { display: grid; font: 800 clamp(40px, 11vw, 110px) / 1.05 var(--display); letter-spacing: -0.035em; margin: 0; }
+.en-texto > span { grid-area: 1 / 1; }
+.en-um { animation: en-um 1.4s ease both; }
+.en-pontos i { font-style: normal; opacity: 0.2; animation: en-ponto 1s infinite; }
+.en-pontos i:nth-child(2) { animation-delay: 0.2s; }
+.en-pontos i:nth-child(3) { animation-delay: 0.4s; }
+.en-dois { color: var(--amarelo); opacity: 0; transform: scale(0.8); filter: blur(12px); animation: en-dois 0.9s cubic-bezier(0.2, 1.1, 0.3, 1) 1.25s both; }
+@keyframes en-um { 0% { opacity: 0; transform: translateY(0.3em); } 20% { opacity: 1; transform: none; } 80% { opacity: 1; transform: none; filter: none; } 100% { opacity: 0; transform: translateY(-0.3em); filter: blur(12px); } }
+@keyframes en-ponto { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+@keyframes en-dois { to { opacity: 1; transform: none; filter: blur(0); } }
+
+/* movimento reduzido: só aparece e some, sem deslizar nem desfocar */
+@media (prefers-reduced-motion: reduce) {
+  .ab-palavra, .ab-logo__img, .ab-logo__txt { transform: none !important; filter: none !important; }
+  .ab-palavra { animation-duration: 0.3s !important; animation-delay: 0s !important; }
+  .ab-cena[data-estado='sai'] .ab-palavra { animation-name: ab-some-simples; animation-duration: 0.25s !important; }
+  .ab-logo__aro, .ab-sublinhado::after { display: none; }
+  .ab-pular { animation-duration: 0.01s; animation-delay: 0s; }
+  .en-um, .en-dois { filter: none !important; transform: none !important; }
+  .en-pontos i { animation: none; opacity: 1; }
+}
+@keyframes ab-some-simples { to { opacity: 0; } }
+
+/* boas-vindas no saguão: o nome em marca-texto, sem estourar a linha */
+.reu-lobby__form h1 .marca-texto { max-width: 100%; overflow-wrap: anywhere; }
+.reu-renomear { display: flex; flex: 1; min-width: 0; gap: 6px; align-items: center; flex-wrap: wrap; }
+.reu-renomear input { flex: 1 1 120px; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 12px; border: 1.5px solid var(--ink); background: #fff; color: var(--ink); font-size: 16px; }
+.reu-renomear button { min-height: 40px; padding: 0 12px; border-radius: 999px; font-weight: 700; font-size: 13px; border: 1.5px solid var(--line); }
+.reu-renomear button[type='submit'] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.reu-renomear-abrir { min-height: 40px; padding: 0 12px; border-radius: 999px; font-weight: 700; font-size: 13px; border: 1.5px solid var(--line); }

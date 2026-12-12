@@ -79,7 +79,27 @@ describe('GET /api/reuniao/:sala', () => {
     assert.equal(r.json.abreEm, '2026-12-11T17:15:00.000Z');
     assert.equal(r.json.anfitriao, false);
     const txt = JSON.stringify(r.json);
-    assert.ok(!/Lúcia|Studio|lucia@|98888/i.test(txt), 'nada de dados pessoais');
+    assert.ok(!/Studio|lucia@|98888|studiolucia|10k/i.test(txt), 'nenhum dado pessoal além do nome: nada de empresa, e-mail, telefone ou Instagram');
+    assert.equal(r.json.convidado, 'Lúcia Ferreira', 'o nome vem do agendamento, para a abertura chamar a pessoa pelo nome');
+  });
+
+  test('o admin corrige o nome da pessoa: a sala passa a chamá-la pelo nome novo (e só conversa confirmada aceita)', async () => {
+    s.relogio.t = new Date('2026-12-10T15:00:00Z');
+    const admin = await loginAdmin(s);
+    const alvo = (await admin.get('/api/admin/agendamentos?filtro=proximos')).json.agendamentos.find((x) => x.email === 'lucia@exemplo.com');
+    assert.equal((await cliente(s.url).patch(`/api/admin/agendamentos/${alvo.id}`, { nome: 'Dona Lúcia' })).status, 401, 'sem login');
+    const r = await admin.patch(`/api/admin/agendamentos/${alvo.id}`, { nome: '  Dona   Lúcia  ' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.agendamento.nome, 'Dona Lúcia', 'espaços arrumados');
+    assert.equal((await cliente(s.url).get(`/api/reuniao/${sala}`)).json.convidado, 'Dona Lúcia');
+    for (const ruim of [{ nome: 'ab' }, { nome: '' }, { nome: 'x'.repeat(41) }, { nome: 'Ana', empresa: 'x' }, {}, { nome: 42 }]) {
+      assert.equal((await admin.patch(`/api/admin/agendamentos/${alvo.id}`, ruim)).status, 422, JSON.stringify(ruim));
+    }
+    assert.equal((await admin.patch('/api/admin/agendamentos/abc', { nome: 'Ana Souza' })).status, 422);
+    assert.equal((await admin.patch('/api/admin/agendamentos/00000000-0000-4000-8000-000000000000', { nome: 'Ana Souza' })).status, 404);
+    const outro = (await admin.get('/api/admin/agendamentos?filtro=proximos')).json.agendamentos.find((x) => x.email === 'dois@exemplo.com');
+    assert.equal((await admin.post(`/api/admin/agendamentos/${outro.id}/cancelar`, {})).status, 200);
+    assert.equal((await admin.patch(`/api/admin/agendamentos/${outro.id}`, { nome: 'Ana Souza' })).status, 404, 'cancelada não se edita');
   });
 
   test('janela: abre 15 min antes, fecha 60 min depois do fim', async () => {
@@ -101,8 +121,8 @@ describe('GET /api/reuniao/:sala', () => {
     s.relogio.t = new Date('2026-12-10T15:00:00Z'); // volta ao "hoje" para o agendamento aparecer como próximo
     const admin = await loginAdmin(s);
     const lista = (await admin.get('/api/admin/agendamentos?filtro=proximos')).json.agendamentos;
-    const alvo = lista.find((a) => a.email === 'dois@exemplo.com');
-    assert.equal((await admin.post(`/api/admin/agendamentos/${alvo.id}/cancelar`, {})).status, 200);
+    const alvo = lista.find((a) => a.email === 'dois@exemplo.com') ?? (await admin.get('/api/admin/agendamentos?filtro=cancelados')).json.agendamentos.find((a) => a.email === 'dois@exemplo.com');
+    if (alvo.status !== 'cancelado') assert.equal((await admin.post(`/api/admin/agendamentos/${alvo.id}/cancelar`, {})).status, 200); // o teste do painel já pode ter cancelado
     assert.equal((await cliente(s.url).get(`/api/reuniao/${sala2}`)).json.estado, 'cancelada');
   });
 
@@ -284,6 +304,33 @@ describe('WebSocket da sala', () => {
     tardio.enviar({ tipo: 'entrar', nome: 'Tardio' });
     assert.equal((await tardio.espera((x) => x.tipo === 'erro')).codigo, 'encerrada');
     assert.equal(await tardio.fechou, 4001);
+  });
+
+  test('só o anfitrião renomeia: todos veem o nome novo; convidado é recusado; nome é limpo e cortado em 40', async () => {
+    const admin = await loginAdmin(s);
+    const host = await novo(salas[3], 'Guilherme', { cookie: admin.cookie() });
+    const ana = await novo(salas[3], 'Ana');
+    const beto = await novo(salas[3], 'Beto');
+    ana.enviar({ tipo: 'renomear', id: beto.bemvindo.id, nome: 'Hacker' });
+    assert.equal((await ana.espera((x) => x.tipo === 'erro')).codigo, 'sem-permissao');
+    host.enviar({ tipo: 'renomear', id: ana.bemvindo.id, nome: `  Ana  Paula‮${'x'.repeat(80)}  ` });
+    for (const c of [host, ana, beto]) {
+      const m = await c.espera((x) => x.tipo === 'renomeado');
+      assert.equal(m.id, ana.bemvindo.id);
+      assert.ok(m.nome.startsWith('Ana Paula') && m.nome.length === 40 && !/‮/.test(m.nome), m.nome);
+    }
+    host.enviar({ tipo: 'renomear', id: 'nao-existe', nome: 'Fulano' });
+    host.enviar({ tipo: 'renomear', id: beto.bemvindo.id, nome: '   ' });
+    host.enviar({ tipo: 'renomear', id: beto.bemvindo.id, nome: 'Beto Costa' });
+    assert.equal((await beto.espera((x) => x.tipo === 'renomeado' && x.nome === 'Beto Costa')).id, beto.bemvindo.id);
+    assert.equal(beto.msgs.filter((x) => x.tipo === 'renomeado').length, 2, 'inexistente e vazio não geram nada');
+    // quem entra depois já vê o nome corrigido
+    const carla = await novo(salas[3], 'Carla');
+    assert.ok(carla.bemvindo.pares.some((p) => p.nome === 'Beto Costa'));
+    // o chat usa o nome novo
+    beto.enviar({ tipo: 'chat', texto: 'oi' });
+    assert.equal((await host.espera((x) => x.tipo === 'chat')).nome, 'Beto Costa');
+    for (const c of [host, ana, beto, carla]) c.fechar();
   });
 
   test('cookie de admin falso não vira anfitrião', async () => {

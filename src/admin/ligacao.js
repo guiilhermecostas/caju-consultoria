@@ -72,6 +72,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
 
   function limparChamada() {
     pararRelogio();
+    clearTimeout(ctx?.toque);
     ui?.audio.parar(); // solta o ouvinte de aparelhos e esconde a seção de microfone e som
     try {
       ctx?.dispositivo?.destroy();
@@ -85,8 +86,37 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     ui.erro.textContent = texto;
   }
 
-  function terminou() {
-    if (!ctx || fase === 'encerrada' || fase === 'erro' || fase === 'ociosa') return;
+  /** Modo automático (discador em lista): entrega UMA vez o que aconteceu com esta ligação. Nunca mostra o "Como foi?". */
+  function concluirAuto(minha, saida) {
+    if (!minha?.auto || minha.autoFeito) return;
+    minha.autoFeito = true;
+    minha.auto.concluir({ ligacaoId: minha.ligacao?.id ?? null, duracao: minha.atendeu ? Math.round((Date.now() - minha.aceitaEm) / 1000) : 0, ...saida });
+  }
+  const desfechoAuto = (m) => (m.atendeu ? { tipo: 'atendeu' } : m.semResposta ? { tipo: 'sem-resposta' } : m.cancelou ? { tipo: 'pulada' } : { tipo: 'nao-completou' });
+
+  /** Passou o tempo máximo de toque sem ninguém atender: desliga (o discador passa para o próximo). */
+  function armarToque(minha, seg) {
+    clearTimeout(minha.toque);
+    minha.toqueDesde = Date.now();
+    minha.toque = setTimeout(() => {
+      if (ctx !== minha || minha.atendeu) return;
+      minha.semResposta = true;
+      try {
+        minha.chamada?.disconnect();
+      } catch {
+        /* já tinha caído */
+      }
+    }, seg * 1000);
+  }
+
+  function terminou(minha = ctx) {
+    if (!ctx || minha !== ctx || fase === 'encerrada' || fase === 'erro' || fase === 'ociosa') return; // aviso atrasado de uma ligação anterior não mexe na atual
+    if (ctx.auto) {
+      limparChamada();
+      concluirAuto(minha, desfechoAuto(minha));
+      sairSemLigar();
+      return;
+    }
     const duracao = ctx.atendeu ? Math.round((Date.now() - ctx.aceitaEm) / 1000) : 0;
     limparChamada();
     ui.tempo.textContent = formatarDuracao(duracao);
@@ -126,10 +156,18 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     }
   }
 
-  function falhou(e) {
-    if (fase === 'ociosa' || fase === 'erro' || fase === 'encerrada') return;
-    mostrarErro(e instanceof Error && !e.code ? e.message : textoDeErroVoz(e));
+  function falhou(e, minha = ctx) {
+    if (fase === 'ociosa' || fase === 'erro' || fase === 'encerrada' || minha !== ctx) return;
+    const texto = e instanceof Error && !e.code ? e.message : textoDeErroVoz(e);
+    mostrarErro(texto);
     if (fase === 'preparando' || !ctx?.chamada) {
+      if (ctx.auto) {
+        // Falha de microfone, do SDK ou da telefonia: não é culpa do contato, então a lista pausa com o motivo.
+        limparChamada();
+        concluirAuto(minha, { tipo: 'erro', fatal: true, mensagem: texto });
+        sairSemLigar();
+        return;
+      }
       limparChamada();
       para('erro');
       ui.fechar.focus();
@@ -138,14 +176,15 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
   }
 
   /** `origem` é `{ conversa }` (aba Suporte) ou `{ lead }` (cliente do CRM). `telefone` é só o que aparece na tela até o servidor responder. */
-  async function ligar({ conversa, lead, nome, telefone, aoFim }) {
+  async function ligar({ conversa, lead, nome, telefone, aoFim, auto = null }) {
     if (fase !== 'ociosa') {
+      if (auto) return auto.concluir({ tipo: 'erro', fatal: true, mensagem: 'Já existe uma ligação em andamento. Termine ela antes de continuar a lista.' });
       avisar('Já existe uma ligação em andamento. Termine ela antes de começar outra.', 'erro');
       ui?.raiz.focus();
       return;
     }
     montar();
-    const minha = { nome, telefone, aoFim, atendeu: false, cancelou: false, aceitaEm: 0 };
+    const minha = { nome, telefone, aoFim, auto, atendeu: false, cancelou: false, semResposta: false, aceitaEm: 0, toqueDesde: 0 };
     ctx = minha;
     ui.nome.textContent = nome || 'Contato';
     ui.numero.textContent = telefone ? formatarTelefone(telefone) : '';
@@ -175,7 +214,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
         closeProtection: 'Há uma ligação em andamento. Se sair agora, ela será desligada.',
       });
       minha.dispositivo = dispositivo;
-      dispositivo.on('error', falhou);
+      dispositivo.on('error', (e) => falhou(e, minha));
       await ui.audio.aplicar(dispositivo); // microfone e saída de som escolhidos valem desde o primeiro toque
       if (minha.cancelou) {
         dispositivo.destroy();
@@ -189,7 +228,17 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       }
       minha.chamada = chamada;
       ui.audio.acompanhar(chamada);
+      ui.audio.somDeLigar();
+      if (auto) {
+        armarToque(minha, auto.toqueSeg + 3); // sem o aviso de "tocando" da operadora, dá 3 s de folga para a conexão
+        chamada.on('ringing', () => {
+          if (minha.tocou) return;
+          minha.tocou = true;
+          armarToque(minha, auto.toqueSeg); // a contagem dos 25 s começa quando o telefone do cliente começa a tocar
+        });
+      }
       chamada.on('accept', () => {
+        clearTimeout(minha.toque);
         minha.atendeu = true;
         minha.aceitaEm = Date.now();
         para('em-ligacao');
@@ -198,18 +247,28 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
         relogio = setInterval(pintarTempo, 1000);
         ui.desligar.focus();
       });
-      chamada.on('disconnect', terminou);
-      chamada.on('cancel', terminou);
-      chamada.on('error', falhou);
+      chamada.on('disconnect', () => terminou(minha));
+      chamada.on('cancel', () => terminou(minha));
+      chamada.on('error', (e) => falhou(e, minha));
       if (fase === 'preparando') para('chamando');
     } catch (err) {
       if (minha.cancelou) return;
-      if (err instanceof ErroApi && aoSessaoExpirar?.(err)) return sairSemLigar();
-      falhou(err instanceof ErroApi ? new Error(textoDoErro(err)) : err);
+      if (err instanceof ErroApi && aoSessaoExpirar?.(err)) {
+        concluirAuto(minha, { tipo: 'erro', fatal: true, mensagem: 'Sua sessão expirou. Entre de novo para continuar.' });
+        return sairSemLigar();
+      }
+      if (minha.auto && err instanceof ErroApi) {
+        // O servidor recusou esta ligação (número inválido, limite…): o discador decide pelo código se pula o contato ou pausa a lista.
+        limparChamada();
+        concluirAuto(minha, { tipo: 'erro', status: err.status, codigo: err.codigo, mensagem: textoDoErro(err) });
+        return sairSemLigar();
+      }
+      falhou(err instanceof ErroApi ? new Error(textoDoErro(err)) : err, minha);
     }
   }
 
   function sairSemLigar() {
+    if (ctx?.auto) concluirAuto(ctx, desfechoAuto(ctx)); // cancelou antes de a chamada existir
     limparChamada();
     para('ociosa');
     ctx = null;
@@ -317,9 +376,26 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     ui = { raiz, audio, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota };
   }
 
+  /** Liga sozinho (sem "Como foi?") e devolve o que aconteceu: { tipo: 'atendeu'|'sem-resposta'|'nao-completou'|'pulada'|'erro', duracao, ligacaoId, … }. */
+  function ligarAuto({ lead, nome, telefone, toqueSeg }) {
+    return new Promise((concluir) => {
+      ligar({ lead, nome, telefone, auto: { toqueSeg, concluir } }).catch((e) => concluir({ tipo: 'erro', fatal: true, mensagem: e?.message ?? 'Não foi possível ligar.' }));
+    });
+  }
+
   return {
     ligar,
+    ligarAuto,
     ocupada: () => fase !== 'ociosa',
+    /** Pular o contato que ainda está chamando (depois de atendida, só o "Desligar" do painel encerra). */
+    pular() {
+      if (ctx && (fase === 'preparando' || fase === 'chamando')) desligar();
+    },
+    /** Retrato para a tela do discador: fase, nome e há quantos segundos chama / está em ligação. */
+    retrato() {
+      if (!ctx) return null;
+      return { fase, nome: ctx.nome, chamandoHa: ctx.toqueDesde ? (Date.now() - ctx.toqueDesde) / 1000 : 0, emLigacaoHa: ctx.atendeu ? (Date.now() - ctx.aceitaEm) / 1000 : 0 };
+    },
     /** Sair do painel / sessão vencida: derruba a ligação e some com a tela. */
     encerrar() {
       if (!ui) return;

@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { esquemaAbordar, esquemaBuscaSdr, esquemaLeadNovo, esquemaProcurarCnpj, validar } from '../lib/validacao.js';
+import { ErroHttp } from '../lib/erros.js';
+import { esquemaAbordar, esquemaBuscaSdr, esquemaLeadNovo, esquemaProcurarCnpj, esquemaSalvarLote, validar } from '../lib/validacao.js';
 import { MIN, limitar } from './middleware.js';
 
 // Todas estas rotas ficam DENTRO do roteador do admin: só chegam aqui com sessão válida e acesso à área "sdr".
@@ -31,6 +32,23 @@ export function rotasSdr({ sdr, abordagem, crm, limites }) {
     const { empresa } = validar(esquemaAbordar, req.body);
     const { lead, jaExistia } = await crm.criarLead(req.admin, validar(esquemaLeadNovo, { ...empresa, origem: 'sdr' }));
     res.status(jaExistia ? 200 : 201).json({ lead, jaExistia });
+  });
+
+  // Lista de ligações: guarda várias empresas no CRM (etapa "Primeiro contato") de uma vez. Quem já estava no CRM continua onde está.
+  // Cada empresa passa pela MESMA validação do salvar individual; uma que falhe não impede as outras (volta com o motivo, na ordem pedida).
+  r.post('/salvar-lote', limitar(MIN, limites.crmEscrita, 'Muitas listas seguidas. Aguarde um minuto.'), async (req, res) => {
+    const { empresas } = validar(esquemaSalvarLote, req.body);
+    const leads = [];
+    for (const empresa of empresas) {
+      try {
+        const { lead, jaExistia } = await crm.criarLead(req.admin, validar(esquemaLeadNovo, { ...empresa, origem: 'sdr' }));
+        leads.push({ leadId: lead.id, jaExistia });
+      } catch (erro) {
+        if (!(erro instanceof ErroHttp)) throw erro; // falha inesperada: não esconde
+        leads.push({ erro: erro.message, codigo: erro.codigo });
+      }
+    }
+    res.json({ leads });
   });
 
   return r;

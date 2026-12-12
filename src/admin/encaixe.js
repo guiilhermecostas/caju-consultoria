@@ -1,5 +1,6 @@
 // Encaixe: a equipe inclui uma reunião pelo painel, inclusive para HOJE (o formulário do site só aceita de amanhã em diante).
 // O servidor decide tudo (relógio, janela de horários, horário já ocupado); aqui só se mostra o que ele devolve.
+import { ENCAIXE } from '../../shared/opcoes.js';
 import { chamar } from '../lib/http.js';
 import { el } from './dom.js';
 import { avisar, comTrava, textoDoErro } from './ui.js';
@@ -21,9 +22,10 @@ const ROTULO_ESTADO = { ocupado: 'ocupado', passou: 'já passou' };
 export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
   function abrir(diaInicial = null) {
     const hojeChave = hoje();
-    const limite = somarDias(hojeChave, 30);
+    const limite = somarDias(hojeChave, ENCAIXE.diasAFrente); // o servidor confere de novo
     let dia = diaInicial && diaInicial >= hojeChave && diaInicial <= limite ? diaInicial : hojeChave;
     let hora = '';
+    let reunioesDoDia = [];
     let pedido = 0; // descarta resposta antiga se a pessoa trocou o dia no meio da consulta
 
     const d = el('dialog', { className: 'adm-dialogo adm-dialogo--largo adm-encaixe' });
@@ -36,6 +38,7 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
     const whatsapp = el('input', { name: 'whatsapp', type: 'tel', maxLength: 20, required: true, autocomplete: 'off', inputMode: 'tel', placeholder: '(11) 98888-7777' });
     const data = el('input', { name: 'data', type: 'date', required: true, value: dia, min: hojeChave, max: limite });
     const observacao = el('textarea', { name: 'observacao', rows: 3, maxLength: 1000, placeholder: 'Opcional: do que se trata a conversa' });
+    const exata = el('input', { name: 'hora-exata', type: 'time', step: 60, autocomplete: 'off' });
     const grade = el('div', { className: 'adm-encaixe__horas', role: 'radiogroup' });
     grade.setAttribute('aria-label', 'Horário da reunião');
     const aviso = el('p', { className: 'adm-form-nota adm-encaixe__aviso', role: 'status' });
@@ -53,7 +56,7 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
       campo('Empresa (opcional)', empresa),
       el('div', { className: 'crm-grade2' }, campo('E-mail', email), campo('WhatsApp', whatsapp)),
       campo('Dia', data),
-      el('fieldset', { className: 'adm-filtros' }, el('legend', { textContent: 'Horário' }), grade, aviso),
+      el('fieldset', { className: 'adm-filtros' }, el('legend', { textContent: 'Horário (qualquer hora do dia, até de madrugada)' }), grade, campo('Ou digite o horário exato', exata, 'Vale qualquer minuto, de 00:00 a 23:59. Cada reunião dura 30 minutos e não pode encostar em outra.'), aviso),
       campo('Observação (opcional)', observacao),
       erro,
       el('div', { className: 'adm-dialogo__acoes' }, fechar, enviar),
@@ -65,7 +68,10 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
 
     function pintarHoras(r) {
       const livres = r.horarios.filter((h) => h.estado === 'livre').length;
-      if (!r.horarios.some((h) => h.hora === hora && h.estado === 'livre')) hora = '';
+      const naGrade = r.horarios.find((h) => h.hora === hora);
+      if (naGrade && naGrade.estado !== 'livre') hora = ''; // horário de minuto quebrado (fora da grade) fica: quem decide é o servidor
+      if (!hora) exata.value = '';
+      reunioesDoDia = r.reunioes ?? [];
       grade.replaceChildren(
         ...r.horarios.map((h) => {
           const b = el('button', { type: 'button', className: `adm-encaixe__hora adm-encaixe__hora--${h.estado}`, disabled: h.estado !== 'livre' });
@@ -74,15 +80,18 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
           b.setAttribute('aria-checked', String(h.hora === hora));
           b.addEventListener('click', () => {
             hora = h.hora;
+            exata.value = h.hora;
             erro.textContent = '';
             for (const x of grade.children) x.setAttribute('aria-checked', String(x === b));
           });
           return b;
         }),
       );
-      aviso.textContent = livres
-        ? r.data === r.hoje ? 'Hoje: só aparecem como livres os horários que ainda não começaram.' : ''
-        : r.data === r.hoje ? 'Não há mais horário livre hoje. Escolha outro dia.' : 'Esse dia está sem horário livre.';
+      const partes = [];
+      if (r.data === r.hoje) partes.push(livres ? 'Hoje: só aparecem como livres os horários que ainda não começaram.' : 'Não há mais horário livre hoje na grade. Escolha outro dia ou digite um horário exato mais tarde.');
+      else if (!livres) partes.push('Esse dia está sem horário livre na grade.');
+      if (reunioesDoDia.length) partes.push(`Reuniões já marcadas neste dia: ${reunioesDoDia.join(', ')}.`);
+      aviso.textContent = partes.join(' ');
     }
 
     async function carregarHoras() {
@@ -98,17 +107,24 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
       }
     }
 
+    exata.addEventListener('input', () => {
+      erro.textContent = '';
+      hora = /^([01]\d|2[0-3]):[0-5]\d$/.test(exata.value) ? exata.value : '';
+      for (const x of grade.children) x.setAttribute('aria-checked', String(x.firstChild?.textContent === hora));
+    });
+
     data.addEventListener('change', () => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.value)) return;
       dia = data.value;
       hora = '';
+      exata.value = '';
       carregarHoras();
     });
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       erro.textContent = '';
-      if (!hora) return (erro.textContent = 'Escolha um horário livre.');
+      if (!hora) return (erro.textContent = 'Escolha um horário livre na grade ou digite o horário exato.');
       comTrava(enviar, async () => {
         try {
           const corpo = { nome: nome.value, email: email.value, whatsapp: whatsapp.value, data: dia, hora };

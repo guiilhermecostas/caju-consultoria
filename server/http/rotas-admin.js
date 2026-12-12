@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
 import { lerCookie } from '../lib/seguranca.js';
-import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, validar } from '../lib/validacao.js';
+import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, esquemaRenomearConvidado, validar } from '../lib/validacao.js';
 import { HORA, MIN, NOME_COOKIE, exigir, limitar } from './middleware.js';
 import { rotasAtividade } from './rotas-atividade.js';
 import { rotasCrm } from './rotas-crm.js';
@@ -80,6 +80,12 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
   // "Meet": cria uma sala na hora (sem agendamento). Quem cria entra como anfitrião; os convidados entram pelo link.
   r.post('/salas', exigir('meet'), limitar(HORA, 30, 'Muitas salas criadas. Aguarde um pouco.'), async (req, res) => {
     res.status(201).json(await reuniao.criarSalaAvulsa());
+  });
+
+  r.patch('/agendamentos/:id', exigir('reunioes'), limitar(HORA, 120, 'Muitas alterações seguidas. Aguarde um pouco.'), async (req, res) => {
+    const id = validar(esquemaId, req.params.id);
+    const { nome } = validar(esquemaRenomearConvidado, req.body);
+    res.json({ ok: true, ...(await admin.renomear(id, nome)) });
   });
 
   r.post('/agendamentos/:id/cancelar', exigir('reunioes'), async (req, res) => {

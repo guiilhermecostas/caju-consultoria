@@ -24,6 +24,27 @@
       </div>
     </section>
 
+    <!-- abertura (só para o cliente): tela preta, frases que se trocam e a marca. Decorativa: o texto abaixo é o que o leitor de tela lê. -->
+    <section class="reu-escuro reu-abertura" data-tela="abertura" hidden aria-label="Abertura da reunião">
+      <p class="reu-sr">Você terá a melhor oportunidade de crescer a sua empresa nessa call. Caju Consultoria, especialistas em bons negócios.</p>
+      <div class="ab-palco" data-ab-palco aria-hidden="true">
+        <div class="ab-cena ab-cena--logo" data-ab-logo data-estado="">
+          <span class="ab-logo__aro"></span>
+          <img class="ab-logo__img" src="/logo.png" width="112" height="112" alt="">
+          <p class="ab-logo__txt">especialistas em bons negócios</p>
+        </div>
+      </div>
+      <button class="ab-pular" type="button" data-ab-pular>Pular</button>
+    </section>
+
+    <!-- entrada (só para o cliente): "Entrando…" e "Bons negócios!" antes de abrir a sala -->
+    <section class="reu-escuro reu-entrando" data-tela="entrando" hidden aria-label="Entrando na reunião">
+      <p class="en-texto" data-entrando role="status" data-passo="1">
+        <span class="en-um">Entrando<span class="en-pontos" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></span>
+        <span class="en-dois">Bons negócios!</span>
+      </p>
+    </section>
+
     <!-- saguão: testar câmera e microfone antes de entrar -->
     <section class="reu-lobby" data-tela="lobby" hidden aria-labelledby="t-lobby">
       <a class="reu-marca" href="/"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>Consultoria</b></span></a>
@@ -40,10 +61,10 @@
           </div>
         </div>
         <div class="reu-lobby__form">
-          <h1 id="t-lobby">Pronto para <span class="marca-texto">entrar?</span></h1>
-          <p class="reu-sub" data-lobby-sub>Confira como você aparece. A conversa acontece aqui mesmo, sem instalar nada.</p>
+          <h1 id="t-lobby" data-lobby-titulo>Pronto para <span class="marca-texto">entrar?</span></h1>
+          <p class="reu-sub" data-lobby-sub data-padrao="Confira como você aparece. A conversa acontece aqui mesmo, sem instalar nada.">Confira como você aparece. A conversa acontece aqui mesmo, sem instalar nada.</p>
           <form data-form-entrar novalidate>
-            <label class="reu-campo">
+            <label class="reu-campo" data-campo-nome>
               <span>Seu nome</span>
               <input name="nome" type="text" autocomplete="name" maxlength="40" required placeholder="Como quer aparecer na reunião">
             </label>

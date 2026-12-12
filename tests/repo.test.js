@@ -60,6 +60,16 @@ function suite(nome, criar) {
       await repo.criarAgendamento(dado(0, { email: 'novo@x.com' })); // horário livre de novo
     });
 
+    test('renomearAgendamento: muda só o nome de conversa confirmada; cancelada ou inexistente → null', async () => {
+      const a = await repo.criarAgendamento(dado(240));
+      const r = await repo.renomearAgendamento(a.id, 'Nome Corrigido');
+      assert.equal(r.nome, 'Nome Corrigido');
+      assert.equal(r.email, a.email, 'o resto do cadastro não muda');
+      await repo.cancelarAgendamento(a.id, new Date());
+      assert.equal(await repo.renomearAgendamento(a.id, 'Outro Nome'), null);
+      assert.equal(await repo.renomearAgendamento('00000000-0000-4000-8000-000000000000', 'Outro Nome'), null);
+    });
+
     test('marcarEmail', async () => {
       const a = await repo.criarAgendamento(dado(120));
       await repo.marcarEmail(a.id, true);

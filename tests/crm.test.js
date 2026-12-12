@@ -74,6 +74,32 @@ describe('CRM', () => {
     assert.ok(painel.pessoas.some((p) => p.email === 'sdr2@exemplo.com' && p.funcao === 'sdr'));
   });
 
+  test('lista de ligações do SDR: salva várias de uma vez em "Primeiro contato"; quem já existe não muda de etapa; valida tudo', async () => {
+    await dono.post('/api/admin/equipe', { email: 'sdr3@exemplo.com', nome: 'Tiago SDR', papel: 'membro', funcao: 'sdr', permissoes: ['sdr'] });
+    await dono.post('/api/admin/equipe', { email: 'so-crm@exemplo.com', nome: 'Só CRM', papel: 'membro', funcao: 'atendente', permissoes: ['crm'] });
+    const sdr = await entrarComo(s, 'sdr3@exemplo.com');
+    const ja = await criar({ nome: 'Já no CRM', whatsapp: '5511933330001', instagram: undefined });
+    await dono.post(`/api/admin/crm/leads/${ja.id}/mover`, { etapa: 'lead-quente' });
+    const lote = { empresas: [{ nome: 'Lote Um', whatsapp: '5511933330002' }, { nome: 'Já no CRM', whatsapp: '5511933330001' }, { nome: 'Lote Três', telefone: '1133334444', instagram: 'lote.tres' }] };
+    const r = await sdr.post('/api/admin/sdr/salvar-lote', lote);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.leads.length, 3, 'uma resposta por empresa, na mesma ordem');
+    assert.deepEqual(r.json.leads.map((l) => l.jaExistia), [false, true, false]);
+    assert.equal(r.json.leads[1].leadId, ja.id);
+    const novo = (await dono.get(`/api/admin/crm/leads/${r.json.leads[0].leadId}`)).json.lead;
+    assert.deepEqual([novo.etapa, novo.origem, novo.sdr], ['primeiro-contato', 'sdr', 'sdr3@exemplo.com']);
+    assert.equal((await dono.get(`/api/admin/crm/leads/${ja.id}`)).json.lead.etapa, 'lead-quente', 'quem já estava no CRM continua onde estava');
+    assert.equal((await sdr.post('/api/admin/sdr/salvar-lote', lote)).json.leads.every((l) => l.jaExistia), true, 'repetir não duplica');
+    // validação: vazio, grande demais, campo a mais, contato inválido (o pedido todo é recusado antes de salvar qualquer um)
+    assert.equal((await sdr.post('/api/admin/sdr/salvar-lote', { empresas: [] })).status, 422);
+    assert.equal((await sdr.post('/api/admin/sdr/salvar-lote', { empresas: Array.from({ length: 51 }, (_, i) => ({ nome: `E${i}` })) })).status, 422);
+    assert.equal((await sdr.post('/api/admin/sdr/salvar-lote', { empresas: [{ nome: 'X Y', origem: 'manual' }] })).status, 422, 'campo fora do contrato');
+    assert.equal((await sdr.post('/api/admin/sdr/salvar-lote', { empresas: [{ nome: 'Empresa Boa', whatsapp: 'abc' }] })).status, 422, 'telefone que não é número');
+    // acesso: sem a aba SDR e sem sessão não passa
+    assert.equal((await entrarComo(s, 'so-crm@exemplo.com').then((c) => c.post('/api/admin/sdr/salvar-lote', lote))).status, 403);
+    assert.equal((await cliente(s.url).post('/api/admin/sdr/salvar-lote', lote)).status, 401);
+  });
+
   test('arrastar: muda de coluna, escolhe a posição, registra no histórico e recusa referência de outra coluna', async () => {
     const a = await criar({ nome: 'A', whatsapp: '5511900000001', instagram: undefined });
     const b = await criar({ nome: 'B', whatsapp: '5511900000002', instagram: undefined });

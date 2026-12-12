@@ -70,5 +70,12 @@ export function criarServicoAdmin({ repo, mailer, config, relogio = () => new Da
     return { agendamento: ag, emailEnviado };
   }
 
-  return { pedirCodigo, entrar, sessao, sair, listar, cancelar, resolverUsuario };
+  /** Corrige o nome com que a pessoa aparece na sala (e na abertura da reunião). Só vale para conversa confirmada. */
+  async function renomear(id, nome) {
+    const ag = await repo.renomearAgendamento(id, nome);
+    if (!ag) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Agendamento não encontrado ou cancelado.');
+    return { agendamento: ag };
+  }
+
+  return { pedirCodigo, entrar, sessao, sair, listar, cancelar, renomear, resolverUsuario };
 }

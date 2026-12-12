@@ -172,3 +172,17 @@
 .crm-venda-form { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .crm-soma { font-weight: 700; }
 .crm-soma--erro { color: var(--perigo); }
+
+/* lista de ligações a partir do quadro */
+.crm-selecao { position: sticky; top: calc(var(--topo-h, 73px) + 6px); z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin: 10px 0; padding: 10px 14px; border: 1.5px solid var(--ink); border-radius: 16px; background: #fff; box-shadow: 3px 3px 0 var(--ink); }
+.crm-selecao[hidden] { display: none; }
+.crm-selecao__txt { margin: 0; font-weight: 700; }
+.crm-selecao__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.crm-selecao__acoes .adm-btn, .crm-col__marcar { min-height: 44px; }
+.crm-col__marcar { margin-left: auto; }
+.crm-col__marcar[hidden] { display: none; }
+.crm-card--escolher { cursor: default; grid-template-columns: 44px minmax(0, 1fr); align-items: start; column-gap: 4px; }
+.crm-card--escolher > :not(.crm-card__sel):not(.crm-card__abrir) { grid-column: 1 / -1; }
+.crm-card__sel { display: grid; place-items: center; width: 44px; height: 44px; margin: -6px 0 -6px -8px; cursor: pointer; }
+.crm-card__sel input { width: 22px; height: 22px; margin: 0; accent-color: var(--brand); cursor: pointer; }
+.crm-card__sel input:disabled { cursor: not-allowed; opacity: 0.4; }

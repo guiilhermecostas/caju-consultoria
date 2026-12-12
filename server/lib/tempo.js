@@ -66,7 +66,7 @@ export function horariosDoDia() {
   return lista;
 }
 
-/** Horários do ENCAIXE (painel): de 30 em 30 min, das 08:00 às 20:30. */
+/** Grade do ENCAIXE (painel): de 30 em 30 min, das 00:00 às 23:30 (qualquer minuto também vale: ver `horaExataValida`). */
 export function horariosDoEncaixe() {
   const lista = [];
   for (let min = ENCAIXE.horaInicio * 60; min + AGENDA.duracaoMin <= ENCAIXE.horaFim * 60; min += AGENDA.duracaoMin) {
@@ -75,7 +75,13 @@ export function horariosDoEncaixe() {
   return lista;
 }
 
-/** Dias do encaixe: hoje (o mesmo dia vale) até hoje + 30 dias. */
+/** Hora digitada pelo painel: 'HH:MM' real (00:00 a 23:59), com 2 dígitos em cada parte. */
+export const horaExataValida = (hora) => typeof hora === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora);
+
+/** 'HH:MM' de um instante, no relógio de São Paulo. */
+export const horaDoInstante = (instante) => formatarSP(instante, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** Dias do encaixe: hoje (o mesmo dia vale) até hoje + 365 dias. */
 export function diasDoEncaixe(agora = new Date()) {
   const hoje = hojeSP(agora);
   return Array.from({ length: ENCAIXE.diasAFrente + 1 }, (_, i) => somarDias(hoje, i));

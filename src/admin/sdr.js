@@ -2,12 +2,13 @@
 // Todo texto que veio da IA ou de sites de terceiros entra no DOM por textContent; links só se forem http(s).
 // Os filtros rodam aqui, na hora, sobre as empresas já carregadas (a regra é a mesma do servidor: shared/sdr.js).
 import { podeAcessar } from '../../shared/acesso.js';
+import { DISCADOR } from '../../shared/discador.js';
 import { FILTROS_FUNCIONAMENTO, descreverFuncionamento, resumoDaSemana } from '../../shared/funcionamento.js';
 import { FILTROS_SDR, SEGMENTOS_SUGERIDOS, descreverFaixa, formatarCnpj, faixaAtiva, faixaPadrao, filtrosPadrao, formatarSeguidores, lerSeguidores, passaFiltros } from '../../shared/sdr.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, $$, copiar, el, urlSegura } from './dom.js';
 import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
-import { avisar, comTrava, textoDoErro } from './ui.js';
+import { avisar, comTrava, confirmar, textoDoErro } from './ui.js';
 
 const LOTE_CNPJ = 4; // empresas por pesquisa de CNPJ (cada pesquisa é um pedido à IA: poucas por vez dão resultado melhor)
 const MAX_PAGINAS = 3; // até 3 rodadas por busca (cada rodada traz até ~10 empresas e custa uma busca)
@@ -70,8 +71,8 @@ export function empresaParaLead(e) {
   return Object.fromEntries(Object.entries(campos).filter(([, v]) => v !== undefined));
 }
 
-export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null }) {
-  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
+export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null, discador = null }) {
+  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
   let montado = false;
 
   /* ───────── montagem (uma vez) ───────── */
@@ -111,6 +112,12 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     });
     $('[data-sdr-mais]').addEventListener('click', () => buscar(true));
     $('[data-sdr-csv]').addEventListener('click', exportarCsv);
+    $('[data-sdr-sel-todas]').addEventListener('click', selecionarTodas);
+    $('[data-sdr-sel-limpar]').addEventListener('click', () => {
+      estado.selecionadas.clear();
+      desenhar();
+    });
+    $('[data-sdr-sel-lista]').addEventListener('click', (ev) => comTrava(ev.currentTarget, criarListaDeLigacoes));
     $('[data-sdr-alternar]').addEventListener('click', () => recolher(!estado.recolhido));
     for (const b of $$('[data-sdr-vista]')) b.addEventListener('click', () => trocarVista(b.dataset.sdrVista));
     aplicarVista();
@@ -385,6 +392,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
         estado.consulta = { segmento: corpo.segmento, local: corpo.local, verificarSites: corpo.verificarSites, fonte: 'ia' };
         estado.rodadas = 0;
         estado.geracao += 1; // pesquisas de CNPJ da busca anterior param de mexer na tela
+        estado.selecionadas = new Set();
         estado.cnpjAndamento = new Set();
       }
       estado.rodadas += 1;
@@ -506,6 +514,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     desenharSaidas(todas, lista, semNumero, semHorario);
     $('[data-sdr-lista]').replaceChildren(...lista.map((e) => (estado.vista === 'lista' ? linhaEmpresa(e) : cartaoEmpresa(e))));
     $('[data-sdr-csv]').disabled = !lista.length;
+    pintarSelecao(lista);
     const mais = $('[data-sdr-mais]');
     mais.hidden = !estado.mais;
     mais.disabled = false;
@@ -550,6 +559,89 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     sincronizarFuncionamento();
     sincronizarSeguidores();
     desenhar();
+  }
+
+  /* ───────── lista de ligações: selecionar empresas → salvar no CRM (Primeiro contato) → discador ───────── */
+  const lerContato = (e) => {
+    const lead = empresaParaLead(e);
+    return { lead, motivo: motivoSemLigacaoDoCliente(lead) };
+  };
+
+  /** As selecionadas que estão na tela agora (os filtros escondem algumas; o que não se vê não entra na lista). */
+  const selecionadasVisiveis = (lista = filtradas()) => lista.filter((e) => estado.selecionadas.has(e.id));
+
+  function pintarSelecao(lista) {
+    const barra = $('[data-sdr-selecao]');
+    barra.hidden = !ligacao || !discador || !lista.length;
+    if (barra.hidden) return;
+    const n = selecionadasVisiveis(lista).length;
+    const escondidas = estado.selecionadas.size - n;
+    $('[data-sdr-sel-txt]').textContent = n ? `${n} ${n === 1 ? 'empresa selecionada' : 'empresas selecionadas'}${escondidas > 0 ? ` (+${escondidas} escondida${escondidas === 1 ? '' : 's'} pelos filtros, fora da lista)` : ''}` : 'Marque as empresas para ligar em sequência.';
+    $('[data-sdr-sel-lista]').disabled = !n;
+    $('[data-sdr-sel-limpar]').disabled = !estado.selecionadas.size;
+  }
+
+  function selecionarTodas() {
+    const candidatas = filtradas().filter((e) => !lerContato(e).motivo);
+    for (const e of candidatas.slice(0, DISCADOR.maxItens)) estado.selecionadas.add(e.id);
+    if (candidatas.length > DISCADOR.maxItens) avisar(`Uma lista tem no máximo ${DISCADOR.maxItens} contatos: marquei os ${DISCADOR.maxItens} primeiros.`);
+    else if (!candidatas.length) avisar('Nenhuma empresa da tela tem telefone brasileiro que dê para ligar.', 'erro');
+    desenhar();
+  }
+
+  function caixaSelecao(e) {
+    const { motivo } = lerContato(e);
+    const caixa = el('input', { type: 'checkbox', checked: estado.selecionadas.has(e.id), disabled: !!motivo });
+    caixa.setAttribute('aria-label', `Escolher ${e.nome} para a lista de ligações`);
+    caixa.addEventListener('change', () => {
+      if (caixa.checked) estado.selecionadas.add(e.id);
+      else estado.selecionadas.delete(e.id);
+      pintarSelecao(filtradas());
+    });
+    const rotulo = el('label', { className: 'adm-emp__sel', title: motivo ?? 'Escolher para a lista de ligações' }, caixa);
+    return rotulo;
+  }
+
+  async function criarListaDeLigacoes() {
+    if (discador.aberto()) return avisar('Já existe uma lista de ligações aberta. Termine ou feche ela antes de criar outra.', 'erro');
+    const escolhidas = selecionadasVisiveis().filter((e) => !lerContato(e).motivo).slice(0, DISCADOR.maxItens);
+    if (!escolhidas.length) return;
+    const ok = await confirmar({
+      titulo: `Criar lista com ${escolhidas.length} ${escolhidas.length === 1 ? 'empresa' : 'empresas'}?`,
+      texto: 'As empresas serão salvas no CRM na etapa “Primeiro contato” (quem já está no CRM continua onde está) e a lista liga para uma de cada vez.',
+      ok: 'Criar lista',
+    });
+    if (!ok) return;
+    const contatos = [];
+    let novas = 0;
+    let falhas = 0;
+    for (let i = 0; i < escolhidas.length; i += 50) {
+      const bloco = escolhidas.slice(i, i + 50);
+      let r;
+      try {
+        r = await chamar('/admin/sdr/salvar-lote', { metodo: 'POST', corpo: { empresas: bloco.map(empresaParaLead) }, tempoMs: 60_000 });
+      } catch (err) {
+        falhaAcao(err);
+        falhas += bloco.length;
+        continue;
+      }
+      bloco.forEach((e, n) => {
+        const salvo = r.leads?.[n];
+        if (!salvo?.leadId) {
+          falhas += 1;
+          return;
+        }
+        if (!salvo.jaExistia) novas += 1;
+        estado.acoes.set(e.id, { ...estado.acoes.get(e.id), leadId: salvo.leadId });
+        const lead = empresaParaLead(e);
+        contatos.push({ chave: e.id, leadId: salvo.leadId, nome: e.nome, sub: e.categoria ?? '', whatsapp: lead.whatsapp ?? '', telefone: lead.telefone ?? '' });
+      });
+    }
+    if (!contatos.length) return avisar('Não consegui salvar as empresas no CRM, então a lista não foi criada.', 'erro');
+    avisar(`${novas} ${novas === 1 ? 'empresa salva' : 'empresas salvas'} no CRM como Primeiro contato${contatos.length - novas ? ` · ${contatos.length - novas} já estavam lá` : ''}${falhas ? ` · ${falhas} não puderam ser salvas e ficaram fora da lista` : ''}.`, falhas ? 'erro' : 'ok');
+    estado.selecionadas.clear();
+    desenhar();
+    discador.abrir({ titulo: `${estado.consulta.segmento} · ${estado.consulta.local}`, subtitulo: 'Busca do SDR', contatos });
   }
 
   /** Links das páginas em que a IA se baseou (só http/https, abrem em outra aba sem passar a origem). */
@@ -740,7 +832,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     return el(
       'li',
       { className: 'adm-item adm-emp' },
-      el('div', { className: 'adm-emp__topo' }, el('h3', { className: 'adm-emp__nome', textContent: e.nome }), ...(nota ? [nota] : [])),
+      el('div', { className: 'adm-emp__topo' }, ...(ligacao && discador ? [caixaSelecao(e)] : []), el('h3', { className: 'adm-emp__nome', textContent: e.nome }), ...(nota ? [nota] : [])),
       el('p', { className: 'adm-pequeno', textContent: [e.categoria, e.endereco].filter(Boolean).join(' · ') }),
       el('div', { className: 'adm-blocos' }, ig, site, zap, google, funcionamento),
       ...(semana ? [semana] : []),
@@ -761,7 +853,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       el(
         'div',
         { className: 'adm-emp__id' },
-        el('div', { className: 'adm-emp__topo' }, el('h3', { className: 'adm-emp__nome', textContent: e.nome }), ...(nota ? [nota] : [])),
+        el('div', { className: 'adm-emp__topo' }, ...(ligacao && discador ? [caixaSelecao(e)] : []), el('h3', { className: 'adm-emp__nome', textContent: e.nome }), ...(nota ? [nota] : [])),
         el('p', { className: 'adm-pequeno', textContent: [e.categoria, e.endereco].filter(Boolean).join(' · ') }),
       ),
       el('div', { className: 'adm-blocos adm-blocos--linha' }, ig, site, zap, google, funcionamento),

@@ -10,7 +10,8 @@ const MIN = 60_000;
 export function criarServicoReuniao({ repo, config, relogio = () => new Date() }) {
   /**
    * Estados: nao-encontrada · cancelada · antes (ainda não abriu) · aberta · encerrada (passou da janela).
-   * Nunca devolve dados pessoais de quem agendou.
+   * O único dado de quem agendou que sai daqui é o NOME (`convidado`), para a abertura da reunião chamar a pessoa pelo nome sem pedir
+   * de novo. Quem chega aqui já tem o token secreto da sala (256 bits); e-mail, telefone e empresa nunca saem.
    */
   async function situacao(sala) {
     if (typeof sala !== 'string' || !SALA_REGEX.test(sala)) return { estado: 'nao-encontrada' };
@@ -27,7 +28,8 @@ export function criarServicoReuniao({ repo, config, relogio = () => new Date() }
     const fechaEm = new Date(+new Date(ag.fim) + config.reuniao.fechaMin * MIN);
     const agora = relogio();
     const estado = agora < abreEm ? 'antes' : agora >= fechaEm ? 'encerrada' : 'aberta';
-    return { estado, inicio: ag.inicio, fim: ag.fim, abreEm: abreEm.toISOString(), fechaEm: fechaEm.toISOString(), agora: agora.toISOString() };
+    const convidado = String(ag.nome ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return { estado, inicio: ag.inicio, fim: ag.fim, abreEm: abreEm.toISOString(), fechaEm: fechaEm.toISOString(), agora: agora.toISOString(), ...(convidado ? { convidado } : {}) };
   }
 
   /** Sala na hora (sem agendamento). Só o painel chama isto, já com sessão de admin validada. */

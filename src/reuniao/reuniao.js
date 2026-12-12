@@ -3,6 +3,7 @@
 // Todo texto vindo de outras pessoas entra no DOM por textContent (nunca innerHTML): sem XSS.
 import './reuniao.css';
 import { ErroApi, chamar } from '../lib/http.js';
+import { efeitoDeEntrada, tocarAbertura } from './abertura.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -26,7 +27,7 @@ const ic = (nome) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome]
 
 /* ── estado ──────────────────────────────────────────────────────────────────────────────────────────────── */
 const midia = { audio: null, video: null, tela: null, micLigado: true, camLigada: true, erroAudio: '', erroVideo: '', micId: '', camId: '' };
-const S = { ws: null, id: '', papel: 'convidado', nome: '', iceServers: [], max: 4, pares: new Map(), tentativas: 0, saindo: false, motivoFim: '', erroSala: '', naoLidas: 0, painel: '', tile: null, reiniciar: 0 };
+const S = { ws: null, id: '', papel: 'convidado', nome: '', convidado: '', aberturaVista: false, entrando: false, iceServers: [], max: 4, pares: new Map(), tentativas: 0, saindo: false, motivoFim: '', erroSala: '', naoLidas: 0, painel: '', tile: null, reiniciar: 0 };
 let anfitriaoPeloServidor = false;
 let temporizador = null;
 let relogioTimer = null;
@@ -36,8 +37,10 @@ let wakeLock = null;
 function mostrar(tela) {
   clearInterval(temporizador);
   $$('[data-tela]').forEach((s) => (s.hidden = s.dataset.tela !== tela));
+  const escuro = tela === 'abertura' || tela === 'entrando';
   document.body.classList.toggle('na-sala', tela === 'sala');
-  document.querySelector('meta[name=theme-color]').content = tela === 'sala' ? '#0a1426' : '#fcfbf8';
+  document.body.classList.toggle('na-escuro', escuro);
+  document.querySelector('meta[name=theme-color]').content = escuro ? '#000000' : tela === 'sala' ? '#0a1426' : '#fcfbf8';
 }
 
 let toastTimer;
@@ -97,7 +100,16 @@ async function iniciar() {
     return aviso('rede', { mensagem: e.message });
   }
   anfitriaoPeloServidor = !!info.anfitriao;
-  if (info.estado === 'aberta') return abrirSaguao();
+  S.convidado = info.convidado ?? ''; // nome do cadastro: o cliente não precisa digitar nada
+  if (info.estado === 'aberta') {
+    // O cliente (nunca o anfitrião) ganha a abertura, uma vez por visita; "Entrar de novo" vai direto ao saguão.
+    if (!anfitriaoPeloServidor && !S.aberturaVista) {
+      S.aberturaVista = true;
+      mostrar('abertura');
+      await tocarAbertura();
+    }
+    return abrirSaguao();
+  }
   aviso(info.estado, info);
 }
 
@@ -161,7 +173,11 @@ async function abrirSaguao() {
   mostrar('lobby');
   S.saindo = false;
   const entrada = $('[data-form-entrar] input[name=nome]');
-  entrada.value ||= localStorage.getItem('caju_reuniao_nome') ?? '';
+  const conhecido = !anfitriaoPeloServidor && !!S.convidado; // nome do cadastro: sem campo para digitar; o anfitrião pode corrigir
+  pintarBoasVindas(conhecido);
+  if (conhecido) entrada.value = S.convidado;
+  else entrada.value ||= localStorage.getItem('caju_reuniao_nome') ?? '';
+  pintarInicial();
   $('[data-lobby-papel]').hidden = !anfitriaoPeloServidor;
   $('[data-lobby-erro]').textContent = S.erroSala === 'cheia' ? `A sala está cheia (máximo de ${S.max} pessoas). Tente de novo em instantes.` : '';
   S.erroSala = '';
@@ -184,7 +200,23 @@ async function abrirSaguao() {
   liberar();
   pintarPrevia();
   if (!$('[data-tela=sala]').hidden) aplicarEstado(); // a mídia chegou depois de a pessoa já ter entrado
-  if (!entrada.value) entrada.focus();
+  if (!entrada.value && !entrada.closest('[hidden]')) entrada.focus();
+}
+
+/** Cliente com nome já cadastrado: "Bem-vindo(a), Nome" e nada de campo de nome. Sem nome (sala avulsa) ou anfitrião: saguão de sempre. */
+function pintarBoasVindas(conhecido) {
+  const titulo = $('[data-lobby-titulo]');
+  const sub = $('[data-lobby-sub]');
+  $('[data-campo-nome]').hidden = conhecido;
+  if (conhecido) {
+    const nome = Object.assign(document.createElement('span'), { className: 'marca-texto', textContent: S.convidado });
+    titulo.replaceChildren('Bem-vindo(a), ', nome);
+    sub.textContent = 'Antes de entrar, confira sua câmera e seu microfone. A conversa acontece aqui mesmo, sem instalar nada.';
+  } else {
+    const marca = Object.assign(document.createElement('span'), { className: 'marca-texto', textContent: 'entrar?' });
+    titulo.replaceChildren('Pronto para ', marca);
+    sub.textContent = sub.dataset.padrao;
+  }
 }
 
 /** Só a letra do avatar (sem câmera) muda quando a pessoa digita o nome: nada de mexer no vídeo a cada tecla. */
@@ -264,14 +296,26 @@ function ligarSaguao() {
     await abrirMidia();
     pintarPrevia();
   });
-  $('[data-form-entrar]').addEventListener('submit', (e) => {
+  $('[data-form-entrar]').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (S.entrando) return;
     const nome = e.currentTarget.nome.value.replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!nome) {
       $('[data-lobby-erro]').textContent = 'Digite seu nome para entrar.';
       return e.currentTarget.nome.focus();
     }
-    localStorage.setItem('caju_reuniao_nome', nome);
+    const doCadastro = !anfitriaoPeloServidor && !!S.convidado;
+    if (!doCadastro) localStorage.setItem('caju_reuniao_nome', nome); // nome do cadastro não vira "o nome que a pessoa digitou"
+    if (!anfitriaoPeloServidor) {
+      // Cliente: "Entrando… / Bons negócios!" antes de abrir a sala (a câmera já está pronta).
+      S.entrando = true;
+      mostrar('entrando');
+      try {
+        await efeitoDeEntrada();
+      } finally {
+        S.entrando = false;
+      }
+    }
     entrarNaSala(nome);
   });
   navigator.mediaDevices?.addEventListener?.('devicechange', listarDispositivos);
@@ -381,6 +425,25 @@ function tratar(m) {
     case 'estado': {
       const p = S.pares.get(m.id);
       if (p) Object.assign(p, { mic: m.mic, cam: m.cam, tela: m.tela }), pintarTile(p), desenharPessoas();
+      break;
+    }
+    case 'renomeado': {
+      if (m.id === S.id) {
+        S.nome = m.nome;
+        const r = $('.reu-tile__nome', S.tile);
+        if (r) r.textContent = `${m.nome} (você)`;
+        $('.reu-avatar', S.tile).textContent = inicial(m.nome);
+        toast(`O anfitrião ajustou seu nome para ${m.nome}.`);
+      } else {
+        const p = S.pares.get(m.id);
+        if (p) {
+          p.nome = m.nome;
+          const r = $('.reu-tile__nome', p.tile);
+          if (r) r.textContent = m.nome;
+          $('.reu-avatar', p.tile).textContent = inicial(m.nome);
+        }
+      }
+      desenharPessoas();
       break;
     }
     case 'chat':
@@ -534,6 +597,7 @@ function criarTile({ id, nome, papel }, eu = false) {
   rot.className = 'reu-tile__rotulo';
   rot.insertAdjacentHTML('beforeend', `<span class="ic-mudo">${ic('micOff')}</span>`);
   const n = document.createElement('span');
+  n.className = 'reu-tile__nome';
   n.textContent = eu ? `${nome} (você)` : nome;
   rot.append(n);
   if (papel === 'anfitriao') rot.append(Object.assign(document.createElement('b'), { className: 'reu-tile__anf', textContent: 'Anfitrião' }));
@@ -729,9 +793,11 @@ function novaMensagem(m) {
 }
 
 let removerPendente = null;
+let renomeando = null; // id de quem o anfitrião está renomeando agora
 function desenharPessoas() {
   const ul = $('[data-pessoas]');
   if (!ul || $('[data-tela=sala]').hidden) return;
+  const digitado = $('.reu-renomear input', ul)?.value; // a lista se redesenha quando alguém liga o microfone: não perde o que se digitou
   const linha = ({ id, nome, papel, mic, eu }) => {
     const li = document.createElement('li');
     const av = Object.assign(document.createElement('span'), { className: 'reu-avatar', textContent: inicial(nome) });
@@ -742,7 +808,30 @@ function desenharPessoas() {
     li.append(av, n);
     if (papel === 'anfitriao') li.append(Object.assign(document.createElement('b'), { className: 'reu-tile__anf', textContent: 'Anfitrião' }));
     if (!mic) li.insertAdjacentHTML('beforeend', ic('micOff'));
+    if (!eu && S.papel === 'anfitriao' && renomeando === id) {
+      n.replaceChildren(); // some o nome: entra o formulário no lugar
+      const campo = Object.assign(document.createElement('input'), { type: 'text', maxLength: 40, value: digitado ?? nome, autocomplete: 'off' });
+      campo.setAttribute('aria-label', `Novo nome para ${nome}`);
+      const salvar = Object.assign(document.createElement('button'), { type: 'submit', textContent: 'Salvar' });
+      const cancelar = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancelar' });
+      cancelar.addEventListener('click', () => ((renomeando = null), desenharPessoas()));
+      const f = Object.assign(document.createElement('form'), { className: 'reu-renomear' });
+      f.append(campo, salvar, cancelar);
+      f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const novo = campo.value.replace(/\s+/g, ' ').trim().slice(0, 40);
+        renomeando = null;
+        if (novo && novo !== nome) enviar({ tipo: 'renomear', id, nome: novo });
+        desenharPessoas();
+      });
+      li.replaceChildren(av, f);
+      setTimeout(() => campo.isConnected && (campo.focus(), campo.setSelectionRange(campo.value.length, campo.value.length)), 0);
+      return li;
+    }
     if (!eu && S.papel === 'anfitriao') {
+      const ren = Object.assign(document.createElement('button'), { type: 'button', className: 'reu-renomear-abrir', textContent: 'Renomear' });
+      ren.addEventListener('click', () => ((renomeando = id), desenharPessoas()));
+      li.append(ren);
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'reu-remover', textContent: removerPendente === id ? 'Confirmar' : 'Remover' });
       b.classList.toggle('confirma', removerPendente === id);
       b.addEventListener('click', () => {

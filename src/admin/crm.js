@@ -3,12 +3,13 @@
 // Nome, notas e etiquetas são texto digitado pela equipe: sempre por textContent. O servidor é quem decide e guarda a ordem;
 // a tela só antecipa o movimento (e desfaz se o servidor recusar).
 import { candidatosDaFuncao, podeGerirEquipe } from '../../shared/acesso.js';
+import { DISCADOR } from '../../shared/discador.js';
 import { ETAPAS, rotuloEtapa } from '../../shared/crm.js';
 import { rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
 import { formatarReais } from '../../shared/vendas.js';
 import { chamar } from '../lib/http.js';
 import { abrirDetalhe, formatarZap } from './crm-detalhe.js';
-import { ligarParaCliente } from './ligacao-cliente.js';
+import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
 import { criarVisaoRetornos } from './crm-retornos.js';
 import { abrirGerenciador } from './crm-etiquetas.js';
 import { el } from './dom.js';
@@ -40,7 +41,7 @@ const ICONES = {
   retorno: 'M12 7v5l3.5 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
 };
 
-export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = null }) {
+export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = null, discador = null }) {
   const gestor = podeGerirEquipe(usuario);
   let montado = false;
   let aberto = false;
@@ -53,6 +54,8 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
   let relogio = { base: Date.now(), t0: performance.now() };
   let resumo = null;
   const filtros = { busca: '', sdr: '', closer: '', etiqueta: '' };
+  // Modo "lista de ligações": marcar clientes do quadro para ligar em sequência (o discador é o mesmo do SDR).
+  const selecao = { ativa: false, ids: new Set() };
   const mostrar = Object.fromEntries(ETAPAS.map((e) => [e.id, POR_PAGINA]));
   const refs = {};
 
@@ -158,7 +161,7 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
   }
 
   function cartao(l) {
-    const li = el('li', { className: 'crm-card', draggable: true });
+    const li = el('li', { className: `crm-card${selecao.ativa ? ' crm-card--escolher' : ''}`, draggable: !selecao.ativa });
     li.dataset.id = l.id;
     const contagens = el('span', { className: 'crm-card__contagens' });
     const conta = (ic, n, rotulo, texto) => {
@@ -180,6 +183,7 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     const sub = l.categoria || (l.whatsapp ? formatarZap(l.whatsapp) : l.instagram ? `@${l.instagram}` : '');
     const botao = el('button', { className: 'crm-card__abrir', type: 'button', 'data-rastro': 'Abrir cartão do cliente' }, el('strong', { className: 'crm-card__nome', textContent: l.nome }), ...(sub ? [el('span', { className: 'crm-card__sub', textContent: sub })] : []));
     botao.addEventListener('click', () => abrirDetalhe(ctx, l.id));
+    if (selecao.ativa) li.append(caixaSelecao(l));
     li.append(botao);
     if (l.proximoRetorno) {
       const agora = ctx.agora();
@@ -210,8 +214,10 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
       const resto = lista.length - mostrar[e.id];
       col.mais.hidden = resto <= 0;
       col.mais.textContent = `Mostrar mais (${resto})`;
+      col.marcar.hidden = !selecao.ativa || !lista.length;
     }
     refs.vazio.hidden = estado.leads.length > 0;
+    pintarSelecao();
   }
 
   /* ───────── retornos: aba, aviso no topo e troca de visão ───────── */
@@ -327,6 +333,61 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     });
   }
 
+  /* ───────── lista de ligações a partir do CRM ───────── */
+  const contatoDe = (l) => ({ chave: l.id, leadId: l.id, nome: l.nome, sub: l.categoria || '', whatsapp: l.whatsapp ?? '', telefone: l.telefone ?? '' });
+  const dáParaLigar = (l) => !motivoSemLigacaoDoCliente(l);
+
+  function caixaSelecao(l) {
+    const motivo = motivoSemLigacaoDoCliente(l);
+    const caixa = el('input', { type: 'checkbox', checked: selecao.ids.has(l.id), disabled: !!motivo });
+    caixa.setAttribute('aria-label', `Escolher ${l.nome} para a lista de ligações`);
+    caixa.addEventListener('change', () => {
+      if (caixa.checked) selecao.ids.add(l.id);
+      else selecao.ids.delete(l.id);
+      pintarSelecao();
+    });
+    return el('label', { className: 'crm-card__sel', title: motivo ?? 'Escolher para a lista de ligações' }, caixa);
+  }
+
+  function marcarColuna(etapa) {
+    const alvo = ordenados(estado.leads.filter((l) => l.etapa === etapa && passa(l))).filter(dáParaLigar);
+    const todos = alvo.length && alvo.every((l) => selecao.ids.has(l.id));
+    for (const l of alvo) {
+      if (todos) selecao.ids.delete(l.id);
+      else if (selecao.ids.size < DISCADOR.maxItens) selecao.ids.add(l.id);
+    }
+    if (!todos && selecao.ids.size >= DISCADOR.maxItens) avisar(`Uma lista tem no máximo ${DISCADOR.maxItens} contatos.`);
+    desenhar();
+  }
+
+  /** Só entram os clientes escolhidos que continuam no quadro (alguém pode ter apagado/movido no meio) e têm telefone que dê para ligar. */
+  const escolhidos = () => [...selecao.ids].map((id) => estado.leads.find((l) => l.id === id)).filter((l) => l && dáParaLigar(l));
+
+  function pintarSelecao() {
+    if (!refs.selecao) return;
+    refs.selecao.hidden = !selecao.ativa;
+    refs.alternarLista.setAttribute('aria-pressed', String(selecao.ativa));
+    if (!selecao.ativa) return;
+    const n = escolhidos().length;
+    refs.selecaoTxt.textContent = n ? `${n} ${n === 1 ? 'cliente escolhido' : 'clientes escolhidos'}` : 'Marque os clientes que quer ligar em sequência (ou use “Marcar coluna”).';
+    refs.criarLista.disabled = !n;
+    refs.limparLista.disabled = !selecao.ids.size;
+  }
+
+  function alternarSelecao(ativa) {
+    selecao.ativa = ativa;
+    if (!ativa) selecao.ids.clear();
+    desenhar();
+  }
+
+  function criarLista() {
+    if (discador.aberto()) return avisar('Já existe uma lista de ligações aberta. Termine ou feche ela antes de criar outra.', 'erro');
+    const lista = escolhidos().slice(0, DISCADOR.maxItens);
+    if (!lista.length) return;
+    discador.abrir({ titulo: 'Lista de ligações do CRM', subtitulo: 'Clientes do CRM', contatos: lista.map(contatoDe), aoFechar: () => carregar({ silencioso: true }) });
+    alternarSelecao(false);
+  }
+
   /* ───────── novo cliente ───────── */
   function abrirNovo() {
     const d = el('dialog', { className: 'adm-dialogo adm-dialogo--largo' });
@@ -433,6 +494,21 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     const atualizar = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Atualizar' });
     atualizar.addEventListener('click', () => carregar());
 
+    refs.alternarLista = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Lista de ligações', hidden: !(ligacao && discador), 'data-rastro': 'Lista de ligações do CRM' });
+    refs.alternarLista.setAttribute('aria-pressed', 'false');
+    refs.alternarLista.title = 'Escolha vários clientes e ligue para um de cada vez, automaticamente';
+    refs.alternarLista.addEventListener('click', () => alternarSelecao(!selecao.ativa));
+    refs.selecaoTxt = el('p', { className: 'crm-selecao__txt', role: 'status' });
+    refs.limparLista = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Limpar' });
+    refs.limparLista.addEventListener('click', () => {
+      selecao.ids.clear();
+      desenhar();
+    });
+    refs.criarLista = el('button', { className: 'adm-btn adm-btn--laranja adm-btn--mini', type: 'button', textContent: 'Criar lista de ligações', 'data-rastro': 'Criar lista de ligações' });
+    refs.criarLista.addEventListener('click', criarLista);
+    const sairLista = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Cancelar' });
+    sairLista.addEventListener('click', () => alternarSelecao(false));
+    refs.selecao = el('div', { className: 'crm-selecao', hidden: true }, refs.selecaoTxt, el('div', { className: 'crm-selecao__acoes' }, refs.limparLista, sairLista, refs.criarLista));
     refs.resumo = el('dl', { className: 'crm-resumo' });
     refs.aviso = el('p', { className: 'adm-aviso', role: 'status' });
     refs.vazio = el('p', { className: 'adm-vazio', hidden: true, textContent: 'O CRM está vazio. Adicione um cliente ou salve empresas na aba SDR.' });
@@ -448,8 +524,11 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
         desenhar();
       });
       const col = el('section', { className: 'crm-col' }, el('header', { className: 'crm-col__cab' }, el('h2', { className: 'crm-col__titulo', textContent: e.rotulo }), cont, soma), el('p', { className: 'crm-col__ajuda adm-pequeno', textContent: e.ajuda }), ul, mais);
+      const marcar = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini crm-col__marcar', type: 'button', textContent: 'Marcar coluna', hidden: true });
+      marcar.addEventListener('click', () => marcarColuna(e.id));
+      col.querySelector('.crm-col__cab').append(marcar);
       col.dataset.etapa = e.id;
-      refs.colunas[e.id] = { cont, soma, ul, mais };
+      refs.colunas[e.id] = { cont, soma, ul, mais, marcar };
       refs.quadro.append(col);
     }
     ligarArrasto(refs.quadro);
@@ -458,7 +537,8 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
       'div',
       { className: 'crm-visao' },
       refs.resumo,
-      el('div', { className: 'crm-barra' }, busca, refs.fSdr, refs.fCloser, refs.fEtiqueta, refs.limpar, el('span', { className: 'crm-barra__espaco' }), etq, atualizar, novo),
+      el('div', { className: 'crm-barra' }, busca, refs.fSdr, refs.fCloser, refs.fEtiqueta, refs.limpar, el('span', { className: 'crm-barra__espaco' }), refs.alternarLista, etq, atualizar, novo),
+      refs.selecao,
       refs.aviso,
       refs.vazio,
       refs.quadro,
@@ -493,6 +573,8 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     },
     fechar() {
       aberto = false;
+      selecao.ativa = false;
+      selecao.ids.clear();
       clearInterval(timer);
       rodada += 1; // respostas em voo deixam de valer
       refs.visaoRetornos?.parar();

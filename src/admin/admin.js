@@ -11,12 +11,14 @@ import { $, $$, copiar, el } from './dom.js';
 import { criarEncaixe } from './encaixe.js';
 import { criarEquipe } from './equipe.js';
 import { criarMetas } from './metas.js';
+import { criarDiscador } from './discador.js';
 import { criarLigacao } from './ligacao.js';
 import { criarFaixaMetas } from './metas-faixa.js';
 import { criarRastro } from './rastro.js';
 import { criarAvisoRetornos } from './retornos-aviso.js';
 import { criarSdr } from './sdr.js';
 import { criarSuporte } from './suporte.js';
+import { comTrava, textoDoErro } from './ui.js';
 
 const FUSO = 'America/Sao_Paulo';
 const fmt = (opcoes) => new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, ...opcoes });
@@ -142,7 +144,8 @@ const encaixe = criarEncaixe({
 let secao = 'reunioes';
 let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servidor; o navegador só usa para esconder o que não é da pessoa (o servidor recusa de qualquer jeito)
 const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte, CRM e SDR); sobrevive à troca de aba
-const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a), ligacao });
+const discador = criarDiscador({ ligacao }); // lista de ligações automática (a partir do SDR ou do CRM)
+const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a), ligacao, discador });
 let areas = {}; // crm, suporte, metas, equipe, atividade: criadas a cada login (dependem de quem entrou)
 let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
 let avisoRetornos = null; // aviso fixo "hora de ligar" (retornos do CRM), visível em todas as áreas para quem tem CRM
@@ -162,6 +165,7 @@ const secaoDoHash = () => {
 };
 
 function pararAreas() {
+  discador.encerrar(); // a lista para ANTES de derrubar a ligação (senão ela puxaria o próximo contato)
   ligacao.encerrar(); // sair, sessão vencida ou outra pessoa entrando: a ligação em andamento é derrubada
   for (const a of Object.values(areas)) a.fechar?.();
   faixaMetas?.parar();
@@ -175,7 +179,7 @@ function montarAreas() {
   faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
   avisoRetornos = criarAvisoRetornos({ ...base, ligacao, raiz: $('[data-aviso-retornos]'), irPara: (...a) => trocarSecao(...a) });
   areas = {
-    crm: criarCrm({ ...base, ligacao, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
+    crm: criarCrm({ ...base, ligacao, discador, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
     suporte: criarSuporte({ ...base, ligacao, raiz: $('[data-conteudo=suporte]') }),
     metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),
     equipe: criarEquipe({ ...base, raiz: $('[data-conteudo=equipe]') }),
@@ -330,7 +334,48 @@ $('[data-cal-hoje]').addEventListener('click', () => {
 function botoesDaSala(a) {
   const copia = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Copiar link' });
   copia.addEventListener('click', () => copiar(urlDaSala(a.sala), copia, 'Link copiado!'));
-  return el('div', { className: 'adm-sala' }, el('a', { className: 'adm-btn adm-btn--laranja adm-btn--mini', href: `/reuniao/${encodeURIComponent(a.sala)}`, target: '_blank', rel: 'noopener', textContent: 'Entrar na sala' }), copia);
+  const nome = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Nome na sala', title: 'Corrigir o nome com que o cliente aparece na reunião' });
+  nome.addEventListener('click', () => editarNomeNaSala(a));
+  return el('div', { className: 'adm-sala' }, el('a', { className: 'adm-btn adm-btn--laranja adm-btn--mini', href: `/reuniao/${encodeURIComponent(a.sala)}`, target: '_blank', rel: 'noopener', textContent: 'Entrar na sala' }), copia, nome);
+}
+
+/** O cliente é chamado pelo nome do cadastro na abertura da reunião; aqui a equipe corrige se veio errado (ex.: só o primeiro nome). */
+function editarNomeNaSala(a) {
+  const d = el('dialog', { className: 'adm-dialogo' });
+  d.setAttribute('aria-labelledby', 'nome-sala-titulo');
+  const campo = el('input', { name: 'nome', type: 'text', value: a.nome, minLength: 3, maxLength: 40, required: true, autocomplete: 'off' });
+  const erro = el('p', { className: 'adm-erro', role: 'alert' });
+  const salvar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: 'Salvar' });
+  const fechar = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Fechar' });
+  fechar.addEventListener('click', () => d.close());
+  const form = el(
+    'form',
+    { className: 'adm-form-grade' },
+    el('h2', { id: 'nome-sala-titulo', textContent: 'Nome na sala' }),
+    el('p', { className: 'adm-sub', textContent: 'É assim que o cliente é chamado na abertura da reunião ("Bem-vindo(a), …") e aparece para os outros na sala.' }),
+    el('label', { className: 'adm-campo' }, el('span', { textContent: 'Nome (3 a 40 letras)' }), campo),
+    erro,
+    el('div', { className: 'adm-dialogo__acoes' }, fechar, salvar),
+  );
+  form.noValidate = true;
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    erro.textContent = '';
+    comTrava(salvar, async () => {
+      try {
+        await chamar(`/admin/agendamentos/${encodeURIComponent(a.id)}`, { metodo: 'PATCH', corpo: { nome: campo.value } });
+        d.close();
+        await carregarTudo();
+      } catch (err) {
+        if (!sessaoExpirou(err)) erro.textContent = textoDoErro(err);
+      }
+    });
+  });
+  d.append(form);
+  document.body.append(d);
+  d.addEventListener('close', () => d.remove());
+  d.showModal();
+  campo.select();
 }
 
 const ROTULO_LEMBRETE = { '3h': '3 h', '1h': '1 h', '20min': '20 min' };

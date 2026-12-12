@@ -120,6 +120,11 @@ export function criarRepoPostgres(db) {
       return normalizar(r.rows[0]);
     },
 
+    async renomearAgendamento(id, nome) {
+      const r = await q('renomearAgendamento', `update public.caju_agendamentos set nome = $2 where id = $1 and status = 'confirmado' returning *`, [id, nome]);
+      return normalizar(r.rows[0]);
+    },
+
     async novoCodigo({ email, hash, expiraEm, maxPorHora }) {
       const r = await q('novoCodigo', 'select public.caju_admin_novo_codigo($1, $2, $3, $4) as ok', [email, hash, expiraEm, maxPorHora]);
       return r.rows[0].ok === true;

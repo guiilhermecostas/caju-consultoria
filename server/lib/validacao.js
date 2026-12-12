@@ -94,6 +94,9 @@ export const esquemaDiaEncaixe = z.strictObject({ data: z.string({ error: 'Escol
 export const esquemaPedirCodigo = z.strictObject({ email });
 export const esquemaEntrar = z.strictObject({ email, codigo: z.string().regex(/^\d{6}$/, { error: 'O código tem 6 números.' }) });
 export const esquemaId = z.uuid({ error: 'Identificador inválido.' });
+/** Nome com que o convidado aparece na sala (o painel corrige quando o cadastro veio errado). O banco exige 3 a 120 letras; na sala vale até 40. */
+export const esquemaRenomearConvidado = z.strictObject({ nome: texto(3, 40, { vazio: 'Informe o nome.', curto: 'O nome precisa ter ao menos 3 letras.', longo: 'Nome longo demais (até 40 letras).' }) });
+
 export const esquemaFiltro = z.enum(['proximos', 'passados', 'cancelados']).catch('proximos');
 
 /** Valida e devolve o dado limpo, ou lança ErroHttp 422 com a mensagem de cada campo. */
@@ -288,6 +291,10 @@ export const esquemaEnviarMensagem = z.strictObject({
 });
 // Abordagem pelo SDR: o cartão da empresa (campos de contato) — o texto enviado é fixo, decidido no servidor.
 export const esquemaAbordar = z.strictObject({ empresa: z.strictObject(camposContato) });
+// Lista de ligações do SDR: várias empresas de uma vez para o CRM (no máx. 50 por pedido; a tela manda em blocos).
+export const esquemaSalvarLote = z.strictObject({
+  empresas: z.array(z.strictObject(camposContato), { error: 'Lista de empresas inválida.' }).min(1, { error: 'Escolha ao menos uma empresa.' }).max(50, { error: 'No máximo 50 empresas por vez.' }),
+});
 
 // ───────── CRM: comentários, etiquetas, anexos, checklists e vendas ─────────
 const idUuid = z.uuid({ error: 'Identificador inválido.' });
