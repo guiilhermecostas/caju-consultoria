@@ -30,5 +30,23 @@ body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--top
 @media (prefers-reduced-motion: reduce) { .adm-lig__estado::before { animation: none !important; } }
 
 @media (max-width: 860px) {
-  .adm-lig { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; bottom: calc(86px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 110px - env(safe-area-inset-bottom)); }
+  .adm-lig { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; bottom: calc(86px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 270px - env(safe-area-inset-bottom)); min-height: 0; } /* deixa a faixa dos avisos (topo) livre; o que passar disso rola dentro do painel */
 }
+
+/* Microfone e som: escolha dos aparelhos durante a ligação (fica recolhida depois da primeira vez). */
+.adm-lig__audio .adm-btn { min-height: 44px; }
+.adm-lig__audio { border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); }
+.adm-lig__audio summary { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-weight: 700; font-size: 14.5px; cursor: pointer; }
+.adm-lig__audio-corpo { display: grid; gap: 10px; padding: 2px 14px 14px; }
+.adm-lig__campo { gap: 4px; }
+.adm-lig__sel { width: 100%; }
+.adm-lig__aviso-audio { margin: 0; }
+.adm-lig__medidor { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin: -4px 0 2px; }
+.adm-lig__nivel { display: block; height: 100%; background: #1f9d55; transform: scaleX(0); transform-origin: left; transition: transform 0.06s linear; }
+@media (prefers-reduced-motion: reduce) { .adm-lig__nivel { transition: none; } }
+.adm-lig__audio summary { list-style: none; }
+.adm-lig__audio summary::-webkit-details-marker { display: none; }
+.adm-lig__audio summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg) translateY(-2px); transition: transform 0.15s; }
+.adm-lig__audio[open] summary::after { transform: rotate(-135deg); }
+.adm-lig__audio summary:focus-visible { outline: 3px solid var(--azul); outline-offset: -3px; border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { .adm-lig__audio summary::after { transition: none; } }

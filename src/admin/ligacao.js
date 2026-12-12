@@ -4,6 +4,7 @@
 import { DICA_STATUS_LIGACAO, RESULTADOS_LIGACAO, LIMITES_LIGACAO, formatarDuracao, formatarTelefone } from '../../shared/ligacao.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { el } from './dom.js';
+import { criarAudio } from './ligacao-audio.js';
 import { avisar, comTrava, textoDoErro } from './ui.js';
 import './ligacao.css';
 
@@ -70,6 +71,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
 
   function limparChamada() {
     pararRelogio();
+    ui?.audio.parar(); // solta o ouvinte de aparelhos e esconde a seção de microfone e som
     try {
       ctx?.dispositivo?.destroy();
     } catch {
@@ -154,6 +156,8 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     try {
       await liberarMicrofone();
       if (minha.cancelou) return; // quem cancelou já limpou a tela (desligar → sairSemLigar)
+      await ui.audio.preparar(); // com a permissão dada, o navegador já mostra o nome dos aparelhos
+      if (minha.cancelou) return;
       const sdk = await carregarSdk();
       if (minha.cancelou) return;
       const r = await chamar('/admin/suporte/ligacoes', { metodo: 'POST', corpo: { conversa }, tempoMs: 20_000 });
@@ -167,6 +171,11 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       });
       minha.dispositivo = dispositivo;
       dispositivo.on('error', falhou);
+      await ui.audio.aplicar(dispositivo); // microfone e saída de som escolhidos valem desde o primeiro toque
+      if (minha.cancelou) {
+        dispositivo.destroy();
+        return;
+      }
       const chamada = await dispositivo.connect({ params: { ligacao: r.ligacao.id } });
       if (minha.cancelou) {
         chamada.disconnect();
@@ -174,10 +183,12 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
         return;
       }
       minha.chamada = chamada;
+      ui.audio.acompanhar(chamada);
       chamada.on('accept', () => {
         minha.atendeu = true;
         minha.aceitaEm = Date.now();
         para('em-ligacao');
+        pararRelogio(); // um "accept" repetido nunca deixa dois cronômetros correndo
         pintarTempo();
         relogio = setInterval(pintarTempo, 1000);
         ui.desligar.focus();
@@ -283,6 +294,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       el('div', { className: 'adm-lig__acoes' }, sem, salvarBtn),
     );
 
+    const audio = criarAudio();
     const raiz = el(
       'section',
       { className: 'adm-lig', hidden: true, tabIndex: -1, role: 'region', 'aria-label': 'Ligação' },
@@ -291,12 +303,13 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       tempo,
       erro,
       el('div', { className: 'adm-lig__acoes' }, cancelar, silenciar, desl, fechar),
+      audio.raiz,
       resultadoBox,
     );
     raiz.dataset.ligacao = '';
     estado.setAttribute('aria-live', 'polite');
     document.body.append(raiz);
-    ui = { raiz, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota };
+    ui = { raiz, audio, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota };
   }
 
   return {
