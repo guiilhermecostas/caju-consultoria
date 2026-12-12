@@ -5,6 +5,7 @@ import { podeAcessar } from '../../shared/acesso.js';
 import { FILTROS_SDR, SEGMENTOS_SUGERIDOS, descreverFaixa, formatarCnpj, faixaAtiva, faixaPadrao, filtrosPadrao, formatarSeguidores, lerSeguidores, passaFiltros } from '../../shared/sdr.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, $$, copiar, el, urlSegura } from './dom.js';
+import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
 import { avisar, comTrava, textoDoErro } from './ui.js';
 
 const MAX_PAGINAS = 3; // até 3 rodadas por busca (cada rodada traz até ~10 empresas e custa uma busca)
@@ -67,7 +68,7 @@ export function empresaParaLead(e) {
   return Object.fromEntries(Object.entries(campos).filter(([, v]) => v !== undefined));
 }
 
-export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {} }) {
+export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null }) {
   const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista() };
   let montado = false;
 
@@ -513,15 +514,35 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     }
   }
 
-  async function salvarNoCrm(e, lead) {
+  async function salvarNoCrm(e, lead, { silencioso = false } = {}) {
     try {
       const r = await chamar('/admin/sdr/salvar', { metodo: 'POST', corpo: { empresa: lead } });
       estado.acoes.set(e.id, { ...estado.acoes.get(e.id), leadId: r.lead.id });
-      avisar(r.jaExistia ? 'Este contato já estava no CRM.' : 'Salvo no CRM (Primeiro contato).');
+      if (!silencioso) avisar(r.jaExistia ? 'Este contato já estava no CRM.' : 'Salvo no CRM (Primeiro contato).');
       desenhar();
+      return r.lead.id;
     } catch (err) {
       falhaAcao(err);
+      return null;
     }
+  }
+
+  /**
+   * Ligar para a empresa: o contato é guardado no CRM primeiro (idempotente: se já estiver lá, reaproveita) e a ligação é feita
+   * para o CLIENTE do CRM, cujo telefone o servidor escolhe. Assim a ligação e o resultado ficam no histórico do cliente.
+   */
+  function botaoLigar(e, lead) {
+    const b = el('button', { className: 'adm-btn adm-btn--laranja adm-btn--mini adm-btn--ligar', type: 'button', textContent: 'Ligar', 'data-rastro': 'Ligar para a empresa' });
+    const motivo = motivoSemLigacaoDoCliente(lead);
+    b.setAttribute('aria-disabled', motivo ? 'true' : 'false');
+    b.title = motivo ?? 'Salva no CRM e liga pelo painel';
+    const iniciar = ligarParaCliente({
+      ligacao,
+      cliente: () => ({ ...lead, nome: e.nome }),
+      antes: async () => estado.acoes.get(e.id)?.leadId ?? salvarNoCrm(e, lead, { silencioso: true }),
+    });
+    b.addEventListener('click', () => comTrava(b, iniciar));
+    return b;
   }
 
   /** Os pedaços de uma empresa (status, contato e botões), usados tanto no cartão quanto na linha da lista. */
@@ -555,6 +576,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
         acoes.append(ver);
       }
     }
+    if (ligacao && (lead.telefone || lead.whatsapp)) acoes.append(botaoLigar(e, lead));
     if (podeAcessar(eu, 'crm')) {
       if (feito.leadId) {
         const ver = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Ver no CRM' });

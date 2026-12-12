@@ -9,6 +9,7 @@ import { formNovaEtiqueta } from './crm-etiquetas.js';
 import { painelVendas } from './crm-vendas.js';
 import { el } from './dom.js';
 import { painelRetornos } from './crm-retornos.js';
+import { motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
 import { abas, avisar, chipEtiqueta, comTrava, confirmar, dataHora, formatarZap, textoDoErro } from './ui.js';
 
 const GOOGLE = { on: 'Ativo no Google', off: 'Não encontrado no Google', desconhecido: 'Não verificado' };
@@ -260,6 +261,18 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
     if (lead.abordadoEm) info.push(['Primeira mensagem enviada', dataHora(lead.abordadoEm)]);
 
     const acoes = el('div', { className: 'adm-linha' });
+    if (ctx.ligar) {
+      const ligar = el('button', { className: 'adm-btn adm-btn--laranja adm-btn--mini adm-btn--ligar', type: 'button', textContent: 'Ligar', 'data-rastro': 'Ligar para o cliente' });
+      const motivo = motivoSemLigacaoDoCliente(lead);
+      ligar.setAttribute('aria-disabled', motivo ? 'true' : 'false'); // clicável de propósito: sem telefone brasileiro, o clique explica
+      ligar.title = motivo ?? 'Ligar para este cliente pelo painel';
+      ligar.addEventListener('click', () => {
+        if (motivoSemLigacaoDoCliente(lead)) return ctx.ligar(lead); // só mostra o aviso; a janela continua aberta
+        d.close(); // o painel de ligação fica fora desta janela (que é modal): fecha antes de ligar
+        ctx.ligar(lead);
+      });
+      acoes.append(ligar);
+    }
     if (lead.whatsapp && podeAcessar(ctx.usuario, 'suporte')) {
       const conversa = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Abrir conversa no Suporte' });
       conversa.addEventListener('click', () => {

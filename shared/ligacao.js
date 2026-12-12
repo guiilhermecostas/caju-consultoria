@@ -20,6 +20,9 @@ export function numeroParaLigar(entrada) {
   return { e164: `+${d}`, digitos: d };
 }
 
+/** O primeiro telefone da lista (WhatsApp antes do fixo, na ordem recebida) que dá para ligar. Mesma regra no servidor e na tela. */
+export const telefoneParaLigar = (...telefones) => telefones.find((t) => t && numeroParaLigar(t)) ?? null;
+
 /** O que a pessoa registra depois da ligação. */
 export const RESULTADOS_LIGACAO = Object.freeze([
   { id: 'conversou', rotulo: 'Conversou' },

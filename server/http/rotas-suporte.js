@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
-import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
+import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaLigar, validar } from '../lib/validacao.js';
 import { chaveZap } from '../../shared/zap.js';
 import { MIN, exigirGestor, limitar } from './middleware.js';
 
@@ -37,12 +37,6 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, limites }) {
     const c = whatsapp.conversa(conversa);
     if (!c.numero) throw new ErroHttp(422, 'NUMERO_INVALIDO', 'Esta conversa não mostra o telefone do contato, então não dá para ligar por aqui.');
     res.status(201).json(await ligacoes.preparar(req.admin, { numero: c.numero, nome: c.nome ?? '' }));
-  });
-  r.post('/ligacoes/:id/resultado', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
-    res.json(await ligacoes.registrarResultado(req.admin, validar(esquemaId, req.params.id), validar(esquemaResultadoLigacao, req.body)));
-  });
-  r.get('/ligacoes/:id', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
-    res.json(await ligacoes.obter(req.admin, validar(esquemaId, req.params.id)));
   });
   r.get('/ligacoes', async (req, res) => {
     const { conversa } = validar(esquemaFiltroLigacoes, { conversa: req.query.conversa });

@@ -61,6 +61,7 @@ export function rotasCrm({ crm, limites }) {
   r.post('/parcelas/:id/pagamento', async (req, res) => res.json(await crm.marcarParcela(req.admin, id(req), validar(esquemaPagarParcela, req.body))));
 
   // retornos: ligar de novo ao cliente no dia e horário combinados
+  r.get('/retornos/devidos', async (req, res) => res.json(await crm.retornosDevidos(req.admin)));
   r.get('/retornos', async (req, res) => res.json(await crm.retornos(req.admin, validar(esquemaFiltroRetornos, req.query))));
   r.post('/leads/:id/retornos', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.marcarRetorno(req.admin, id(req), validar(esquemaRetornoNovo, req.body))));
   r.patch('/retornos/:id', async (req, res) => res.json(await crm.editarRetorno(req.admin, id(req), validar(esquemaRetornoEditar, req.body))));

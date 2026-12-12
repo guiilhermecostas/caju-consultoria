@@ -6,7 +6,7 @@
 //  3. no fim a Twilio avisa `/api/twilio/fim` com a duração e o resultado; o servidor anota no CRM do cliente.
 // Não há gravação de áudio. A pessoa registra depois como foi (`registrarResultado`).
 import { podeGerirEquipe } from '../../shared/acesso.js';
-import { LIMITES_LIGACAO, STATUS_DA_TWILIO, STATUS_LIGACAO, formatarDuracao, formatarTelefone, numeroParaLigar, rotuloResultado } from '../../shared/ligacao.js';
+import { LIMITES_LIGACAO, STATUS_DA_TWILIO, STATUS_LIGACAO, formatarDuracao, formatarTelefone, numeroParaLigar, rotuloResultado, telefoneParaLigar } from '../../shared/ligacao.js';
 import { ErroHttp } from '../lib/erros.js';
 import { hojeSP, localParaUtc } from '../lib/tempo.js';
 import { criarTokenVoz, identidadeDe, twimlDiscar, twimlEncerrar, twimlVazio } from '../lib/twilio.js';
@@ -31,18 +31,30 @@ export function criarServicoLigacoes({ repo, crm, config, relogio = () => new Da
   const indisponivel = () => new ErroHttp(503, 'LIGACAO_INDISPONIVEL', 'As ligações ainda não foram ativadas neste sistema. Falta cadastrar a conta da Twilio no servidor.');
 
   /** Passo 1: autoriza e registra a ligação. `nome` é só o rótulo mostrado (a conversa do WhatsApp ou o cliente do CRM). */
-  async function preparar(ator, { numero, nome = '' }) {
+  async function preparar(ator, { numero, nome = '', leadId = null }) {
     if (!tw) throw indisponivel();
     const alvo = numeroParaLigar(numero);
     if (!alvo) throw new ErroHttp(422, 'NUMERO_INVALIDO', 'Este contato não tem um telefone brasileiro que dê para ligar.');
     const agora = relogio();
     const inicioDoDia = localParaUtc(hojeSP(agora), '00:00');
     if ((await repo.contarLigacoesDesde(inicioDoDia.toISOString())) >= tw.porDia) throw new ErroHttp(429, 'LIMITE_LIGACOES', `Limite de ${tw.porDia} ligações por dia atingido. Amanhã libera de novo.`);
-    const lead = await crm.leadPorTelefone(alvo.digitos);
+    const lead = leadId ? { id: leadId, nome } : await crm.leadPorTelefone(alvo.digitos);
     const rotulo = String(lead?.nome || nome || '').slice(0, 200);
     const l = await repo.criarLigacao({ leadId: lead?.id ?? null, numero: alvo.e164, nome: rotulo, membroEmail: ator.email, membroNome: String(ator.nome ?? '').slice(0, 200) });
     const token = criarTokenVoz(tw, { identidade: identidadeDe(ator.email), agora, validadeSeg: LIMITES_LIGACAO.validadeTokenSeg });
     return { ligacao: ligacaoApi(l), token, expiraEm: new Date(agora.getTime() + LIMITES_LIGACAO.validadeTokenSeg * 1000).toISOString() };
+  }
+
+  /**
+   * Ligar para um cliente do CRM (cartão do CRM, retornos, SDR depois de salvar). O servidor escolhe o telefone do CADASTRO
+   * (WhatsApp primeiro, depois o fixo): o primeiro que for brasileiro e der para discar. O navegador só diz qual cliente.
+   */
+  async function prepararParaLead(ator, leadId) {
+    const c = await crm.contatoDoLead(leadId);
+    if (!c) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Cliente não encontrado.');
+    const numero = telefoneParaLigar(...c.telefones);
+    if (!numero) throw new ErroHttp(422, 'NUMERO_INVALIDO', c.telefones.length ? 'Os telefones deste cliente não são números brasileiros que dê para ligar.' : 'Este cliente não tem telefone cadastrado.');
+    return preparar(ator, { numero, nome: c.nome, leadId: c.id });
   }
 
   /**
@@ -114,5 +126,5 @@ export function criarServicoLigacoes({ repo, crm, config, relogio = () => new Da
     return (await repo.listarLigacoes({ numero: alvo.e164, limite: 8 })).map(ligacaoApi);
   }
 
-  return { configurado: !!tw, preparar, aoDiscar, aoTerminar, registrarResultado, obter, recentes };
+  return { configurado: !!tw, preparar, prepararParaLead, aoDiscar, aoTerminar, registrarResultado, obter, recentes };
 }

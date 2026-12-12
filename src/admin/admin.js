@@ -14,6 +14,7 @@ import { criarMetas } from './metas.js';
 import { criarLigacao } from './ligacao.js';
 import { criarFaixaMetas } from './metas-faixa.js';
 import { criarRastro } from './rastro.js';
+import { criarAvisoRetornos } from './retornos-aviso.js';
 import { criarSdr } from './sdr.js';
 import { criarSuporte } from './suporte.js';
 
@@ -140,11 +141,12 @@ const encaixe = criarEncaixe({
 
 let secao = 'reunioes';
 let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servidor; o navegador só usa para esconder o que não é da pessoa (o servidor recusa de qualquer jeito)
-const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a) });
+const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte, CRM e SDR); sobrevive à troca de aba
+const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a), ligacao });
 let areas = {}; // crm, suporte, metas, equipe, atividade: criadas a cada login (dependem de quem entrou)
 let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
+let avisoRetornos = null; // aviso fixo "hora de ligar" (retornos do CRM), visível em todas as áreas para quem tem CRM
 const rastro = criarRastro({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')) }); // contador de atividade: só liga para quem não é o dono
-const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte → Ligar); sobrevive à troca de aba
 let confirmadas = []; // próximas + passadas confirmadas (alimenta calendário, "dia" e "hoje")
 let hojeChave = chaveDia(new Date());
 let mesVisto = { ano: Number(hojeChave.slice(0, 4)), mes: Number(hojeChave.slice(5, 7)) - 1 };
@@ -163,6 +165,7 @@ function pararAreas() {
   ligacao.encerrar(); // sair, sessão vencida ou outra pessoa entrando: a ligação em andamento é derrubada
   for (const a of Object.values(areas)) a.fechar?.();
   faixaMetas?.parar();
+  avisoRetornos?.parar();
 }
 
 function montarAreas() {
@@ -170,8 +173,9 @@ function montarAreas() {
   for (const id of ['crm', 'suporte', 'metas', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
   const base = { usuario, aoSessaoExpirar: expirou };
   faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
+  avisoRetornos = criarAvisoRetornos({ ...base, ligacao, raiz: $('[data-aviso-retornos]'), irPara: (...a) => trocarSecao(...a) });
   areas = {
-    crm: criarCrm({ ...base, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
+    crm: criarCrm({ ...base, ligacao, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
     suporte: criarSuporte({ ...base, ligacao, raiz: $('[data-conteudo=suporte]') }),
     metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),
     equipe: criarEquipe({ ...base, raiz: $('[data-conteudo=equipe]') }),
@@ -192,6 +196,7 @@ async function abrirPainel() {
   mostrar('painel');
   if (medido) rastro.iniciar();
   faixaMetas.iniciar();
+  avisoRetornos.iniciar();
   trocarSecao(secaoDoHash());
   if (liberada('reunioes')) await carregarTudo();
 }

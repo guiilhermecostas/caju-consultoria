@@ -7,8 +7,8 @@ import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
 
 const iso = (d) => new Date(d).toISOString();
 // Colunas que o servidor pode gravar num retorno (lista fechada, igual à do repositório em memória).
-const COLUNAS_RETORNO = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por'];
-const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? iso(r.feito_em) : null, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) });
+const COLUNAS_RETORNO = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por', 'avisado_em'];
+const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? iso(r.feito_em) : null, avisado_em: r.avisado_em ? iso(r.avisado_em) : null, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) });
 // Colunas que o servidor pode gravar numa ligação (lista fechada).
 const COLUNAS_LIGACAO = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
 const ligacao = (r) => (r ? { ...r, duracao_s: Number(r.duracao_s), criado_em: iso(r.criado_em), iniciada_em: r.iniciada_em ? iso(r.iniciada_em) : null, encerrada_em: r.encerrada_em ? iso(r.encerrada_em) : null } : null);
@@ -552,9 +552,14 @@ export function criarRepoPostgres(db) {
       return r ? retorno(r) : null;
     },
 
-    async listarRetornos({ feito = false, leadId = null, limite = 500 } = {}) {
+    async listarRetornos({ feito = false, leadId = null, limite = 500, responsavel = null, ate = null, desde = null, semAviso = false } = {}) {
       const ordem = feito ? 'feito_em desc' : 'quando asc';
-      const r = await q('listarRetornos', `select * from public.caju_crm_retornos where (feito_em is not null) = $1 and ($2::uuid is null or lead_id = $2) order by ${ordem} limit $3`, [feito, leadId, Math.min(limite, 2000)]);
+      const ouNulo = (d) => (d ? iso(d) : null);
+      const r = await q(
+        'listarRetornos',
+        `select * from public.caju_crm_retornos where (feito_em is not null) = $1 and ($2::uuid is null or lead_id = $2) and ($4::text is null or responsavel_email = $4) and ($5::timestamptz is null or quando <= $5) and ($6::timestamptz is null or quando >= $6) and (not $7 or avisado_em is null) order by ${ordem} limit $3`,
+        [feito, leadId, Math.min(limite, 2000), responsavel, ouNulo(ate), ouNulo(desde), semAviso],
+      );
       return r.rows.map(retorno);
     },
 
@@ -566,8 +571,14 @@ export function criarRepoPostgres(db) {
       const chaves = COLUNAS_RETORNO.filter((c) => c in campos);
       if (!chaves.length) return this.obterRetorno(id);
       const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
-      const r = await q('atualizarRetorno', `update public.caju_crm_retornos set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => (c === 'quando' || c === 'feito_em') && campos[c] ? new Date(campos[c]).toISOString() : campos[c])]);
+      const r = await q('atualizarRetorno', `update public.caju_crm_retornos set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => (c === 'quando' || c === 'feito_em' || c === 'avisado_em') && campos[c] ? new Date(campos[c]).toISOString() : campos[c])]);
       return r.rows[0] ? retorno(r.rows[0]) : null;
+    },
+
+    /** Marca "avisado" UMA vez só (atômico no banco): devolve o retorno se esta chamada reservou o aviso; null se já foi avisado, concluído ou sumiu. */
+    async reservarAvisoRetorno(id, em) {
+      const r = (await q('reservarAvisoRetorno', 'update public.caju_crm_retornos set avisado_em = $2 where id = $1 and avisado_em is null and feito_em is null returning *', [id, new Date(em).toISOString()])).rows[0];
+      return r ? retorno(r) : null;
     },
 
     async removerRetorno(id) {

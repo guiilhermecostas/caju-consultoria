@@ -22,6 +22,7 @@ import { criarServicoReuniao } from './services/reuniao.js';
 import { criarServicoSdr } from './services/sdr.js';
 import { criarServicoWhatsapp } from './services/whatsapp.js';
 import { criarServicoLembretes } from './services/lembretes.js';
+import { criarServicoAvisoRetornos } from './services/retornos-aviso.js';
 import { criarServicoLigacoes } from './services/ligacoes.js';
 import { criarServicoMetas } from './services/metas.js';
 
@@ -43,6 +44,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, config, relogio, log });
   const ligacoes = criarServicoLigacoes({ repo, crm, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
+  const avisoRetornos = criarServicoAvisoRetornos({ repo, equipe, mailer, config, relogio, log });
 
   const app = express();
   app.disable('x-powered-by');
@@ -133,6 +135,6 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, whatsapp, lembretes };
+  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos };
   return app;
 }

@@ -8,6 +8,7 @@ import { rotuloEtapa } from '../../shared/crm.js';
 import { LIMITES_RETORNO, atalhosRetorno, partesSP, rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
 import { chamar } from '../lib/http.js';
 import { el } from './dom.js';
+import { motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
 import { avisar, comTrava, confirmar, formatarZap, textoDoErro } from './ui.js';
 import './crm-retornos.css';
 
@@ -147,8 +148,22 @@ function itemRetorno(r, { ctx, aoMudar, abrirCliente = null }) {
     }));
     return b;
   };
-  const ligar = r.cliente ? linkDeLigacao(r.cliente) : null;
-  if (ligar && !r.feitoEm) acoes.append(el('a', { className: 'adm-btn adm-btn--mini adm-btn--fantasma', href: ligar, textContent: 'Ligar', 'data-rastro': 'Ligar para o cliente' }));
+  if (r.cliente && !r.feitoEm) {
+    if (ctx.ligar) {
+      // Liga pelo painel (a Twilio): só funciona na lista geral, onde o cartão do cliente não está aberto numa janela modal.
+      if (abrirCliente) {
+        const b = el('button', { className: 'adm-btn adm-btn--mini adm-btn--laranja adm-btn--ligar', type: 'button', textContent: 'Ligar', 'data-rastro': 'Ligar para o cliente' });
+        const motivo = motivoSemLigacaoDoCliente(r.cliente);
+        b.setAttribute('aria-disabled', motivo ? 'true' : 'false');
+        b.title = motivo ?? 'Ligar para este cliente pelo painel';
+        b.addEventListener('click', () => ctx.ligar(r.cliente));
+        acoes.append(b);
+      }
+    } else {
+      const ligar = linkDeLigacao(r.cliente);
+      if (ligar) acoes.append(el('a', { className: 'adm-btn adm-btn--mini adm-btn--fantasma', href: ligar, textContent: 'Ligar', 'data-rastro': 'Ligar para o cliente' }));
+    }
+  }
   if (r.feitoEm) {
     acoes.append(botao('Reabrir', 'adm-btn--fantasma', 'Reabrir retorno', async () => aoMudar((await chamar(`/admin/crm/retornos/${encodeURIComponent(r.id)}/concluir`, { metodo: 'POST', corpo: { feito: false } })).retorno)));
   } else {

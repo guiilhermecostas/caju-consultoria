@@ -3,6 +3,8 @@
 import { AGENDA } from './opcoes.js';
 
 export const LIMITES_RETORNO = Object.freeze({ nota: 300, pendentesPorLead: 20, pendentes: 2000, diasAFrente: 366, feitosMostrados: 50 });
+/** Aviso automático: sai 5 min ANTES do horário (dá tempo de abrir o cliente) e nunca depois de 30 min de atraso (aviso velho só atrapalha). */
+export const AVISO_RETORNO = Object.freeze({ antesMin: 5, atrasoMaxMin: 30 });
 export const SITUACOES_RETORNO = Object.freeze(['atrasado', 'hoje', 'proximo', 'feito']);
 
 const formato = new Intl.DateTimeFormat('en-CA', { timeZone: AGENDA.fuso, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });

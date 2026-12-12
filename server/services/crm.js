@@ -6,7 +6,7 @@
 //  · retornos (ligar de novo ao cliente no dia e horário combinados): qualquer pessoa com acesso ao CRM marca, reagenda, conclui ou cancela.
 import { podeAcessar, podeGerirEquipe } from '../../shared/acesso.js';
 import { ETAPA_INICIAL, LIMITES_ETIQUETAS, chaveLead, rotuloEtapa } from '../../shared/crm.js';
-import { LIMITES_RETORNO, rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
+import { AVISO_RETORNO, LIMITES_RETORNO, rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
 import { LIMITES_VENDA, formatarReais, resumirVendas } from '../../shared/vendas.js';
 import { LIMITE_ARQUIVOS_POR_LEAD, LIMITE_TOTAL_POR_LEAD, inspecionarArquivo } from '../lib/anexos.js';
 import { ErroHttp } from '../lib/erros.js';
@@ -116,6 +116,12 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     if (!chave) return null;
     const achado = (await repo.listarLeads()).find((l) => chaveZap(l.whatsapp) === chave || chaveZap(l.telefone) === chave);
     return achado ? { id: achado.id, nome: achado.nome } : null;
+  }
+
+  /** Nome e telefones do cliente (WhatsApp primeiro, depois o fixo), para ligar. Cliente que não existe: null. */
+  async function contatoDoLead(id) {
+    const l = await repo.obterLead(id);
+    return l ? { id: l.id, nome: l.nome, telefones: [l.whatsapp, l.telefone].filter(Boolean) } : null;
   }
 
   /** Anotação no histórico do cliente feita por outro serviço (ligações). Cliente que sumiu: não faz nada. */
@@ -512,6 +518,7 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     if (d.data !== undefined) mudar.quando = instanteDoRetorno(d.data, d.hora);
     if (d.nota !== undefined) mudar.nota = d.nota;
     if (d.responsavel !== undefined) mudar.responsavel_email = d.responsavel;
+    if ((mudar.quando && mudar.quando !== atual.quando) || (mudar.responsavel_email && mudar.responsavel_email !== atual.responsavel_email)) mudar.avisado_em = null; // novo horário ou nova pessoa: o aviso automático vale de novo
     const r = await repo.atualizarRetorno(id, mudar);
     if (!r) throw naoEncontrado('Retorno');
     const nomes = await nomesDaEquipe();
@@ -551,6 +558,18 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     return { agora, retornos: lista.filter((r) => porId.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: porId.get(r.lead_id) })) };
   }
 
+  /**
+   * Retornos DESTA pessoa que já pedem ligação (faltam até 5 min ou já passou do horário). O painel consulta a cada minuto para
+   * mostrar o aviso na tela, em qualquer aba. Só os dela: o que é de outra pessoa não aparece.
+   */
+  async function retornosDevidos(ator) {
+    const agora = agoraIso();
+    const ate = new Date(relogio().getTime() + AVISO_RETORNO.antesMin * 60_000);
+    const [lista, nomes] = await Promise.all([repo.listarRetornos({ feito: false, responsavel: ator.email, ate, limite: 20 }), nomesDaEquipe()]);
+    const leads = new Map((await Promise.all([...new Set(lista.map((r) => r.lead_id))].map((id) => repo.obterLead(id)))).filter(Boolean).map((l) => [l.id, l]));
+    return { agora, retornos: lista.filter((r) => leads.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: leads.get(r.lead_id) })) };
+  }
+
   /** Números acumulados para a visão geral (hoje e, depois, os relatórios com os sócios). */
   async function resumo() {
     const [leads, vendas] = await Promise.all([repo.listarLeads(), repo.listarVendasComParcelas()]);
@@ -563,10 +582,10 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
     painel, detalhe, moverLead,
     criarLead: apagaCacheZap(criarLead), editarLead: apagaCacheZap(editarLead), removerLead: apagaCacheZap(removerLead),
     etiquetas, criarEtiqueta, editarEtiqueta: apagaCacheZap(editarEtiqueta), removerEtiqueta: apagaCacheZap(removerEtiqueta), definirEtiquetas: apagaCacheZap(definirEtiquetas),
-    etiquetasPorWhatsapp, leadPorTelefone, anotarPara,
+    etiquetasPorWhatsapp, leadPorTelefone, contatoDoLead, anotarPara,
     comentar, removerComentario, anexar, baixar, removerArquivo,
     criarChecklist, renomearChecklist, removerChecklist, criarTarefa, editarTarefa, removerTarefa,
     registrarVenda, removerVenda, marcarParcela, resumo,
-    retornos, marcarRetorno, editarRetorno, concluirRetorno, removerRetorno,
+    retornos, retornosDevidos, marcarRetorno, editarRetorno, concluirRetorno, removerRetorno,
   };
 }

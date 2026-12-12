@@ -1,0 +1,12 @@
+/* Aviso fixo no topo de todas as áreas: chegou a hora de ligar para um cliente que pediu retorno. */
+.adm-aviso-ret { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; margin: 0 0 14px; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 16px; background: #ffe3d1; color: var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+.adm-aviso-ret[hidden] { display: none; }
+.adm-aviso-ret__texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 240px; }
+.adm-aviso-ret__titulo { font-size: 16px; overflow-wrap: anywhere; }
+.adm-aviso-ret__quando, .adm-aviso-ret__nota { font-size: 14px; overflow-wrap: anywhere; }
+.adm-aviso-ret__nota { color: #5b6577; }
+.adm-aviso-ret__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .adm-aviso-ret__acoes { width: 100%; }
+  .adm-aviso-ret__acoes .adm-btn { flex: 1 1 calc(50% - 8px); }
+}

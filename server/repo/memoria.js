@@ -9,7 +9,7 @@ import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
 const CAMPOS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
 // Colunas que o servidor pode gravar num lead (lista fechada: o Postgres usa a mesma, nunca nomes vindos do cliente).
 export const CAMPOS_META_EDITAVEIS = ['titulo', 'descricao', 'responsavel_email', 'responsavel_nome', 'tipo', 'alvo', 'nicho', 'regiao', 'inicio', 'prazo', 'progresso_manual', 'cancelada_em'];
-export const CAMPOS_RETORNO_EDITAVEIS = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por'];
+export const CAMPOS_RETORNO_EDITAVEIS = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por', 'avisado_em'];
 export const CAMPOS_LIGACAO_EDITAVEIS = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
 export const CAMPOS_LEAD_EDITAVEIS = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
 const CAMPOS_LEAD_NOVO = ['chave', 'origem', ...CAMPOS_LEAD_EDITAVEIS];
@@ -510,7 +510,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     async criarRetorno({ leadId, quando, nota, responsavel, criadoPor }) {
       if (!leads.has(leadId)) return null;
       const agoraIso = new Date(agora()).toISOString();
-      const linha = { id: randomUUID(), lead_id: leadId, quando: new Date(quando).toISOString(), nota, responsavel_email: responsavel, criado_por: criadoPor, feito_em: null, feito_por: null, criado_em: agoraIso, atualizado_em: agoraIso };
+      const linha = { id: randomUUID(), lead_id: leadId, quando: new Date(quando).toISOString(), nota, responsavel_email: responsavel, criado_por: criadoPor, feito_em: null, feito_por: null, avisado_em: null, criado_em: agoraIso, atualizado_em: agoraIso };
       retornos.set(linha.id, linha);
       return structuredClone(linha);
     },
@@ -521,8 +521,8 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     },
 
     /** `feito: false` → pendentes (mais próximos primeiro); `true` → concluídos (mais recentes primeiro). */
-    async listarRetornos({ feito = false, leadId = null, limite = 500 } = {}) {
-      const lista = [...retornos.values()].filter((r) => !!r.feito_em === feito && (!leadId || r.lead_id === leadId));
+    async listarRetornos({ feito = false, leadId = null, limite = 500, responsavel = null, ate = null, desde = null, semAviso = false } = {}) {
+      const lista = [...retornos.values()].filter((r) => !!r.feito_em === feito && (!leadId || r.lead_id === leadId) && (!responsavel || r.responsavel_email === responsavel) && (!ate || r.quando <= new Date(ate).toISOString()) && (!desde || r.quando >= new Date(desde).toISOString()) && (!semAviso || !r.avisado_em));
       lista.sort(feito ? (a, b) => b.feito_em.localeCompare(a.feito_em) : (a, b) => a.quando.localeCompare(b.quando));
       return structuredClone(lista.slice(0, limite));
     },
@@ -538,6 +538,14 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       if (novos.quando) novos.quando = new Date(novos.quando).toISOString();
       if (novos.feito_em) novos.feito_em = new Date(novos.feito_em).toISOString();
       Object.assign(r, novos, { atualizado_em: new Date(agora()).toISOString() });
+      return structuredClone(r);
+    },
+
+    /** Marca "avisado" UMA vez só (atômico): devolve o retorno se esta chamada reservou o aviso; null se já foi avisado, concluído ou sumiu. */
+    async reservarAvisoRetorno(id, em) {
+      const r = retornos.get(id);
+      if (!r || r.avisado_em || r.feito_em) return null;
+      r.avisado_em = new Date(em).toISOString();
       return structuredClone(r);
     },
 

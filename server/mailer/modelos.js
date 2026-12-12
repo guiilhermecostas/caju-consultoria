@@ -210,6 +210,30 @@ export function emailNovaMeta({ nome, designadoPor, meta, tipoRotulo, unidade, u
   return { assunto: `Nova meta para você: ${meta.titulo.slice(0, 80)}`, html, texto };
 }
 
+// ───────── hora de ligar (retorno do CRM) ─────────
+export function emailRetorno({ nome, cliente, quando, nota, telefone, url }) {
+  const horario = `${diaLongo(quando)}, às ${hora(quando)}`;
+  const html = moldura(
+    'Hora de ligar',
+    `<h1 style="margin:0 0 12px;font-size:22px;line-height:1.25;">${e(primeiroNome(nome))}, é hora de ligar para ${e(cliente)}</h1>
+     ${caixa(`<p style="margin:0 0 4px;font-size:20px;font-weight:700;">${e(horario)}</p>${telefone ? `<p style="margin:0;color:#5b6577;">${e(telefone)}</p>` : ''}`)}
+     ${nota ? `<p style="margin:0 0 4px;color:#5b6577;font-size:14px;">Observação do retorno:</p><p style="margin:0 0 16px;white-space:pre-wrap;">${e(nota)}</p>` : ''}
+     <p style="margin:0 0 16px;"><a href="${e(url)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px;">Abrir o painel</a></p>
+     <p style="margin:0;color:#5b6577;font-size:14px;">No painel, o botão Ligar do cliente já abre a chamada. Depois de ligar, marque “Já liguei” para o aviso sumir.</p>`,
+  );
+  const texto = [
+    `${primeiroNome(nome)}, é hora de ligar para ${cliente}.`,
+    '',
+    `Quando: ${horario}`,
+    ...(telefone ? [`Telefone: ${telefone}`] : []),
+    ...(nota ? ['', `Observação: ${nota}`] : []),
+    '',
+    `Abrir o painel: ${url}`,
+    'Depois de ligar, marque "Já liguei" no retorno.',
+  ].join('\n');
+  return { assunto: `Hora de ligar para ${cliente.slice(0, 80)} (${hora(quando)})`, html, texto };
+}
+
 /** Mensagem curta do WhatsApp (sem formatação especial; o nome vem do cliente, então só vai como texto). */
 export function mensagemLembreteWhatsapp(ag, cfg, tipo, restanteMin) {
   const mesmoDia = formatarSP(ag.inicio, { day: '2-digit', month: '2-digit' }) === formatarSP(cfg.agora ?? new Date(), { day: '2-digit', month: '2-digit' });

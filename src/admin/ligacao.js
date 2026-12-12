@@ -1,6 +1,6 @@
 // Ligar para o cliente pelo navegador (Twilio). O painel flutua sobre qualquer aba, então dá para consultar o CRM durante a ligação.
 // O SDK de voz é carregado só no primeiro clique em "Ligar" (não pesa no painel). O número NUNCA sai do navegador: ele só diz
-// qual conversa; o servidor escolhe o telefone, confere os limites e entrega um token curto. Nome e texto de terceiros: textContent.
+// qual conversa (Suporte) ou qual cliente do CRM; o servidor escolhe o telefone, confere os limites e entrega um token curto. Nome e texto de terceiros: textContent.
 import { DICA_STATUS_LIGACAO, RESULTADOS_LIGACAO, LIMITES_LIGACAO, formatarDuracao, formatarTelefone } from '../../shared/ligacao.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { el } from './dom.js';
@@ -112,7 +112,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       if (ctx !== minha || fase !== 'encerrada') return; // a pessoa já fechou ou começou outra
       let l;
       try {
-        l = (await chamar(`/admin/suporte/ligacoes/${encodeURIComponent(minha.ligacao.id)}`, { tempoMs: 10_000 })).ligacao;
+        l = (await chamar(`/admin/ligacoes/${encodeURIComponent(minha.ligacao.id)}`, { tempoMs: 10_000 })).ligacao;
       } catch {
         return; // sem conferência: fica a mensagem genérica, nada quebra
       }
@@ -137,7 +137,8 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     // com a chamada já de pé, o SDK também avisa "disconnect" e o fluxo normal de fim de ligação segue
   }
 
-  async function ligar({ conversa, nome, telefone, aoFim }) {
+  /** `origem` é `{ conversa }` (aba Suporte) ou `{ lead }` (cliente do CRM). `telefone` é só o que aparece na tela até o servidor responder. */
+  async function ligar({ conversa, lead, nome, telefone, aoFim }) {
     if (fase !== 'ociosa') {
       avisar('Já existe uma ligação em andamento. Termine ela antes de começar outra.', 'erro');
       ui?.raiz.focus();
@@ -161,9 +162,12 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       if (minha.cancelou) return;
       const sdk = await carregarSdk();
       if (minha.cancelou) return;
-      const r = await chamar('/admin/suporte/ligacoes', { metodo: 'POST', corpo: { conversa }, tempoMs: 20_000 });
+      const r = lead
+        ? await chamar('/admin/ligacoes/cliente', { metodo: 'POST', corpo: { lead }, tempoMs: 20_000 })
+        : await chamar('/admin/suporte/ligacoes', { metodo: 'POST', corpo: { conversa }, tempoMs: 20_000 });
       if (minha.cancelou) return;
       minha.ligacao = r.ligacao;
+      if (typeof r.ligacao.numero === 'string') ui.numero.textContent = formatarTelefone(r.ligacao.numero.replace(/\D/g, '')); // o telefone que o servidor escolheu
       const dispositivo = new sdk.Device(r.token, {
         logLevel: 'error',
         codecPreferences: ['opus', 'pcmu'],
@@ -223,7 +227,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     if (!resultado || !ctx?.ligacao) return;
     await comTrava(ui.salvar, async () => {
       try {
-        await chamar(`/admin/suporte/ligacoes/${encodeURIComponent(ctx.ligacao.id)}/resultado`, { metodo: 'POST', corpo: { resultado, nota: ui.nota.value.trim() } });
+        await chamar(`/admin/ligacoes/${encodeURIComponent(ctx.ligacao.id)}/resultado`, { metodo: 'POST', corpo: { resultado, nota: ui.nota.value.trim() } });
         avisar('Ligação registrada.');
         const aoFim = ctx.aoFim;
         sairSemLigar();

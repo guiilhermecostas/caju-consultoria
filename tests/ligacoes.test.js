@@ -218,8 +218,65 @@ describe('ligações: API', () => {
     await dono.post('/api/admin/equipe', { email: 'sdr@exemplo.com', nome: 'Sofia SDR', papel: 'membro', funcao: 'sdr', permissoes: ['sdr'] });
     const sdr = await entrarComo(s, 'sdr@exemplo.com');
     assert.equal((await preparar(sdr)).status, 403, 'sem acesso ao Suporte não liga');
-    assert.equal((await post(sdr, `/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 403);
     assert.equal((await sdr.get(`/api/admin/suporte/ligacoes?conversa=${CONVERSA}`)).status, 403);
+    // as rotas comuns (/api/admin/ligacoes) valem para Suporte, CRM e SDR; quem só tem Reuniões fica de fora
+    assert.equal((await sdr.post(`/api/admin/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 404, 'SDR passa pela porta (a ligação é que não existe)');
+    await dono.post('/api/admin/equipe', { email: 'reun@exemplo.com', nome: 'Rita Reuniões', papel: 'membro', funcao: 'atendente', permissoes: ['reunioes'] });
+    const reun = await entrarComo(s, 'reun@exemplo.com');
+    assert.equal((await reun.post(`/api/admin/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 403);
+    assert.equal((await reun.get(`/api/admin/ligacoes/${SEM_ID}`)).status, 403);
+    assert.equal((await reun.post('/api/admin/ligacoes/cliente', { lead: SEM_ID })).status, 403);
+    assert.equal((await cliente(s.url).post('/api/admin/ligacoes/cliente', { lead: SEM_ID })).status, 401);
+  });
+
+  test('ligar para um cliente do CRM: o servidor escolhe o telefone do cadastro; só CRM ou SDR; Suporte sozinho não', async () => {
+    const criar = async (corpo) => (await dono.post('/api/admin/crm/leads', corpo)).json.lead;
+    const comZap = await criar({ nome: 'Padaria Pão Quente', whatsapp: '5511955554444', telefone: '1133335555', instagram: '@paoquente' });
+    const soFixo = await criar({ nome: 'Oficina do Tião', telefone: '(11) 3344-5566', instagram: '@oficinatiao' });
+    const gringo = await criar({ nome: 'Gringo Co', whatsapp: '14155552671', instagram: '@gringo' });
+    const semNada = await criar({ nome: 'Sem Telefone Ltda', instagram: '@semtel' });
+    const ligarLead = (c, lead) => c.post('/api/admin/ligacoes/cliente', { lead });
+
+    const r = await ligarLead(dono, comZap.id);
+    assert.equal(r.status, 201);
+    assert.equal(r.json.ligacao.numero, '+5511955554444', 'WhatsApp primeiro');
+    assert.equal(r.json.ligacao.nome, 'Padaria Pão Quente');
+    assert.ok(r.json.token.split('.').length === 3);
+    assert.equal((await s.repo.obterLigacao(r.json.ligacao.id)).lead_id, comZap.id, 'fica ligada ao cliente informado, mesmo que outro tenha o mesmo número');
+    assert.equal((await ligarLead(dono, soFixo.id)).json.ligacao.numero, '+551133445566', 'sem WhatsApp, usa o fixo');
+    const estrangeiro = await ligarLead(dono, gringo.id);
+    assert.equal(estrangeiro.status, 422);
+    assert.match(estrangeiro.json.mensagem, /não são números brasileiros/);
+    const vazio = await ligarLead(dono, semNada.id);
+    assert.equal(vazio.status, 422);
+    assert.match(vazio.json.mensagem, /não tem telefone/);
+    assert.equal((await ligarLead(dono, SEM_ID)).status, 404);
+    assert.equal((await ligarLead(dono, 'x')).status, 422);
+    assert.equal((await dono.post('/api/admin/ligacoes/cliente', { lead: comZap.id, numero: '+5511000000000' })).status, 422, 'o número nunca vem do navegador');
+    assert.equal((await dono.post('/api/admin/ligacoes/cliente', {})).status, 422);
+
+    // o fluxo completo: discar pelo aviso da Twilio vai para o número gravado e o fim anota no cliente certo
+    const { id } = r.json.ligacao;
+    const v = await voz(id, deQuem(ADMIN), { CallSid: CALL_SID(901) });
+    assert.match(v.texto, /\+5511955554444/);
+    await fim(id, { CallSid: CALL_SID(901), DialCallStatus: 'completed', DialCallDuration: '42' });
+    assert.ok((await historico(comZap.id)).some((t) => /Ligou pelo painel para \(11\) 95555-4444: atendida \(0:42\)/.test(t)));
+
+    // quem tem só CRM, só SDR liga; só Suporte (ou Reuniões) não
+    await dono.post('/api/admin/equipe', { email: 'crm@exemplo.com', nome: 'Caio CRM', papel: 'membro', funcao: 'closer', permissoes: ['crm'] });
+    await dono.post('/api/admin/equipe', { email: 'so-sdr@exemplo.com', nome: 'Sara SDR', papel: 'membro', funcao: 'sdr', permissoes: ['sdr'] });
+    await dono.post('/api/admin/equipe', { email: 'so-sup@exemplo.com', nome: 'Sueli Suporte', papel: 'membro', funcao: 'atendente', permissoes: ['suporte'] });
+    const caio = await entrarComo(s, 'crm@exemplo.com');
+    const sara = await entrarComo(s, 'so-sdr@exemplo.com');
+    const sueli = await entrarComo(s, 'so-sup@exemplo.com');
+    const feita = await ligarLead(caio, comZap.id);
+    assert.equal(feita.status, 201);
+    assert.equal(feita.json.ligacao.por, 'Caio CRM');
+    assert.equal((await ligarLead(sara, comZap.id)).status, 201);
+    assert.equal((await ligarLead(sueli, comZap.id)).status, 403, 'Suporte liga por conversa, não por cliente do CRM');
+    // cada pessoa vê/registra só a própria ligação
+    assert.equal((await sara.get(`/api/admin/ligacoes/${feita.json.ligacao.id}`)).status, 403);
+    assert.equal((await caio.get(`/api/admin/ligacoes/${feita.json.ligacao.id}`)).status, 200);
   });
 
   test('preparar: o servidor decide o número a partir da conversa e devolve um token de voz só para esta pessoa', async () => {
@@ -347,10 +404,10 @@ describe('ligações: API', () => {
   });
 
   test('resultado: quem ligou registra, entra no histórico do cliente; outra pessoa sem acesso total não; "não conectou" não vale', async () => {
-    const lead = (await s.repo.listarLeads())[0];
+    const lead = (await s.repo.listarLeads()).find((l) => l.whatsapp === '5511988887777');
     const { id, callSid } = await discar();
     await fim(id, { CallSid: callSid, DialCallStatus: 'completed', DialCallDuration: '60' });
-    const r = await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'ligar-depois', nota: '  Pediu retorno na   quinta\n\n\n\nà tarde  ' });
+    const r = await dono.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'ligar-depois', nota: '  Pediu retorno na   quinta\n\n\n\nà tarde  ' });
     assert.equal(r.status, 200);
     assert.deepEqual([r.json.ligacao.resultado, r.json.ligacao.nota], ['ligar-depois', 'Pediu retorno na   quinta\n\nà tarde'], 'mesma limpeza das outras notas do painel');
     assert.ok((await historico(lead.id)).some((t) => /Resultado da ligação para \(11\) 98888-7777: pediu para ligar depois — Pediu retorno na quinta à tarde$/.test(t)));
@@ -359,43 +416,43 @@ describe('ligações: API', () => {
     await dono.post('/api/admin/equipe', { email: 'gil@exemplo.com', nome: 'Gil Gestor', papel: 'admin', funcao: 'gestao' });
     const ana = await entrarComo(s, 'ana@exemplo.com');
     const gil = await entrarComo(s, 'gil@exemplo.com');
-    assert.equal((await post(ana, `/ligacoes/${id}/resultado`, { resultado: 'conversou' })).status, 403, 'ligação de outra pessoa');
-    assert.equal((await post(gil, `/ligacoes/${id}/resultado`, { resultado: 'conversou' })).status, 200, 'acesso total corrige');
+    assert.equal((await ana.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'conversou' })).status, 403, 'ligação de outra pessoa');
+    assert.equal((await gil.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'conversou' })).status, 200, 'acesso total corrige');
     const dela = (await preparar(ana)).json.ligacao.id;
-    assert.equal((await post(ana, `/ligacoes/${dela}/resultado`, { resultado: 'conversou' })).status, 409, 'ela nem chegou a ligar');
+    assert.equal((await ana.post(`/api/admin/ligacoes/${dela}/resultado`, { resultado: 'conversou' })).status, 409, 'ela nem chegou a ligar');
     const feita = await discar(ana, 'ana@exemplo.com');
-    assert.equal((await post(ana, `/ligacoes/${feita.id}/resultado`, { resultado: 'caixa-postal' })).status, 200);
+    assert.equal((await ana.post(`/api/admin/ligacoes/${feita.id}/resultado`, { resultado: 'caixa-postal' })).status, 200);
   });
 
   test('resultado: valida id, resultado, nota e campos extras', async () => {
     const { id } = await discar();
-    assert.equal((await post(dono, `/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 404);
-    assert.equal((await post(dono, '/ligacoes/x/resultado', { resultado: 'conversou' })).status, 422);
-    assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'vendeu-tudo' })).status, 422);
-    assert.equal((await post(dono, `/ligacoes/${id}/resultado`, {})).status, 422);
-    assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: 'x'.repeat(301) })).status, 422);
-    assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'conversou', status: 'atendida', duracao_s: 9999 })).status, 422, 'status e duração não são editáveis pelo navegador');
-    assert.equal((await post(dono, `/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: '<img src=x onerror=alert(1)>' })).json.ligacao.nota, '<img src=x onerror=alert(1)>', 'texto é guardado como texto; a tela usa textContent');
+    assert.equal((await dono.post(`/api/admin/ligacoes/${SEM_ID}/resultado`, { resultado: 'conversou' })).status, 404);
+    assert.equal((await dono.post('/api/admin/ligacoes/x/resultado', { resultado: 'conversou' })).status, 422);
+    assert.equal((await dono.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'vendeu-tudo' })).status, 422);
+    assert.equal((await dono.post(`/api/admin/ligacoes/${id}/resultado`, {})).status, 422);
+    assert.equal((await dono.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: 'x'.repeat(301) })).status, 422);
+    assert.equal((await dono.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'conversou', status: 'atendida', duracao_s: 9999 })).status, 422, 'status e duração não são editáveis pelo navegador');
+    assert.equal((await dono.post(`/api/admin/ligacoes/${id}/resultado`, { resultado: 'conversou', nota: '<img src=x onerror=alert(1)>' })).json.ligacao.nota, '<img src=x onerror=alert(1)>', 'texto é guardado como texto; a tela usa textContent');
   });
 
   test('consultar uma ligação (o painel confere o desfecho): só quem ligou ou acesso total; id torto e desconhecido são recusados', async () => {
     const { id, callSid } = await discar();
-    let r = await dono.get(`/api/admin/suporte/ligacoes/${id}`);
+    let r = await dono.get(`/api/admin/ligacoes/${id}`);
     assert.equal(r.status, 200);
     assert.equal(r.json.ligacao.status, 'chamando', 'o aviso de fim ainda não chegou');
     await fim(id, { CallSid: callSid, DialCallStatus: 'failed', DialCallDuration: '0' });
-    r = await dono.get(`/api/admin/suporte/ligacoes/${id}`);
+    r = await dono.get(`/api/admin/ligacoes/${id}`);
     assert.deepEqual([r.json.ligacao.status, r.json.ligacao.duracaoSeg], ['falhou', 0], 'trial com número não verificado: a Twilio devolve "failed"');
     assert.ok(!JSON.stringify(r.json).includes('call_sid') && !JSON.stringify(r.json).includes(callSid) && !('membro_email' in r.json.ligacao), 'sem dados internos');
-    assert.equal((await dono.get(`/api/admin/suporte/ligacoes/${SEM_ID}`)).status, 404);
-    assert.equal((await dono.get('/api/admin/suporte/ligacoes/nao-e-uuid')).status, 422);
-    assert.equal((await cliente(s.url).get(`/api/admin/suporte/ligacoes/${id}`)).status, 401);
+    assert.equal((await dono.get(`/api/admin/ligacoes/${SEM_ID}`)).status, 404);
+    assert.equal((await dono.get('/api/admin/ligacoes/nao-e-uuid')).status, 422);
+    assert.equal((await cliente(s.url).get(`/api/admin/ligacoes/${id}`)).status, 401);
     await dono.post('/api/admin/equipe', { email: 'bia@exemplo.com', nome: 'Bia Atendente', papel: 'membro', funcao: 'atendente', permissoes: ['suporte'] });
     await dono.post('/api/admin/equipe', { email: 'gui@exemplo.com', nome: 'Gui Gestor', papel: 'admin', funcao: 'gestao' });
     const bia = await entrarComo(s, 'bia@exemplo.com');
     const gui = await entrarComo(s, 'gui@exemplo.com');
-    assert.equal((await bia.get(`/api/admin/suporte/ligacoes/${id}`)).status, 403, 'ligação de outra pessoa');
-    assert.equal((await gui.get(`/api/admin/suporte/ligacoes/${id}`)).status, 200, 'acesso total vê');
+    assert.equal((await bia.get(`/api/admin/ligacoes/${id}`)).status, 403, 'ligação de outra pessoa');
+    assert.equal((await gui.get(`/api/admin/ligacoes/${id}`)).status, 200, 'acesso total vê');
   });
 
   test('ligações recentes da conversa: mais novas primeiro, sem dados internos', async () => {

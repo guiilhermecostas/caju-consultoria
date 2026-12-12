@@ -57,6 +57,13 @@ export const exigir = (secao) =>
     next();
   };
 
+/** Vale para quem tem acesso a PELO MENOS UMA das áreas (recursos usados por mais de uma aba, como as ligações). */
+export const exigirUma = (...secoes) =>
+  function exigirUmaMw(req, res, next) {
+    if (!secoes.some((s) => podeAcessar(req.admin, s))) return next(new ErroHttp(403, 'SEM_PERMISSAO', 'Você não tem acesso a esta área.'));
+    next();
+  };
+
 /** Só dono e quem tem acesso total (gerenciar equipe, conectar/desconectar o WhatsApp). */
 /** Só o administrador principal (dono): usado no que mede outras pessoas. */
 export function exigirDono(req, res, next) {

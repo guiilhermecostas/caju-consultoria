@@ -8,6 +8,7 @@ import { rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
 import { formatarReais } from '../../shared/vendas.js';
 import { chamar } from '../lib/http.js';
 import { abrirDetalhe, formatarZap } from './crm-detalhe.js';
+import { ligarParaCliente } from './ligacao-cliente.js';
 import { criarVisaoRetornos } from './crm-retornos.js';
 import { abrirGerenciador } from './crm-etiquetas.js';
 import { el } from './dom.js';
@@ -39,7 +40,7 @@ const ICONES = {
   retorno: 'M12 7v5l3.5 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
 };
 
-export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
+export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = null }) {
   const gestor = podeGerirEquipe(usuario);
   let montado = false;
   let aberto = false;
@@ -76,6 +77,8 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara }) {
     },
     irPara,
     aoFechar: () => carregar({ silencioso: true }),
+    /** Botão "Ligar" do cliente (nulo se a tela não tiver o painel de ligação). O painel flutuante fica fora de janelas modais: quem chama fecha a sua antes. */
+    ligar: ligacao ? (cliente) => ligarParaCliente({ ligacao, cliente: () => cliente, aoFim: () => carregar({ silencioso: true }) })() : null,
   };
 
   const nomeDe = (email) => estado.pessoas.find((p) => p.email === email)?.nome ?? String(email ?? '').split('@')[0];

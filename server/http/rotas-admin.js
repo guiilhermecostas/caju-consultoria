@@ -6,6 +6,7 @@ import { HORA, MIN, NOME_COOKIE, exigir, limitar } from './middleware.js';
 import { rotasAtividade } from './rotas-atividade.js';
 import { rotasCrm } from './rotas-crm.js';
 import { rotasEquipe } from './rotas-equipe.js';
+import { rotasLigacoes } from './rotas-ligacoes.js';
 import { rotasSdr } from './rotas-sdr.js';
 import { rotasSuporte } from './rotas-suporte.js';
 import { rotasMetas } from './rotas-metas.js';
@@ -44,6 +45,7 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
   r.use('/sdr', exigir('sdr'), rotasSdr({ sdr, abordagem, crm, limites }));
   r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, limites }));
   r.use('/crm', exigir('crm'), rotasCrm({ crm, limites }));
+  r.use('/ligacoes', rotasLigacoes({ ligacoes, limites })); // serve Suporte, CRM e SDR: a regra de cada uma está dentro
   r.use('/equipe', rotasEquipe({ equipe }));
   r.use('/atividade', rotasAtividade({ atividade, limites }));
   r.use('/metas', rotasMetas({ metas, limites })); // sem permissão de área: toda pessoa logada tem as suas metas

@@ -358,6 +358,7 @@ export const esquemaDiaAtividade = z.strictObject({ email, dia: dataConsulta });
 
 // ───────── ligações pelo painel (Twilio): o número vem da conversa no servidor, nunca do navegador ─────────
 export const esquemaLigar = z.strictObject({ conversa: esquemaChatId });
+export const esquemaLigarLead = z.strictObject({ lead: esquemaId });
 export const esquemaResultadoLigacao = z.strictObject({
   resultado: z.enum(IDS_RESULTADOS, { error: 'Escolha como foi a ligação.' }),
   nota: z.string({ error: 'Texto inválido.' }).transform((s) => limpar(s, true)).pipe(z.string().max(LIMITES_LIGACAO.nota, { error: `Use até ${LIMITES_LIGACAO.nota} letras.` })).optional(),
