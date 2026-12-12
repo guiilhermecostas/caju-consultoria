@@ -51,7 +51,7 @@ export const IDS_STATUS_LIGACAO = Object.freeze(Object.keys(STATUS_LIGACAO));
  * "Falhou" é o caso da conta de teste (trial) ligando para um número não verificado: a Twilio fala em inglês e derruba a chamada.
  */
 export const DICA_STATUS_LIGACAO = Object.freeze({
-  falhou: 'A operadora não completou a ligação. Se a conta da Twilio ainda é de teste (trial), ela só liga para números verificados no Twilio (ou faça o upgrade da conta). Confira também se o Brasil está liberado em Voice → Settings → Geo permissions.',
+  falhou: 'A operadora não completou a ligação. Causas mais comuns: o número de origem (caller ID) não está cadastrado na conta da Twilio; conta de teste (trial) ligando para um número que não está nos números verificados; ou o Brasil não está liberado em Voice → Settings → Geo permissions.',
   ocupado: 'O número está ocupado. Tente de novo em alguns minutos.',
   'nao-atendida': 'Ninguém atendeu (sem resposta). Tente de novo mais tarde ou registre como "Não atendeu".',
   cancelada: 'A chamada foi cancelada antes de ser atendida.',

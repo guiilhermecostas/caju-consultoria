@@ -20,6 +20,7 @@ const ERROS_VOZ = {
   20101: 'A Twilio não aceitou as chaves cadastradas no servidor. Quem cuida do sistema precisa conferir TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID e TWILIO_API_KEY_SECRET.',
   20102: 'A Twilio não aceitou as chaves cadastradas no servidor. Quem cuida do sistema precisa conferir TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID e TWILIO_API_KEY_SECRET.',
   20103: 'A Twilio não aceitou as chaves cadastradas no servidor. Quem cuida do sistema precisa conferir TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID e TWILIO_API_KEY_SECRET.',
+  31005: 'O serviço de telefonia encerrou a ligação antes de completar.',
   31002: 'A ligação foi recusada. Tente de novo; se continuar, confira o número do cliente.',
   31003: 'A conexão de áudio caiu. Confira a internet e tente de novo.',
   53405: 'A conexão de áudio caiu. Confira a internet e tente de novo.',
