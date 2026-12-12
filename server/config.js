@@ -101,6 +101,8 @@ export function carregarConfig(env = process.env) {
       pasta: resolve(ler('WHATSAPP_PASTA') || '.data/whatsapp'),
       enviosPorMinuto: inteiro(ler('WHATSAPP_ENVIOS_POR_MINUTO') || '20', 'WHATSAPP_ENVIOS_POR_MINUTO', 1, 120),
       aberturasPorDia: inteiro(ler('WHATSAPP_ABERTURAS_POR_DIA') || '40', 'WHATSAPP_ABERTURAS_POR_DIA', 1, 500),
+      // Atendimento automático de remarcação (responde quem pede para remarcar a reunião). WHATSAPP_REMARCAR_AUTO=0 desliga.
+      remarcarAuto: !['0', 'off', 'false', 'nao'].includes(String(ler('WHATSAPP_REMARCAR_AUTO') || '1').toLowerCase()),
       maxConversas: 100,
       maxMensagens: 200,
       // Por quanto tempo as conversas ficam guardadas no banco (texto cifrado). Passou disso, o servidor apaga (LGPD: guarda só o necessário).

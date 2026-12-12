@@ -305,8 +305,9 @@ describe('migração 0009 no Postgres', () => {
     assert.equal(await codigo(ins('1h', 'sms')), '23514');
     assert.equal(await codigo(ins('1h', 'email', 'talvez')), '23514');
     assert.equal(await codigo(db.query(`update caju_lembretes set estado = 'falhou'`)), null);
-    assert.equal(await codigo(db.query('delete from caju_lembretes')), '42501', 'sem DELETE');
+    assert.equal(await codigo(db.query('delete from caju_lembretes')), null, 'desde a migração 0016 o app apaga lembretes (é como a remarcação os reinicia)');
     assert.equal(await codigo(db.query('alter table caju_lembretes add column x int')), '42501');
+    assert.equal(await codigo(ins('1h', 'email')), null);
     await db.exec('reset role');
     await db.exec('delete from caju_agendamentos'); // apagar a reunião leva os lembretes junto
     assert.equal((await db.query('select count(*)::int as n from caju_lembretes')).rows[0].n, 0);

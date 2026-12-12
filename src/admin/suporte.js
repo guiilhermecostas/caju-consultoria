@@ -327,7 +327,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
               dia = d;
               partes.push(el('p', { className: 'adm-sup__dia', textContent: d }));
             }
-            partes.push(el('div', { className: `adm-sup__msg${m.deMim ? ' adm-sup__msg--minha' : ''}` }, el('p', { textContent: m.texto }), el('time', { textContent: hora(m.em) })));
+            partes.push(el('div', { className: `adm-sup__msg${m.deMim ? ' adm-sup__msg--minha' : ''}` }, el('p', { textContent: m.texto }), el('time', { textContent: m.auto ? `Mensagem automática · ${hora(m.em)}` : hora(m.em) })));
             return partes;
           }),
         );

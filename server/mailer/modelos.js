@@ -146,6 +146,62 @@ export function emailCancelamento(ag) {
   return { assunto: `Conversa cancelada: ${diaCurto(ag.inicio)} às ${hora(ag.inicio)}`, html, texto };
 }
 
+// ───────── reunião remarcada (pelo cliente, no WhatsApp) ─────────
+/** Para o cliente: o novo horário e o MESMO link da sala (o do e-mail de confirmação continua valendo). */
+export function emailRemarcacao(ag, cfg, inicioAnterior) {
+  const quando = `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}`;
+  const antes = `${diaLongo(inicioAnterior)}, às ${hora(inicioAnterior)}`;
+  const url = linkDaSala(cfg, ag);
+  const html = moldura(
+    'Conversa remarcada',
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;">Remarcado, ${e(primeiroNome(ag.nome))}! Sua conversa tem novo horário.</h1>
+     ${caixa(`<p style="margin:0 0 4px;font-size:20px;font-weight:700;">${e(quando)}</p><p style="margin:0;color:#5b6577;">30 minutos · horário de Brasília</p>`)}
+     <p style="margin:0 0 12px;"><a href="${e(url)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px;">Entrar na reunião</a></p>
+     <p style="margin:0 0 16px;color:#5b6577;font-size:14px;">Ou copie este link: ${e(url)}<br>É o mesmo link de antes. A sala abre 15 minutos antes do novo horário.</p>
+     <p style="margin:0 0 8px;color:#5b6577;font-size:14px;">Antes estava marcada para ${e(antes)}. Vamos te lembrar por e-mail e WhatsApp 3 horas, 1 hora e 20 minutos antes do novo horário.</p>
+     <p style="margin:0;">Até lá!<br><strong>Equipe Caju</strong></p>`,
+  );
+  const texto = [
+    `Remarcado, ${primeiroNome(ag.nome)}! Sua conversa com a Caju tem novo horário.`,
+    '',
+    `Quando: ${quando} (30 minutos, horário de Brasília)`,
+    `Link da reunião: ${url} (o mesmo de antes; a sala abre 15 minutos antes)`,
+    `Antes estava marcada para: ${antes}`,
+    '',
+    'Até lá!',
+    'Equipe Caju',
+  ].join('\n');
+  return { assunto: `Conversa remarcada: ${diaCurto(ag.inicio)} às ${hora(ag.inicio)}`, html, texto };
+}
+
+/** Para a equipe: o cliente remarcou sozinho pelo WhatsApp (ninguém precisa descobrir pela agenda). */
+export function emailAvisoRemarcacao(ag, cfg, inicioAnterior) {
+  const quando = `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}`;
+  const antes = `${diaLongo(inicioAnterior)}, às ${hora(inicioAnterior)}`;
+  const html = moldura(
+    'Cliente remarcou',
+    `<h1 style="margin:0 0 12px;font-size:22px;">Cliente remarcou pelo WhatsApp</h1>
+     ${caixa(rotulo('Cliente', ag.nome) + rotulo('Empresa', ag.empresa) + rotulo('Antes', antes) + rotulo('Agora', quando) + (ag.whatsapp ? rotulo('WhatsApp', ag.whatsapp) : ''))}
+     <p style="margin:0;color:#5b6577;font-size:14px;">Quem respondeu foi o atendimento automático do Suporte. A agenda e os lembretes já estão com o novo horário.</p>`,
+  );
+  const texto = `Cliente remarcou pelo WhatsApp.\nCliente: ${ag.nome} (${ag.empresa})\nAntes: ${antes}\nAgora: ${quando}\nQuem respondeu foi o atendimento automático do Suporte; a agenda e os lembretes já estão com o novo horário.`;
+  return { assunto: `Remarcou: ${ag.nome}, agora ${diaCurto(ag.inicio)} às ${hora(ag.inicio)}`, html, texto };
+}
+
+/** Para a equipe: o atendimento automático parou e passou o cliente para uma pessoa responder. */
+export function emailAvisoAtendimento(ag, motivo) {
+  const quando = ag ? `${diaLongo(ag.inicio)}, às ${hora(ag.inicio)}` : null;
+  const html = moldura(
+    'Cliente precisa de atendimento',
+    `<h1 style="margin:0 0 12px;font-size:22px;">Cliente aguardando resposta no WhatsApp</h1>
+     <p style="margin:0 0 12px;">${e(motivo)}</p>
+     ${ag ? caixa(rotulo('Cliente', ag.nome) + rotulo('Empresa', ag.empresa) + rotulo('Reunião marcada', quando) + (ag.whatsapp ? rotulo('WhatsApp', ag.whatsapp) : '')) : ''}
+     <p style="margin:0;color:#5b6577;font-size:14px;">Abra a aba Suporte do painel para responder. O atendimento automático já parou nesta conversa.</p>`,
+  );
+  const texto = `${motivo}\n${ag ? `Cliente: ${ag.nome} (${ag.empresa}) · reunião: ${quando}\n` : ''}Abra a aba Suporte do painel para responder. O atendimento automático já parou nesta conversa.`;
+  return { assunto: `Cliente aguardando no WhatsApp${ag ? `: ${ag.nome}` : ''}`, html, texto };
+}
+
 // ───────── lembrete da reunião (3 h, 1 h e 20 min antes) ─────────
 export function emailLembrete(ag, cfg, tipo, restanteMin) {
   const faltam = quandoFalta(tipo, restanteMin);

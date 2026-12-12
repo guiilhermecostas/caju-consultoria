@@ -120,6 +120,31 @@ export function criarRepoPostgres(db) {
       return normalizar(r.rows[0]);
     },
 
+    async obterAgendamento(id) {
+      const r = await q('obterAgendamento', 'select * from public.caju_agendamentos where id = $1', [id]);
+      return normalizar(r.rows[0]);
+    },
+
+    // Uma instrução só: muda o horário E apaga os lembretes da reunião (valem de novo para o horário novo). Se o horário já estiver
+    // ocupado, o índice único recusa e NADA muda (nem os lembretes).
+    async remarcarAgendamento(id, { inicio, fim }) {
+      try {
+        const r = await q(
+          'remarcarAgendamento',
+          `with apagados as (
+             delete from public.caju_lembretes
+              where agendamento_id = $1 and exists (select 1 from public.caju_agendamentos where id = $1 and status = 'confirmado')
+           )
+           update public.caju_agendamentos set inicio = $2, fim = $3 where id = $1 and status = 'confirmado' returning *`,
+          [id, inicio, fim],
+        );
+        return normalizar(r.rows[0]);
+      } catch (erro) {
+        if (erro.code === '23505') throw new ConflitoHorario();
+        throw erro;
+      }
+    },
+
     async renomearAgendamento(id, nome) {
       const r = await q('renomearAgendamento', `update public.caju_agendamentos set nome = $2 where id = $1 and status = 'confirmado' returning *`, [id, nome]);
       return normalizar(r.rows[0]);

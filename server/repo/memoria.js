@@ -103,6 +103,22 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       return structuredClone(a);
     },
 
+    async obterAgendamento(id) {
+      const a = agendamentos.find((x) => x.id === id);
+      return a ? structuredClone(a) : null;
+    },
+
+    /** Muda o horário de uma reunião confirmada e zera os lembretes dela (valem de novo para o horário novo). null = não existe/cancelada. */
+    async remarcarAgendamento(id, { inicio, fim }) {
+      const a = agendamentos.find((x) => x.id === id && x.status === 'confirmado');
+      if (!a) return null;
+      if (agendamentos.some((x) => x.id !== id && x.status === 'confirmado' && x.inicio === inicio)) throw new ConflitoHorario();
+      a.inicio = inicio;
+      a.fim = fim;
+      for (const k of [...lembretes.keys()]) if (k.startsWith(`${id}|`)) lembretes.delete(k);
+      return structuredClone(a);
+    },
+
     async renomearAgendamento(id, nome) {
       const a = agendamentos.find((x) => x.id === id && x.status === 'confirmado');
       if (!a) return null;

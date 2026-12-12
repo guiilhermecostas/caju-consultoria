@@ -26,7 +26,7 @@ export function criarServicoAbordagem({ repo, whatsapp, crm, config, relogio = (
 
       const texto = mensagemDeAbertura(relogio());
       const { lead } = existente ? { lead: { id: existente.id } } : await crm.criarLead(ator, { ...empresa, origem: 'sdr' });
-      await whatsapp.iniciarConversa(empresa.whatsapp, texto); // falha aqui = nada foi enviado, o contato fica no CRM sem "abordado"
+      await whatsapp.iniciarConversa(empresa.whatsapp, texto, { auto: true }); // falha aqui = nada foi enviado, o contato fica no CRM sem "abordado"
 
       try {
         const atual = await repo.obterLead(lead.id);

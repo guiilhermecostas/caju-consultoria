@@ -217,17 +217,18 @@ export function criarServicoWhatsapp({
     return c;
   }
 
-  function registrar(msg, { historico = false } = {}) {
+  /** Guarda a mensagem na conversa. Devolve `{ chat, msg }` se ENTROU agora; `null` se já existia, é antiga demais ou não é 1 a 1. */
+  function registrar(msg, { historico = false, auto = false } = {}) {
     const id = resolverId(msg?.key?.remoteJid, msg?.key?.remoteJidAlt);
     const conteudo = textoDaMensagem(msg?.message);
-    if (!id || !conteudo || !msg.key?.id) return;
+    if (!id || !conteudo || !msg.key?.id) return null;
     const segundos = Number(msg.messageTimestamp);
     const em = Number.isFinite(segundos) && segundos > 0 ? segundos * 1000 : agora();
-    if (em < limiteRetencao()) return; // mais velha que o prazo de guarda: nem entra (o histórico do pareamento traz coisa antiga)
+    if (em < limiteRetencao()) return null; // mais velha que o prazo de guarda: nem entra (o histórico do pareamento traz coisa antiga)
     const c = chatDe(id, msg.key.fromMe ? null : msg.pushName);
     const msgId = sanear(msg.key.id, 64);
-    if (c.mensagens.some((m) => m.id === msgId)) return; // eco/duplicada
-    const nova = { id: msgId, deMim: !!msg.key.fromMe, texto: sanear(conteudo.texto, MAX_TEXTO), em, midia: conteudo.midia };
+    if (c.mensagens.some((m) => m.id === msgId)) return null; // eco/duplicada
+    const nova = { id: msgId, deMim: !!msg.key.fromMe, texto: sanear(conteudo.texto, MAX_TEXTO), em, midia: conteudo.midia, ...(auto ? { auto: true } : {}) };
     c.mensagens.push(nova);
     c.mensagens.sort((a, b) => a.em - b.em);
     const saiu = c.mensagens.length > lim.maxMensagens ? c.mensagens.splice(0, c.mensagens.length - lim.maxMensagens) : [];
@@ -242,6 +243,26 @@ export function criarServicoWhatsapp({
     }
     const antigas = saiu.filter((m) => m !== nova).map((m) => m.id);
     if (antigas.length && !podadas.includes(c.id)) persistir('aparar', () => repo.zapApagarMensagens(c.id, antigas));
+    return { chat: c, msg: nova };
+  }
+
+  // ───────── atendimento automático (quem recebe as mensagens novas dos clientes) ─────────
+  const ouvintesDeMensagem = [];
+  /** `fn({ chatId, numero, texto, msgId, em })` roda para cada mensagem NOVA de texto recebida (nunca para histórico, para as nossas, nem para mídia). */
+  function aoReceber(fn) {
+    ouvintesDeMensagem.push(fn);
+  }
+  function avisarOuvintes(entrada, msg) {
+    if (!entrada || msg.key?.fromMe || entrada.msg.midia) return;
+    const dado = { chatId: entrada.chat.id, numero: entrada.chat.numero, texto: entrada.msg.texto, msgId: entrada.msg.id, em: entrada.msg.em };
+    for (const fn of ouvintesDeMensagem) {
+      try {
+        // síncrono de propósito: a ordem em que as mensagens chegam é a ordem em que o atendimento as vê (nada de corrida entre duas mensagens)
+        Promise.resolve(fn(dado)).catch((e) => log.error('[whatsapp] falha ao tratar a mensagem recebida:', e.message));
+      } catch (e) {
+        log.error('[whatsapp] falha ao tratar a mensagem recebida:', e.message);
+      }
+    }
   }
 
   // ───────── conexão ─────────
@@ -354,7 +375,10 @@ export function criarServicoWhatsapp({
       s.ev.on('connection.update', (u) => aoAtualizarConexao(minha, s, u));
       s.ev.on('messages.upsert', ({ messages = [], type }) => {
         if (!vigente(minha, s)) return;
-        for (const m of messages) registrar(m, { historico: type !== 'notify' });
+        for (const m of messages) {
+          const entrada = registrar(m, { historico: type !== 'notify' });
+          if (type === 'notify') avisarOuvintes(entrada, m);
+        }
         for (const id of new Set(messages.map((m) => idDoJid(m?.key?.remoteJid)))) if (id?.endsWith('-l') && chats.has(id)) descobrirTelefone(minha, s, id);
       });
       s.ev.on('messaging-history.set', ({ messages = [], lidPnMappings = [] }) => {
@@ -498,15 +522,16 @@ export function criarServicoWhatsapp({
     envios.push(t);
   }
 
-  async function enviarPara(jid, texto) {
+  async function enviarPara(jid, texto, { auto = false } = {}) {
     reservarEnvio();
     const resp = await Promise.race([sock.sendMessage(jid, { text: texto }), new Promise((_, no) => setTimeout(() => no(new Error('tempo esgotado')), 20_000).unref?.())]).catch((e) => {
       log.error('[whatsapp] falha ao enviar:', e.message);
       throw new ErroHttp(502, 'ENVIO_FALHOU', 'Não foi possível enviar agora. Confira se o celular está com internet e tente de novo.');
     });
     const id = resolverId(jid);
-    registrar({ key: { remoteJid: jid, fromMe: true, id: resp?.key?.id ?? `local-${agora()}-${Math.random().toString(36).slice(2, 8)}` }, message: { conversation: texto }, messageTimestamp: Math.floor(agora() / 1000) });
-    return id;
+    const msgId = resp?.key?.id ?? `local-${agora()}-${Math.random().toString(36).slice(2, 8)}`;
+    registrar({ key: { remoteJid: jid, fromMe: true, id: msgId }, message: { conversation: texto }, messageTimestamp: Math.floor(agora() / 1000) }, { auto });
+    return { id, msgId };
   }
 
   /** Responde numa conversa que já existe. */
@@ -518,8 +543,31 @@ export function criarServicoWhatsapp({
     return conversa(id);
   }
 
+  /**
+   * Resposta do atendimento automático numa conversa que já existe. A mensagem fica marcada `auto` (o painel mostra "resposta automática"
+   * e o atendimento sabe distinguir o que ele mesmo escreveu do que uma pessoa da equipe respondeu).
+   */
+  async function responder(id, texto) {
+    exigirConectado();
+    const c = chats.get(id);
+    if (!c?.jid) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Conversa não encontrada.');
+    const { msgId } = await enviarPara(c.jid, texto, { auto: true });
+    return { msgId };
+  }
+
+  /** "digitando…" para o cliente (só enfeite: falha aqui nunca atrapalha). */
+  async function digitando(id) {
+    const c = chats.get(id);
+    if (estado !== 'conectado' || !sock?.sendPresenceUpdate || !c?.jid) return;
+    try {
+      await sock.sendPresenceUpdate('composing', c.jid);
+    } catch {
+      /* só enfeite */
+    }
+  }
+
   /** Primeira mensagem para um número (a abordagem do SDR). Confere se o número tem WhatsApp antes de enviar. */
-  async function iniciarConversa(numero, texto) {
+  async function iniciarConversa(numero, texto, { auto = false } = {}) {
     exigirConectado();
     if (!/^\d{10,15}$/.test(numero)) throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Número de WhatsApp inválido.');
     let achado;
@@ -530,12 +578,12 @@ export function criarServicoWhatsapp({
       throw new ErroHttp(502, 'ENVIO_FALHOU', 'Não foi possível consultar o WhatsApp agora. Tente de novo.');
     }
     if (!achado?.exists || !idDoJid(achado.jid)) throw new ErroHttp(422, 'SEM_WHATSAPP', 'Este número não tem WhatsApp.');
-    const id = await enviarPara(achado.jid, texto);
+    const { id } = await enviarPara(achado.jid, texto, { auto });
     return { chatId: id };
   }
 
   /** O cartão da conversa para o número, se já existe uma. */
   const idPorNumero = (numero) => (chats.has(`${numero}-s`) ? `${numero}-s` : null);
 
-  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, iniciarConversa, idPorNumero };
+  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, responder, digitando, aoReceber, iniciarConversa, idPorNumero };
 }

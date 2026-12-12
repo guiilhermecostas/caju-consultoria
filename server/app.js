@@ -22,6 +22,7 @@ import { criarServicoReuniao } from './services/reuniao.js';
 import { criarServicoSdr } from './services/sdr.js';
 import { criarServicoWhatsapp } from './services/whatsapp.js';
 import { criarServicoLembretes } from './services/lembretes.js';
+import { criarAtendimentoRemarcar } from './services/atendimento-remarcar.js';
 import { criarServicoAvisoRetornos } from './services/retornos-aviso.js';
 import { criarServicoLigacoes } from './services/ligacoes.js';
 import { criarServicoMetas } from './services/metas.js';
@@ -30,7 +31,7 @@ const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, pain
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
 
-export function criarApp({ config, repo, mailer, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {} }) {
+export function criarApp({ config, repo, mailer, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {} }) {
   const lim = { ...LIMITES_PADRAO, ...limites };
   const agenda = criarServicoAgenda({ repo, mailer, config, relogio, log });
   const admin = criarServicoAdmin({ repo, mailer, config, relogio, log });
@@ -44,6 +45,8 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, config, relogio, log });
   const ligacoes = criarServicoLigacoes({ repo, crm, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
+  const atendimento = criarAtendimentoRemarcar({ whatsapp, agenda, repo, crm, mailer, config, relogio, log, ...atendimentoDeps }); // atendimentoDeps: os testes controlam a espera e o sorteio
+  atendimento.ligar();
   const avisoRetornos = criarServicoAvisoRetornos({ repo, equipe, mailer, config, relogio, log });
 
   const app = express();
@@ -135,6 +138,6 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos };
+  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, atendimento, agenda, crm };
   return app;
 }

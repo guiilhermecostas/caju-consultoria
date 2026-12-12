@@ -1,8 +1,8 @@
 // Regras da agenda: quais horários existem, quais estão livres e como um agendamento é criado.
-import { AGENDA, ENCAIXE } from '../../shared/opcoes.js';
+import { AGENDA, ENCAIXE, REMARCAR } from '../../shared/opcoes.js';
 import { ConflitoHorario, ErroHttp } from '../lib/erros.js';
 import { dataValida, diasAgendaveis, diasDoEncaixe, formatarSP, hojeSP, horaDoInstante, horaExataValida, horariosDoDia, horariosDoEncaixe, localParaUtc, somarDias } from '../lib/tempo.js';
-import { emailAvisoAdmin, emailConfirmacao, linkDaSala } from '../mailer/modelos.js';
+import { emailAvisoAdmin, emailAvisoRemarcacao, emailConfirmacao, emailRemarcacao, linkDaSala } from '../mailer/modelos.js';
 import { novoToken } from '../lib/seguranca.js';
 
 const MAX_CONVERSAS_ATIVAS_POR_EMAIL = 2; // evita uma pessoa "reservar" a agenda inteira
@@ -170,5 +170,75 @@ export function criarServicoAgenda({ repo, mailer, config, relogio = () => new D
     return { agendamento: { ...ag, email_enviado: emailEnviado }, emailEnviado, link: linkDaSala(cfg, ag), quando: formatarSP(ag.inicio, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) };
   }
 
-  return { obterAgenda, agendar, horariosDoEncaixeNoDia, encaixar };
+  // ───────── remarcar (cliente, pelo atendimento do WhatsApp) ─────────
+  const msgDiaRemarcar = `Escolha um dia de hoje até ${REMARCAR.diasAFrente} dias à frente.`;
+
+  /** Reunião confirmada que ainda não começou; senão 404/409 (quem chama decide o que dizer ao cliente). */
+  async function reuniaoRemarcavel(id) {
+    const ag = id ? await repo.obterAgendamento(id) : null;
+    if (!ag) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Reunião não encontrada.');
+    if (ag.status !== 'confirmado') throw new ErroHttp(409, 'REUNIAO_CANCELADA', 'Essa reunião foi cancelada.');
+    if (+new Date(ag.inicio) <= +relogio()) throw new ErroHttp(409, 'REUNIAO_JA_COMECOU', 'Essa reunião já começou ou já passou.');
+    return ag;
+  }
+
+  /** Começos ocupados no intervalo, sem contar a própria reunião (ela vai sair do lugar atual). */
+  async function ocupadosSem(ag, de, ate) {
+    const meu = +new Date(ag.inicio);
+    return (await comecosOcupados(de, ate)).filter((c) => c !== meu);
+  }
+
+  /** O horário (instante) é um horário que o cliente pode escolher? Devolve o motivo em texto se não for, ou null. */
+  function motivoHorarioInvalido(data, hora, agora) {
+    if (!dataValida(data) || data < hojeSP(agora) || data > somarDias(hojeSP(agora), REMARCAR.diasAFrente)) return msgDiaRemarcar;
+    if (!horariosDoDia().includes(hora)) return `Os horários vão das ${horariosDoDia()[0]} às ${horariosDoDia().at(-1)}, de meia em meia hora.`;
+    if (+localParaUtc(data, hora) < +agora + REMARCAR.antecedenciaMin * 60_000) return 'Esse horário está muito em cima da hora.';
+    return null;
+  }
+
+  /** Horários da grade livres neste dia para a reunião `ag` mudar para lá (sem o horário atual dela, sem os que já começaram nem estão em cima da hora). */
+  async function horariosLivresParaRemarcar(ag, data) {
+    const agora = relogio();
+    if (!dataValida(data) || data < hojeSP(agora) || data > somarDias(hojeSP(agora), REMARCAR.diasAFrente)) return [];
+    const ocupados = await ocupadosSem(ag, localParaUtc(data, '00:00'), localParaUtc(somarDias(data, 1), '00:00'));
+    return horariosDoDia().filter((hora) => {
+      const inicio = localParaUtc(data, hora);
+      return +inicio !== +new Date(ag.inicio) && !motivoHorarioInvalido(data, hora, agora) && !sobrepoe(inicio, ocupados);
+    });
+  }
+
+  /**
+   * Muda a reunião `id` para `data` + `hora` (relógio de São Paulo). Vale as regras do site (grade de 30 min, sem sobrepor outra reunião)
+   * e os lembretes recomeçam para o horário novo. O link da sala continua o mesmo. E-mail ao cliente e à equipe (falha de e-mail nunca desfaz).
+   */
+  async function remarcar(id, { data, hora }) {
+    const agora = relogio();
+    const ag = await reuniaoRemarcavel(id);
+    const motivo = motivoHorarioInvalido(data, hora, agora);
+    if (motivo) throw new ErroHttp(422, 'DADOS_INVALIDOS', motivo, { hora: motivo });
+    const inicio = localParaUtc(data, hora);
+    if (+inicio === +new Date(ag.inicio)) throw new ErroHttp(422, 'MESMO_HORARIO', 'Esse já é o horário marcado.');
+    if (sobrepoe(inicio, await ocupadosSem(ag, inicio, inicio))) throw new ErroHttp(409, 'HORARIO_INDISPONIVEL', 'Esse horário acabou de ser ocupado. Escolha outro.');
+
+    let novo;
+    try {
+      novo = await repo.remarcarAgendamento(id, { inicio: inicio.toISOString(), fim: new Date(+inicio + DURACAO_MS).toISOString() });
+    } catch (erro) {
+      if (erro instanceof ConflitoHorario) throw new ErroHttp(409, 'HORARIO_INDISPONIVEL', 'Esse horário acabou de ser ocupado. Escolha outro.');
+      throw erro;
+    }
+    if (!novo) throw new ErroHttp(409, 'REUNIAO_CANCELADA', 'Essa reunião foi cancelada.');
+
+    const cfg = { siteUrl: config.siteUrl };
+    const chave = `remarcacao-${id}-${+new Date(ag.inicio)}-${+inicio}`;
+    const [cliente, equipe] = await Promise.allSettled([
+      mailer.enviar({ para: novo.email, ...emailRemarcacao(novo, cfg, ag.inicio), chaveIdempotencia: `${chave}-cliente` }),
+      mailer.enviar({ para: config.adminEmail, ...emailAvisoRemarcacao(novo, cfg, ag.inicio), chaveIdempotencia: `${chave}-equipe` }),
+    ]);
+    if (cliente.status === 'rejected') log.error('[agenda] falha no e-mail de remarcação:', cliente.reason?.message);
+    if (equipe.status === 'rejected') log.error('[agenda] falha no aviso de remarcação à equipe:', equipe.reason?.message);
+    return { agendamento: novo, anterior: ag.inicio, emailEnviado: cliente.status === 'fulfilled', link: linkDaSala(cfg, novo) };
+  }
+
+  return { obterAgenda, agendar, horariosDoEncaixeNoDia, encaixar, reuniaoRemarcavel, motivoHorarioInvalido, horariosLivresParaRemarcar, remarcar };
 }

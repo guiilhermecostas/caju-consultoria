@@ -34,6 +34,13 @@ export const AGENDA = Object.freeze({
 
 // Encaixe: reunião incluída pelo painel, em qualquer dia (de hoje até 1 ano à frente) e a QUALQUER hora do dia, até de madrugada.
 // A grade mostra de 30 em 30 min (00:00 a 23:30); além dela dá para digitar o minuto exato (ex.: 04:10). O site continua em AGENDA.
+/** Remarcar pelo atendimento automático do WhatsApp (o cliente escolhe sozinho, dentro da grade do site). */
+export const REMARCAR = Object.freeze({
+  diasAFrente: 30, // de hoje até hoje + 30 dias
+  antecedenciaMin: 60, // o novo horário precisa começar daqui a pelo menos 1 hora
+  maxPorDia: 3, // no máximo 3 remarcações automáticas da mesma reunião a cada 24 h
+});
+
 export const ENCAIXE = Object.freeze({
   horaInicio: 0, // primeira da grade: 00:00
   horaFim: 24, // a última da grade começa 23:30

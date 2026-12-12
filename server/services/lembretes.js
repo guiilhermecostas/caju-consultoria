@@ -38,7 +38,7 @@ export function criarServicoLembretes({ repo, mailer, whatsapp, config, relogio 
     let estado = 'enviado';
     try {
       if (canal === 'email') await mailer.enviar({ para: ag.email, ...emailLembrete(ag, cfg, tipo, restanteMin), chaveIdempotencia: `lembrete-${ag.id}-${tipo}` });
-      else await whatsapp.iniciarConversa(ag.whatsapp, mensagemLembreteWhatsapp(ag, cfg, tipo, restanteMin));
+      else await whatsapp.iniciarConversa(ag.whatsapp, mensagemLembreteWhatsapp(ag, cfg, tipo, restanteMin), { auto: true });
     } catch (erro) {
       const codigo = erro instanceof ErroHttp ? erro.codigo : 'ERRO';
       estado = codigo === 'SEM_WHATSAPP' || codigo === 'DADOS_INVALIDOS' ? 'ignorado' : 'falhou';
