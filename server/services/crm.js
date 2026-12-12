@@ -10,6 +10,7 @@ import { AVISO_RETORNO, LIMITES_RETORNO, rotuloQuando, situacaoRetorno } from '.
 import { LIMITES_VENDA, formatarReais, resumirVendas } from '../../shared/vendas.js';
 import { LIMITE_ARQUIVOS_POR_LEAD, LIMITE_TOTAL_POR_LEAD, inspecionarArquivo } from '../lib/anexos.js';
 import { ErroHttp } from '../lib/erros.js';
+import { esquemaEncaixe, validar } from '../lib/validacao.js';
 import { hojeSP, localParaUtc, somarDias } from '../lib/tempo.js';
 import { chaveZap } from '../../shared/zap.js';
 
@@ -82,7 +83,7 @@ export const retornoApi = (r, { agora, nomes, lead = null }) => ({
 });
 export const checklistApi = (c) => ({ id: c.id, titulo: c.titulo, itens: c.itens.map((t) => ({ id: t.id, texto: t.texto, feito: t.feito, feitoPor: t.feito_por, feitoEm: t.feito_em })) });
 
-export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
+export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => new Date(), log = console }) {
   const agoraIso = () => relogio().toISOString();
 
   // Etiquetas por número de WhatsApp (a aba Suporte consulta a cada 3 s): guarda por poucos segundos e some a cada alteração do CRM.
@@ -292,6 +293,43 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
       await repo.atualizarLead(id, { etapa });
     }
     return { lead: paraApi(await repo.obterLead(id)) };
+  }
+
+  // ───────── reunião agendada a partir do cartão ─────────
+  /** Etapas que passam sozinhas para "Reunião agendada" quando se marca uma reunião (Vendido fica onde está). */
+  const ETAPAS_QUE_AVANCAM = new Set(['primeiro-contato', 'lead-quente', 'recuperacao']);
+
+  /**
+   * Marca uma reunião (encaixe na agenda) para o cliente do CRM. O que a pessoa não preencher vem do cadastro do cliente
+   * (nome, empresa = nome do negócio, WhatsApp ou fixo); tudo passa pelas MESMAS regras do encaixe (dia, horário, sem sobrepor outra reunião).
+   * Depois anota no histórico e, se o cliente ainda estava no começo do funil, leva para "Reunião agendada".
+   */
+  async function agendarReuniao(ator, id, dados) {
+    if (!agenda) throw new ErroHttp(503, 'INDISPONIVEL', 'A agenda não está disponível.');
+    const lead = await leadOuErro(id);
+    const completo = validar(esquemaEncaixe, {
+      nome: dados.nome || lead.nome,
+      empresa: dados.empresa || lead.nome,
+      email: dados.email,
+      whatsapp: dados.whatsapp || lead.whatsapp || lead.telefone || '',
+      data: dados.data,
+      hora: dados.hora,
+      ...(dados.observacao ? { observacao: dados.observacao } : {}),
+    });
+    const r = await agenda.encaixar(completo);
+    // A reunião já existe: falha ao anotar/mover nunca desfaz (e não vira erro para quem já marcou).
+    let etapa = lead.etapa;
+    try {
+      await anotar(lead, ator, `Marcou reunião para ${r.quando}`);
+      if (ETAPAS_QUE_AVANCAM.has(lead.etapa)) {
+        etapa = 'reuniao-agendada';
+        await moverLead(ator, id, { etapa });
+      }
+    } catch (erro) {
+      log.error('[crm] reunião marcada, mas não anotou/moveu o cliente:', erro.message);
+      etapa = lead.etapa;
+    }
+    return { ok: true, emailEnviado: r.emailEnviado, link: r.link, quando: r.quando, inicio: r.agendamento.inicio, etapa };
   }
 
   async function removerLead(ator, id) {
@@ -579,7 +617,7 @@ export function criarServicoCrm({ repo, equipe, relogio = () => new Date() }) {
   }
 
   return {
-    painel, detalhe, moverLead,
+    painel, detalhe, moverLead, agendarReuniao,
     criarLead: apagaCacheZap(criarLead), editarLead: apagaCacheZap(editarLead), removerLead: apagaCacheZap(removerLead),
     etiquetas, criarEtiqueta, editarEtiqueta: apagaCacheZap(editarEtiqueta), removerEtiqueta: apagaCacheZap(removerEtiqueta), definirEtiquetas: apagaCacheZap(definirEtiquetas),
     etiquetasPorWhatsapp, leadPorTelefone, contatoDoLead, anotarPara,

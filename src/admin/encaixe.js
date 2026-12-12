@@ -3,7 +3,7 @@
 import { ENCAIXE } from '../../shared/opcoes.js';
 import { chamar } from '../lib/http.js';
 import { el } from './dom.js';
-import { avisar, comTrava, textoDoErro } from './ui.js';
+import { avisar, comTrava, formatarZap, textoDoErro } from './ui.js';
 import './encaixe.css';
 
 const dois = (n) => String(n).padStart(2, '0');
@@ -18,9 +18,16 @@ const ROTULO_ESTADO = { ocupado: 'ocupado', passou: 'já passou' };
 /**
  * `hoje()` devolve 'AAAA-MM-DD' no relógio de São Paulo; `aoCriar(dia)` recarrega calendário e lista.
  * `aoSessaoExpirar(err)` devolve true quando o erro foi sessão vencida (o painel já voltou ao login).
+ *
+ * `abrir(dia, { cliente, aoCriar })`: com `cliente` (um cliente do CRM: { id, nome, whatsapp, telefone }) a janela vira "Agendar reunião com <cliente>":
+ * já vem com nome, empresa e WhatsApp do cadastro (só falta o e-mail, que o CRM não guarda) e usa as rotas do CRM
+ * (quem só tem acesso ao CRM também consegue), que ainda anotam no histórico e levam o cliente para "Reunião agendada".
+ * O servidor continua decidindo tudo (relógio, horário livre, dados do cliente).
  */
-export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
-  function abrir(diaInicial = null) {
+export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) {
+  function abrir(diaInicial = null, { cliente = null, aoCriar = aoCriarPadrao } = {}) {
+    const rotaHorarios = cliente ? '/admin/crm/reuniao/horarios' : '/admin/encaixes/horarios';
+    const rotaCriar = cliente ? `/admin/crm/leads/${encodeURIComponent(cliente.id)}/reuniao` : '/admin/encaixes';
     const hojeChave = hoje();
     const limite = somarDias(hojeChave, ENCAIXE.diasAFrente); // o servidor confere de novo
     let dia = diaInicial && diaInicial >= hojeChave && diaInicial <= limite ? diaInicial : hojeChave;
@@ -32,10 +39,10 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
     d.setAttribute('aria-labelledby', 'enc-titulo');
 
     const campo = (rotulo, entrada, ajuda) => el('label', { className: 'adm-campo' }, el('span', { textContent: rotulo }), entrada, ...(ajuda ? [el('small', { className: 'adm-form-nota', textContent: ajuda })] : []));
-    const nome = el('input', { name: 'nome', type: 'text', maxLength: 120, required: true, autocomplete: 'off' });
-    const empresa = el('input', { name: 'empresa', type: 'text', maxLength: 120, autocomplete: 'off' });
+    const nome = el('input', { name: 'nome', type: 'text', maxLength: 120, required: true, autocomplete: 'off', value: cliente?.nome ?? '' });
+    const empresa = el('input', { name: 'empresa', type: 'text', maxLength: 120, autocomplete: 'off', value: cliente?.nome ?? '' });
     const email = el('input', { name: 'email', type: 'email', maxLength: 254, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, inputMode: 'email' });
-    const whatsapp = el('input', { name: 'whatsapp', type: 'tel', maxLength: 20, required: true, autocomplete: 'off', inputMode: 'tel', placeholder: '(11) 98888-7777' });
+    const whatsapp = el('input', { name: 'whatsapp', type: 'tel', maxLength: 20, required: true, autocomplete: 'off', inputMode: 'tel', placeholder: '(11) 98888-7777', value: cliente ? formatarZap(cliente.whatsapp || cliente.telefone || '') : '' });
     const data = el('input', { name: 'data', type: 'date', required: true, value: dia, min: hojeChave, max: limite });
     const observacao = el('textarea', { name: 'observacao', rows: 3, maxLength: 1000, placeholder: 'Opcional: do que se trata a conversa' });
     const exata = el('input', { name: 'hora-exata', type: 'time', step: 60, autocomplete: 'off' });
@@ -43,16 +50,16 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
     grade.setAttribute('aria-label', 'Horário da reunião');
     const aviso = el('p', { className: 'adm-form-nota adm-encaixe__aviso', role: 'status' });
     const erro = el('p', { className: 'adm-erro', role: 'alert' });
-    const enviar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: 'Encaixar reunião' });
+    const enviar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: cliente ? 'Agendar reunião' : 'Encaixar reunião' });
     const fechar = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Fechar' });
     fechar.addEventListener('click', () => d.close());
 
     const form = el(
       'form',
       { className: 'adm-form-grade' },
-      el('h2', { id: 'enc-titulo', textContent: 'Encaixar reunião' }),
-      el('p', { className: 'adm-sub', textContent: 'Inclui uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail e os lembretes pelo e-mail e WhatsApp.' }),
-      campo('Nome do cliente', nome),
+      el('h2', { id: 'enc-titulo', textContent: cliente ? 'Agendar reunião com o cliente' : 'Encaixar reunião' }),
+      el('p', { className: 'adm-sub', textContent: cliente ? 'Dados preenchidos pelo cadastro do CRM: confira e informe o e-mail que vai receber o link da sala. Ao agendar, o cliente vai para "Reunião agendada" e a reunião fica no histórico. Os lembretes saem pelo e-mail e WhatsApp.' : 'Inclui uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail e os lembretes pelo e-mail e WhatsApp.' }),
+      campo('Nome do cliente', nome, cliente ? 'É o nome que o cliente vê ao entrar na sala ("Bem-vindo(a), …"). Troque pelo da pessoa, se precisar.' : undefined),
       campo('Empresa (opcional)', empresa),
       el('div', { className: 'crm-grade2' }, campo('E-mail', email), campo('WhatsApp', whatsapp)),
       campo('Dia', data),
@@ -99,7 +106,7 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
       aviso.textContent = 'Carregando horários…';
       grade.replaceChildren();
       try {
-        const r = await chamar(`/admin/encaixes/horarios?data=${encodeURIComponent(dia)}`);
+        const r = await chamar(`${rotaHorarios}?data=${encodeURIComponent(dia)}`);
         if (meu === pedido) pintarHoras(r);
       } catch (err) {
         if (meu !== pedido || aoSessaoExpirar(err)) return;
@@ -130,9 +137,10 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
           const corpo = { nome: nome.value, email: email.value, whatsapp: whatsapp.value, data: dia, hora };
           if (empresa.value.trim()) corpo.empresa = empresa.value;
           if (observacao.value.trim()) corpo.observacao = observacao.value;
-          const r = await chamar('/admin/encaixes', { metodo: 'POST', corpo });
+          const r = await chamar(rotaCriar, { metodo: 'POST', corpo });
           d.close();
-          avisar(r.emailEnviado ? `Reunião encaixada: ${bonito(dia)} às ${hora}. O cliente recebeu o link por e-mail.` : `Reunião encaixada: ${bonito(dia)} às ${hora}, mas o e-mail não saiu. Mande o link pelo WhatsApp (Copiar link na lista).`, r.emailEnviado ? 'ok' : 'erro');
+          const feita = cliente ? 'Reunião agendada' : 'Reunião encaixada';
+          avisar(r.emailEnviado ? `${feita}: ${bonito(dia)} às ${hora}. O cliente recebeu o link por e-mail.` : `${feita}: ${bonito(dia)} às ${hora}, mas o e-mail não saiu. Mande o link pelo WhatsApp (Reuniões → Copiar link).`, r.emailEnviado ? 'ok' : 'erro');
           await aoCriar(dia);
         } catch (err) {
           if (aoSessaoExpirar(err)) return;
@@ -143,7 +151,7 @@ export function criarEncaixe({ hoje, aoCriar, aoSessaoExpirar }) {
     });
 
     d.showModal();
-    nome.focus();
+    (cliente ? email : nome).focus(); // do cliente, só falta o e-mail
     carregarHoras();
   }
 

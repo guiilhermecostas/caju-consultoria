@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { esquemaAnexo, esquemaChecklist, esquemaComentario, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaFiltroRetornos, esquemaPagarParcela, esquemaRetornoEditar, esquemaRetornoFeito, esquemaRetornoNovo, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
+import { esquemaAnexo, esquemaChecklist, esquemaComentario, esquemaDiaEncaixe, esquemaReuniaoDoCliente, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaFiltroRetornos, esquemaPagarParcela, esquemaRetornoEditar, esquemaRetornoFeito, esquemaRetornoNovo, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
 import { HORA, MIN, limitar } from './middleware.js';
 
 // CRM. Já dentro do roteador do admin: exige sessão E acesso à área "crm". Cada rota valida o id (uuid) e o corpo (zod strict).
 // O envio de arquivo (POST .../arquivos) é lido antes, em app.js, com limite maior e só para quem já tem sessão.
-export function rotasCrm({ crm, limites }) {
+export function rotasCrm({ crm, agenda, limites }) {
   const r = Router();
   const id = (req, nome = 'id') => validar(esquemaId, req.params[nome]);
 
@@ -21,6 +21,10 @@ export function rotasCrm({ crm, limites }) {
   r.delete('/leads/:id', async (req, res) => res.json(await crm.removerLead(req.admin, id(req))));
   r.post('/leads/:id/mover', async (req, res) => res.json(await crm.moverLead(req.admin, id(req), validar(esquemaLeadMover, req.body))));
   r.put('/leads/:id/etiquetas', async (req, res) => res.json(await crm.definirEtiquetas(req.admin, id(req), validar(esquemaEtiquetasDoLead, req.body).ids)));
+
+  // reunião marcada a partir do cartão do cliente (usa a agenda do encaixe; quem só tem CRM também pode, sem abrir a área Reuniões)
+  r.get('/reuniao/horarios', async (req, res) => res.json(await agenda.horariosDoEncaixeNoDia(validar(esquemaDiaEncaixe, req.query).data)));
+  r.post('/leads/:id/reuniao', limitar(HORA, 60, 'Muitas reuniões marcadas seguidas. Aguarde um pouco.'), async (req, res) => res.status(201).json(await crm.agendarReuniao(req.admin, id(req), validar(esquemaReuniaoDoCliente, req.body))));
 
   // comentários e arquivos
   r.post('/leads/:id/comentarios', limitar(MIN, limites.crmEscrita), async (req, res) => res.status(201).json(await crm.comentar(req.admin, id(req), validar(esquemaComentario, req.body).texto)));

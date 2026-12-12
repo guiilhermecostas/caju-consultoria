@@ -29,6 +29,11 @@ body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--top
 @keyframes adm-lig-pulsa { 50% { opacity: 0.3; transform: scale(0.8); } }
 @media (prefers-reduced-motion: reduce) { .adm-lig__estado::before { animation: none !important; } }
 
+/* No computador os avisos ficam no topo enquanto há ligação: o painel (que rola por dentro) não pode subir até lá. */
+@media (min-width: 861px) {
+  .adm-lig { max-height: calc(100dvh - 190px); }
+}
+
 @media (max-width: 860px) {
   .adm-lig { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; bottom: calc(86px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 270px - env(safe-area-inset-bottom)); min-height: 0; } /* deixa a faixa dos avisos (topo) livre; o que passar disso rola dentro do painel */
 }

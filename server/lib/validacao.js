@@ -89,6 +89,20 @@ export const esquemaEncaixe = z.strictObject({
     .transform((v) => v || undefined)
     .refine((v) => v === undefined || v.length >= 10, { error: 'Escreva ao menos 10 letras ou deixe em branco.' }),
 });
+/**
+ * Reunião marcada pelo cartão do cliente do CRM. O que vem em branco (nome, empresa, WhatsApp) é completado com o cadastro do cliente
+ * e tudo passa pelo `esquemaEncaixe` no serviço; aqui só se limita o tamanho e se recusa campo desconhecido.
+ */
+const textoLivre = (max) => z.string({ error: 'Texto inválido.' }).max(max, { error: 'Texto longo demais.' }).optional();
+export const esquemaReuniaoDoCliente = z.strictObject({
+  nome: textoLivre(200),
+  empresa: textoLivre(200),
+  email: z.string({ error: 'Informe o e-mail do cliente.' }).max(300, { error: 'E-mail longo demais.' }),
+  whatsapp: textoLivre(40),
+  data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }),
+  hora: z.string({ error: 'Escolha um horário.' }).regex(/^\d{2}:\d{2}$/, { error: 'Escolha um horário.' }),
+  observacao: textoLivre(2000),
+});
 export const esquemaDiaEncaixe = z.strictObject({ data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }) });
 
 export const esquemaPedirCodigo = z.strictObject({ email });

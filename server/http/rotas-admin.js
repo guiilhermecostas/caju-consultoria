@@ -44,7 +44,7 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
   // Cada área exige a permissão dela (o menu escondido no navegador é só conforto; quem recusa é o servidor).
   r.use('/sdr', exigir('sdr'), rotasSdr({ sdr, abordagem, crm, limites }));
   r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, limites }));
-  r.use('/crm', exigir('crm'), rotasCrm({ crm, limites }));
+  r.use('/crm', exigir('crm'), rotasCrm({ crm, agenda, limites }));
   r.use('/ligacoes', rotasLigacoes({ ligacoes, limites })); // serve Suporte, CRM e SDR: a regra de cada uma está dentro
   r.use('/equipe', rotasEquipe({ equipe }));
   r.use('/atividade', rotasAtividade({ atividade, limites }));

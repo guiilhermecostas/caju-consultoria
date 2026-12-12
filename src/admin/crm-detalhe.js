@@ -273,6 +273,18 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
       });
       acoes.append(ligar);
     }
+    if (ctx.agendarReuniao) {
+      const reuniao = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Agendar reunião', 'data-rastro': 'Agendar reunião do cliente' });
+      reuniao.title = 'Marcar uma reunião com este cliente (usa os dados do cadastro)';
+      reuniao.addEventListener('click', () =>
+        // a janela do cliente fica por baixo; ao agendar ela é refeita já no histórico (etapa e anotação novas)
+        ctx.agendarReuniao(lead, () => {
+          d.close();
+          return abrirDetalhe(ctx, id, { aba: 'historico' });
+        }),
+      );
+      acoes.append(reuniao);
+    }
     if (lead.whatsapp && podeAcessar(ctx.usuario, 'suporte')) {
       const conversa = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Abrir conversa no Suporte' });
       conversa.addEventListener('click', () => {

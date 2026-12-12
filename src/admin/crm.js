@@ -12,11 +12,13 @@ import { abrirDetalhe, formatarZap } from './crm-detalhe.js';
 import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
 import { criarVisaoRetornos } from './crm-retornos.js';
 import { abrirGerenciador } from './crm-etiquetas.js';
+import { criarEncaixe } from './encaixe.js';
 import { el } from './dom.js';
 import { abas, avisar, chipEtiqueta, comTrava, textoDoErro } from './ui.js';
 import './crm.css';
 
 const PASSO_ORDEM = 1024; // igual ao do servidor (services/crm.js)
+const diaDeSaoPaulo = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }); // AAAA-MM-DD
 const POR_PAGINA = 60; // cartões mostrados por coluna antes de "mostrar mais"
 const ATUALIZA_MS = 30_000;
 
@@ -59,6 +61,9 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
   const mostrar = Object.fromEntries(ETAPAS.map((e) => [e.id, POR_PAGINA]));
   const refs = {};
 
+  // Reunião marcada pelo cartão do cliente: mesma janela do encaixe da área Reuniões, só que com os dados do cliente e as rotas do CRM.
+  const encaixe = criarEncaixe({ hoje: () => diaDeSaoPaulo.format(new Date(ctx.agora())), aoCriar: () => {}, aoSessaoExpirar });
+
   const ctx = {
     agora: () => new Date(relogio.base + (performance.now() - relogio.t0)).toISOString(),
     sincronizarRelogio(iso) {
@@ -80,6 +85,8 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     },
     irPara,
     aoFechar: () => carregar({ silencioso: true }),
+    /** Botão "Agendar reunião" do cartão: abre o encaixe já com os dados do cliente; `aoCriar` roda depois que a reunião entrou na agenda. */
+    agendarReuniao: (cliente, aoCriar) => encaixe.abrir(null, { cliente, aoCriar }),
     /** Botão "Ligar" do cliente (nulo se a tela não tiver o painel de ligação). O painel flutuante fica fora de janelas modais: quem chama fecha a sua antes. */
     ligar: ligacao ? (cliente) => ligarParaCliente({ ligacao, cliente: () => cliente, aoFim: () => carregar({ silencioso: true }) })() : null,
   };

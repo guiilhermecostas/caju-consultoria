@@ -37,7 +37,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   const reuniao = criarServicoReuniao({ repo, config, relogio });
   const sdr = criarServicoSdr({ config, relogio, log, ...sdrDeps }); // sdrDeps: só os testes trocam rede/Google por versões falsas
   const equipe = criarServicoEquipe({ repo, mailer, config, relogio, log });
-  const crm = criarServicoCrm({ repo, equipe, relogio });
+  const crm = criarServicoCrm({ repo, equipe, agenda, relogio, log });
   const atividade = criarServicoAtividade({ repo, equipe, relogio, log });
   const metas = criarServicoMetas({ repo, equipe, mailer, config, relogio, log });
   const whatsapp = criarServicoWhatsapp({ config, repo, relogio, log, ...whatsappDeps }); // whatsappDeps: os testes trocam o WhatsApp real por um falso
