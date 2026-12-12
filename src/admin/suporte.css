@@ -30,6 +30,7 @@
 .adm-sup__etqs--lista .adm-etq { min-height: 20px; padding: 0 8px; font-size: 11.5px; flex: 0 1 auto; }
 .adm-sup__voltar { display: none; }
 .adm-sup__ligar { flex: none; }
+.adm-sup__ligar[aria-disabled='true'] { opacity: 0.55; }
 .adm-sup__ligs { flex: 1 1 100%; font-size: 14px; }
 .adm-sup__ligs summary { cursor: pointer; font-weight: 700; color: var(--muted); min-height: 32px; display: flex; align-items: center; }
 .adm-sup__ligs-lista { display: grid; gap: 6px; padding: 4px 0 4px; }

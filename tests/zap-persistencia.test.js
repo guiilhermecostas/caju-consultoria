@@ -182,6 +182,7 @@ function falsos() {
   const estadoAuth = { registered: true };
   const socks = [];
   const apagou = { vezes: 0 };
+  const mapaLid = {}; // 'id@lid' → 'telefone@s.whatsapp.net' (o que a biblioteca já sabe)
   const deps = {
     abrirAuth: async () => ({ state: { creds: estadoAuth, keys: {} }, salvarCreds: async () => {}, apagarTudo: async () => {} }),
     criarSocket: async () => {
@@ -189,6 +190,7 @@ function falsos() {
       const sock = {
         ev: { on: (ev, fn) => (ouvintes[ev] ??= []).push(fn) },
         user: { id: '5511999990000:3@s.whatsapp.net', name: 'Caju' },
+        signalRepository: { lidMapping: { getPNForLID: async (jid) => mapaLid[jid] ?? null } },
         emitir: (ev, dado) => (ouvintes[ev] ?? []).forEach((f) => f(dado)),
         async sendMessage() {
           return { key: { id: `ENVIADA${(contadorEnvio += 1)}` } };
@@ -205,7 +207,7 @@ function falsos() {
     agendar: () => 0,
     cancelar: () => {},
   };
-  return { deps, socks, estadoAuth, apagou, atual: () => socks.at(-1) };
+  return { deps, socks, estadoAuth, apagou, mapaLid, atual: () => socks.at(-1) };
 }
 
 const esperar = async (cond, ms = 1500) => {
@@ -440,5 +442,58 @@ describe('serviço do WhatsApp com conversas guardadas', () => {
     const s = servidor({ repo, config, tempo });
     await s.svc.retomar();
     assert.equal(s.svc.conversa('5511988887777-s').mensagens[0].texto, 'oifim');
+  });
+
+  const LID = '123456789012345@lid';
+  const doLid = (id, texto, seg2) => ({ key: { id, remoteJid: LID, fromMe: false }, pushName: 'Cliente Oculto', messageTimestamp: seg2, message: { conversation: texto } });
+
+  test('contato com telefone oculto (id "-l"): ao descobrir o telefone, a conversa vira a do telefone (e o "Ligar" funciona)', async () => {
+    const repo = criarRepoMemoria();
+    const tempo = { t: AGORA };
+    const a = servidor({ repo, config, tempo });
+    a.f.mapaLid[LID] = '5511991007791@s.whatsapp.net';
+    await conectado(a);
+    a.f.atual().emitir('messages.upsert', { type: 'notify', messages: [doLid('L1', 'Oi, aqui é o cliente', seg(AGORA - 5000)), zapMsg('T0', '5511991007791', 'mensagem antiga pelo telefone', seg(AGORA - 9000))] });
+    await esperar(() => a.svc.conversas().every((c) => c.id.endsWith('-s')));
+    assert.deepEqual(a.svc.conversas().map((c) => [c.id, c.numero]), [['5511991007791-s', '5511991007791']], 'uma só conversa, com telefone');
+    const c = a.svc.conversa('5511991007791-s');
+    assert.deepEqual(c.mensagens.map((m) => m.id), ['T0', 'L1'], 'juntou as mensagens em ordem');
+    assert.equal(c.naoLidas, 2);
+    await fila(a);
+    const guardadas = await repo.zapCarregar({ desdeMs: 0, maxConversas: 10, porConversa: 10 });
+    assert.deepEqual(guardadas.map((g) => [g.id, g.mensagens.map((m) => m.id)]), [['5511991007791-s', ['T0', 'L1']]], 'o banco também só tem a conversa do telefone');
+    // mensagem seguinte do id oculto já cai na conversa do telefone
+    a.f.atual().emitir('messages.upsert', { type: 'notify', messages: [doLid('L2', 'e outra', seg(AGORA - 1000))] });
+    assert.deepEqual(a.svc.conversa('5511991007791-s').mensagens.map((m) => m.id), ['T0', 'L1', 'L2']);
+    assert.equal(a.svc.conversas().length, 1);
+  });
+
+  test('sem mapeamento o contato fica sem telefone; quando o WhatsApp avisa (evento ou histórico), ele ganha o telefone', async () => {
+    const repo = criarRepoMemoria();
+    const tempo = { t: AGORA };
+    const a = servidor({ repo, config, tempo });
+    await conectado(a);
+    a.f.atual().emitir('messages.upsert', { type: 'notify', messages: [doLid('L1', 'oi', seg(AGORA - 5000))] });
+    await new Promise((ok) => setTimeout(ok, 30));
+    assert.deepEqual(a.svc.conversas().map((c) => [c.id, c.numero]), [['123456789012345-l', null]], 'continua oculto');
+    a.f.atual().emitir('lid-mapping.update', { lid: LID, pn: '5511991007791@s.whatsapp.net' });
+    assert.deepEqual(a.svc.conversas().map((c) => [c.id, c.numero]), [['5511991007791-s', '5511991007791']]);
+    await fila(a);
+    assert.deepEqual((await repo.zapCarregar({ desdeMs: 0, maxConversas: 10, porConversa: 10 })).map((g) => g.id), ['5511991007791-s']);
+
+    const b = servidor({ repo: criarRepoMemoria(), config, tempo });
+    await conectado(b);
+    b.f.atual().emitir('messaging-history.set', { messages: [doLid('H1', 'histórico', seg(AGORA - 5000))], lidPnMappings: [{ lid: LID, pn: '5511991007791@s.whatsapp.net' }] });
+    assert.deepEqual(b.svc.conversas().map((c) => c.id), ['5511991007791-s'], 'o histórico já entra na conversa do telefone');
+  });
+
+  test('mapeamento inválido é ignorado (nada de telefone de grupo ou lixo virando conversa)', async () => {
+    const repo = criarRepoMemoria();
+    const a = servidor({ repo, config, tempo: { t: AGORA } });
+    await conectado(a);
+    a.f.atual().emitir('messages.upsert', { type: 'notify', messages: [doLid('L1', 'oi', seg(AGORA - 5000))] });
+    for (const pn of ['120363025@g.us', 'status@broadcast', '../x@s.whatsapp.net', null, '123456789012345@lid']) a.f.atual().emitir('lid-mapping.update', { lid: LID, pn });
+    a.f.atual().emitir('lid-mapping.update', { lid: '5511991007791@s.whatsapp.net', pn: '5511991007791@s.whatsapp.net' });
+    assert.deepEqual(a.svc.conversas().map((c) => c.id), ['123456789012345-l']);
   });
 });

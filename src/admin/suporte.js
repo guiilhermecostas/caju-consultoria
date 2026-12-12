@@ -20,6 +20,12 @@ export function formatarNumero(d) {
   const m = /^55(\d{2})(\d{4,5})(\d{4})$/.exec(d ?? '');
   return m ? `+55 (${m[1]}) ${m[2]}-${m[3]}` : d ? `+${d}` : '';
 }
+/** Por que não dá para ligar nesta conversa (null = dá). */
+export function motivoSemLigacao(c) {
+  if (numeroParaLigar(c?.numero)) return null;
+  if (!c?.numero) return 'O WhatsApp escondeu o telefone deste contato, então não dá para ligar por aqui. Peça o número na conversa.';
+  return 'Só dá para ligar para telefones do Brasil (celular ou fixo com DDD).';
+}
 export const nomeDaConversa = (c) => c.nome || formatarNumero(c.numero) || 'Contato';
 
 function desenharQr(canvas, { tamanho, linhas }) {
@@ -256,7 +262,12 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
   /* ───────── ligações ───────── */
   function ligarAgora() {
     const c = conversaAberta;
-    if (!c || !numeroParaLigar(c.numero)) return;
+    if (!c) return;
+    const semLigacao = motivoSemLigacao(c);
+    if (semLigacao) {
+      avisar(semLigacao, 'erro');
+      return;
+    }
     if (ligacoesAtivas === false) {
       avisar('As ligações ainda não foram ativadas neste sistema. Falta cadastrar a conta da Twilio no servidor.', 'erro');
       return;
@@ -301,11 +312,11 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
         const noFim = rolarFim || caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 80;
         ultimaVista = assinatura;
         q('.adm-sup__quem strong').textContent = nomeDaConversa(c);
-        q('.adm-sup__quem span').textContent = formatarNumero(c.numero);
-        const ligavel = !!numeroParaLigar(c.numero);
-        const botaoLigar = q('[data-sup-ligar]');
-        botaoLigar.disabled = !ligavel;
-        botaoLigar.title = ligavel ? 'Ligar para este cliente pelo painel' : 'Esta conversa não mostra o telefone do contato, então não dá para ligar.';
+        const semLigacao = motivoSemLigacao(c);
+        q('.adm-sup__quem span').textContent = formatarNumero(c.numero) || 'Telefone oculto pelo WhatsApp';
+        const botaoLigar = q('[data-sup-ligar]'); // fica clicável: sem telefone, o clique explica o motivo (um botão mudo parecia quebrado)
+        botaoLigar.setAttribute('aria-disabled', semLigacao ? 'true' : 'false');
+        botaoLigar.title = semLigacao ?? 'Ligar para este cliente pelo painel';
         q('.adm-sup__topo .adm-sup__etqs').replaceChildren(...(c.etiquetas ?? []).map(chipEtiqueta)); // vêm do CRM (cliente com este WhatsApp)
         let dia = '';
         caixa.replaceChildren(

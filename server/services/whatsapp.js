@@ -166,6 +166,47 @@ export function criarServicoWhatsapp({
     return lidParaTelefone.get(id) ?? id;
   }
 
+  /**
+   * O WhatsApp esconde o telefone de alguns contatos (id "-l"). Quando descobrimos o telefone, a conversa do id oculto
+   * passa a ser a do telefone (junta as mensagens, sem repetir) e o botão "Ligar" passa a funcionar.
+   */
+  function aprenderLid(lidJid, pnJid) {
+    const lidId = idDoJid(lidJid);
+    const pnId = idDoJid(pnJid);
+    if (!lidId?.endsWith('-l') || !pnId?.endsWith('-s')) return;
+    lidParaTelefone.set(lidId, pnId);
+    const velho = chats.get(lidId);
+    if (!velho) return;
+    chats.delete(lidId);
+    const c = chatDe(pnId, velho.nome);
+    const ja = new Set(c.mensagens.map((m) => m.id));
+    for (const m of velho.mensagens) if (!ja.has(m.id)) c.mensagens.push(m);
+    c.mensagens.sort((a, b) => a.em - b.em);
+    const saiu = c.mensagens.length > lim.maxMensagens ? c.mensagens.splice(0, c.mensagens.length - lim.maxMensagens) : [];
+    c.ultimoEm = Math.max(c.ultimoEm, velho.ultimoEm);
+    c.naoLidas += velho.naoLidas;
+    c.donoNumero ??= velho.donoNumero;
+    const chat = { id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.donoNumero, naoLidas: c.naoLidas, ultimoEm: c.ultimoEm };
+    const registros = velho.mensagens.filter((m) => !saiu.includes(m)).map((m) => ({ id: m.id, deMim: m.deMim, textoCifrado: cofre.cifrar(m.texto, rotulo(c.id, m.id)), midia: m.midia, em: m.em }));
+    persistir('fundir-lid', async () => {
+      for (const msg of registros) await repo.zapGravarMensagem({ chat, msg });
+      await repo.zapApagarConversas([lidId]); // as linhas antigas (id oculto) saem; as do telefone já estão gravadas
+    });
+  }
+
+  const lidsTentados = new Set(); // cada id oculto é consultado uma vez por conexão
+  /** Pergunta à biblioteca se ela já sabe o telefone deste id oculto (consulta local, não manda nada ao contato). */
+  async function descobrirTelefone(minha, s, lidId) {
+    if (!lidId.endsWith('-l') || lidsTentados.has(lidId)) return;
+    lidsTentados.add(lidId);
+    try {
+      const pn = await s.signalRepository?.lidMapping?.getPNForLID?.(jidDoId(lidId));
+      if (pn && vigente(minha, s)) aprenderLid(jidDoId(lidId), pn);
+    } catch {
+      /* sem mapeamento: a conversa segue sem telefone */
+    }
+  }
+
   function chatDe(id, nome = null) {
     let c = chats.get(id);
     if (!c) {
@@ -243,6 +284,7 @@ export function criarServicoWhatsapp({
       perfil = { numero: /^(\d{5,20})/.exec(id)?.[1] ?? null, nome: sanear(sock?.user?.name, 80) || null };
       log.info('[whatsapp] conectado');
       adotarNumero();
+      for (const id of [...chats.keys()]) descobrirTelefone(minha, s, id); // conversas restauradas com id oculto
     } else if (connection === 'connecting' && estado !== 'aguardando-qr') {
       estado = 'conectando';
     } else if (connection === 'close') {
@@ -307,15 +349,21 @@ export function criarServicoWhatsapp({
         return;
       }
       sock = s;
+      lidsTentados.clear();
       s.ev.on('creds.update', () => auth.salvarCreds().catch((e) => log.error('[whatsapp] não consegui salvar a sessão:', e.message)));
       s.ev.on('connection.update', (u) => aoAtualizarConexao(minha, s, u));
       s.ev.on('messages.upsert', ({ messages = [], type }) => {
         if (!vigente(minha, s)) return;
         for (const m of messages) registrar(m, { historico: type !== 'notify' });
+        for (const id of new Set(messages.map((m) => idDoJid(m?.key?.remoteJid)))) if (id?.endsWith('-l') && chats.has(id)) descobrirTelefone(minha, s, id);
       });
-      s.ev.on('messaging-history.set', ({ messages = [] }) => {
+      s.ev.on('messaging-history.set', ({ messages = [], lidPnMappings = [] }) => {
         if (!vigente(minha, s)) return;
+        for (const par of lidPnMappings) aprenderLid(par?.lid, par?.pn); // antes das mensagens: já entram na conversa do telefone
         for (const m of messages) registrar(m, { historico: true });
+      });
+      s.ev.on('lid-mapping.update', (par) => {
+        if (vigente(minha, s)) aprenderLid(par?.lid, par?.pn);
       });
       s.ev.on('contacts.upsert', (lista = []) => {
         if (!vigente(minha, s)) return;
@@ -358,6 +406,7 @@ export function criarServicoWhatsapp({
       persistir('apagar-tudo', () => repo.zapApagarTudo()); // reforço: o `desconectar` já apagou antes e conferiu
     }
     qr = null;
+    lidsTentados.clear();
     perfil = { numero: null, nome: null };
     tentativas = 0;
     estado = 'desconectado';
