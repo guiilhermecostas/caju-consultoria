@@ -233,6 +233,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
       const chave = chaveZap(numero);
       if (await repo.numeroBloqueado(chave, new Date(agora() - PROSPECCAO.recusaBloqueioDias * 86_400_000))) return;
       if (await temReuniaoFutura(chave)) return; // quem já tem reunião marcada é atendido pelo fluxo de remarcação
+      if (await repo.followupAtivo(chave)) return; // quem está em follow-up depois de uma reunião já tem a SDR IA conversando
       const ultima = await repo.ultimaProspeccao(chave);
       if (ultima && agora() - new Date(ultima.criado_em).getTime() < PROSPECCAO.novaProspeccaoDias * 86_400_000) return; // não insiste com quem já foi procurado há pouco
       if ((await repo.contarProspeccoesDesde(localParaUtc(hojeSP(relogio()), '00:00'))) >= cfg.aberturasPorDia) {
@@ -558,6 +559,8 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
       } catch (erro) {
         log.error('[prospeccao] IA fora do ar, seguindo com as regras fixas:', erro.message);
       }
+       // o cliente escreveu mais (ou está digitando/gravando) enquanto a IA pensava: nada foi feito ainda; tudo sai junto, numa resposta só
+      if (caixa.cederSeEscrevendo(chatId, numero, texto)) return;
     }
     if (fase === 'escolha' && opcoes.length === 1 && intencao === 'aceitou') [intencao, escolhido] = ['escolheu', 0];
 

@@ -12,11 +12,19 @@ const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? is
 // Colunas que o servidor pode gravar numa ligação (lista fechada).
 const COLUNAS_LIGACAO = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
 const itemSdrIa = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: r.atualizado_em ? iso(r.atualizado_em) : undefined } : null);
+const conversaSdrIa = (r) => (r ? { ...r, criada_em: iso(r.criada_em), atualizada_em: iso(r.atualizada_em) } : null);
 const acaoSdr = (r) => (r ? { ...r, criado_em: iso(r.criado_em) } : null);
 const ligacao = (r) => (r ? { ...r, duracao_s: Number(r.duracao_s), criado_em: iso(r.criado_em), iniciada_em: r.iniciada_em ? iso(r.iniciada_em) : null, encerrada_em: r.encerrada_em ? iso(r.encerrada_em) : null } : null);
 // Colunas que o servidor pode gravar numa prospecção (lista fechada: nome de coluna nunca vem do cliente).
 const COLUNAS_PROSPECCAO = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'remarcacoes', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em', 'retorno_id'];
 const TEMPOS_PROSPECCAO = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em'];
+// Follow-up automático e resultado da reunião (listas fechadas: nome de coluna nunca vem do cliente).
+const COLUNAS_FOLLOWUP = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em'];
+const TEMPOS_FOLLOWUP = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em'];
+const followup = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), proximo_em: r.proximo_em ? iso(r.proximo_em) : null, ultima_nossa_em: r.ultima_nossa_em ? iso(r.ultima_nossa_em) : null, ultima_cliente_em: r.ultima_cliente_em ? iso(r.ultima_cliente_em) : null } : null);
+// date do Postgres sai como texto 'AAAA-MM-DD' (o driver o transformaria em Date no fuso do servidor).
+const SELECT_RESULTADO = `r.id, r.agendamento_id, r.lead_id, r.resultado, r.servico, r.valor_centavos, r.forma, r.parcelas, r.motivo, r.fechamento_em::text as fechamento_em, r.venda_id, r.motivo_cliente, r.followup_auto, r.fechamento_avisado_em, r.registrado_por, r.registrado_em, r.atualizado_em`;
+const resultado = (r) => (r ? { ...r, valor_centavos: r.valor_centavos === null ? null : Number(r.valor_centavos), fechamento_avisado_em: r.fechamento_avisado_em ? iso(r.fechamento_avisado_em) : null, registrado_em: iso(r.registrado_em), atualizado_em: iso(r.atualizado_em) } : null);
 const prospeccao = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), proximo_em: r.proximo_em ? iso(r.proximo_em) : null, ultima_nossa_em: r.ultima_nossa_em ? iso(r.ultima_nossa_em) : null, ultima_cliente_em: r.ultima_cliente_em ? iso(r.ultima_cliente_em) : null, lida_em: r.lida_em ? iso(r.lida_em) : null } : null);
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
@@ -668,19 +676,38 @@ export function criarRepoPostgres(db) {
     },
 
     // ───────── SDR IA: conversa e conhecimento ─────────
-    /** Guarda uma mensagem do chat (só inclusão: o usuário do app não tem update nem delete nesta tabela). */
-    async registrarMensagemSdrIa({ autorEmail, autorNome = '', papel, texto, em = null }) {
-      const r = await q('registrarMensagemSdrIa', 'insert into public.caju_sdria_mensagens (autor_email, autor_nome, papel, texto, criado_em) values ($1, $2, $3, $4, coalesce($5::timestamptz, now())) returning *', [autorEmail, autorNome, papel, texto, em ? new Date(em).toISOString() : null]);
+    /** Cria uma conversa (pública). Nunca se apaga. */
+    async criarConversaSdrIa({ titulo, criadaPorEmail, criadaPorNome = '' }) {
+      const r = await q('criarConversaSdrIa', 'insert into public.caju_sdria_conversas (titulo, criada_por_email, criada_por_nome) values ($1, $2, $3) returning *', [titulo, criadaPorEmail, criadaPorNome]);
+      return conversaSdrIa(r.rows[0]);
+    },
+
+    async obterConversaSdrIa(id) {
+      return conversaSdrIa((await q('obterConversaSdrIa', 'select * from public.caju_sdria_conversas where id = $1', [id])).rows[0]);
+    },
+
+    /** As mais recentes primeiro (pela última mensagem). */
+    async listarConversasSdrIa({ limite = 100 } = {}) {
+      return (await q('listarConversasSdrIa', 'select * from public.caju_sdria_conversas order by atualizada_em desc, criada_em desc limit $1', [Math.min(limite, 500)])).rows.map(conversaSdrIa);
+    },
+
+    /** Guarda uma mensagem do chat (só inclusão: o usuário do app não tem update nem delete na tabela) e marca a conversa como mexida agora. */
+    async registrarMensagemSdrIa({ conversaId, autorEmail, autorNome = '', papel, texto, em = null }) {
+      const quando = em ? new Date(em).toISOString() : null;
+      const r = await q('registrarMensagemSdrIa', 'insert into public.caju_sdria_mensagens (conversa_id, autor_email, autor_nome, papel, texto, criado_em) values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now())) returning *', [conversaId, autorEmail, autorNome, papel, texto, quando]);
+      await q('tocarConversaSdrIa', 'update public.caju_sdria_conversas set atualizada_em = greatest(atualizada_em, $2::timestamptz) where id = $1', [conversaId, r.rows[0].criado_em]);
       return itemSdrIa(r.rows[0]);
     },
 
-    async listarMensagensSdrIa({ limite = 200 } = {}) {
-      const r = await q('listarMensagensSdrIa', 'select * from public.caju_sdria_mensagens order by criado_em desc, id desc limit $1', [Math.min(limite, 1000)]);
+    /** As últimas `limite` mensagens DA CONVERSA, da mais antiga para a mais nova. */
+    async listarMensagensSdrIa({ conversaId, limite = 200 } = {}) {
+      const r = await q('listarMensagensSdrIa', 'select * from public.caju_sdria_mensagens where conversa_id = $1 order by criado_em desc, id desc limit $2', [conversaId, Math.min(limite, 1000)]);
       return r.rows.map(itemSdrIa).reverse();
     },
 
-    async contarMensagensSdrIaDesde(desdeIso) {
-      return (await q('contarMensagensSdrIaDesde', `select count(*)::int as n from public.caju_sdria_mensagens where papel = 'equipe' and criado_em >= $1`, [new Date(desdeIso).toISOString()])).rows[0].n;
+    /** Mensagens da EQUIPE desde um instante (de todos, ou só de uma pessoa). */
+    async contarMensagensSdrIaDesde(desdeIso, autorEmail = null) {
+      return (await q('contarMensagensSdrIaDesde', `select count(*)::int as n from public.caju_sdria_mensagens where papel = 'equipe' and criado_em >= $1 and ($2::text is null or autor_email = $2)`, [new Date(desdeIso).toISOString(), autorEmail])).rows[0].n;
     },
 
     async listarConhecimento({ apenasAtivos = false, limite = 400 } = {}) {
@@ -752,6 +779,18 @@ export function criarRepoPostgres(db) {
       return r.rows.map((v) => ({ lead_id: v.lead_id, valor_centavos: Number(v.valor_centavos), criado_em: iso(v.criado_em) }));
     },
 
+    /** Vendas com quem registrou (nome) e o instante: só o que o Overview e o desempenho por pessoa usam. */
+    async desempenhoVendas() {
+      const r = await q('desempenhoVendas', 'select lead_id, valor_centavos, criado_por, criado_em from public.caju_crm_vendas limit 50000');
+      return r.rows.map((v) => ({ lead_id: v.lead_id, valor_centavos: Number(v.valor_centavos), criado_por: v.criado_por, criado_em: iso(v.criado_em) }));
+    },
+
+    /** Reuniões (qualquer origem) criadas ou iniciadas a partir de `desde`: só id, situação e instantes. */
+    async desempenhoAgendamentos({ desde }) {
+      const r = await q('desempenhoAgendamentos', 'select id, status, origem, inicio, criado_em from public.caju_agendamentos where criado_em >= $1 or inicio >= $1 limit 50000', [new Date(desde).toISOString()]);
+      return r.rows.map((a) => ({ id: a.id, status: a.status, origem: a.origem ?? 'site', inicio: iso(a.inicio), criado_em: iso(a.criado_em) }));
+    },
+
     // ───────── prospecção automática (SDR por WhatsApp) ─────────
     /** Cria a prospecção. Devolve null se esta ligação já gerou uma ou se o número já tem uma ativa (índices únicos parciais). */
     async criarProspeccao({ chave, numero, leadId = null, ligacaoId = null, nome = '', responsavel, proximoEm = null, contexto = {} }) {
@@ -816,8 +855,136 @@ export function criarRepoPostgres(db) {
 
     /** Este número pediu para parar (permanente) ou recusou depois de `recusouDesdeIso`? */
     async numeroBloqueado(chave, recusouDesdeIso) {
-      const r = await q('numeroBloqueado', `select 1 from public.caju_prospeccoes where chave = $1 and (motivo_fim = 'pediu-parar' or (motivo_fim = 'recusou' and atualizado_em >= $2)) limit 1`, [chave, new Date(recusouDesdeIso).toISOString()]);
+      const desde = new Date(recusouDesdeIso).toISOString();
+      // o "pare" dito no follow-up também vale para toda prospecção: as duas tabelas são lidas
+      const r = await q('numeroBloqueado', `select 1 from public.caju_prospeccoes where chave = $1 and (motivo_fim = 'pediu-parar' or (motivo_fim = 'recusou' and atualizado_em >= $2))
+        union all select 1 from public.caju_followups where chave = $1 and (motivo_fim = 'pediu-parar' or (motivo_fim = 'recusou' and atualizado_em >= $2)) limit 1`, [chave, desde]);
       return r.rows.length > 0;
+    },
+
+    // ───────── resultado da reunião ─────────
+    async obterResultado(agendamentoId) {
+      return resultado((await q('obterResultado', `select ${SELECT_RESULTADO} from public.caju_reuniao_resultados r where r.agendamento_id = $1`, [agendamentoId])).rows[0]);
+    },
+
+    /** Cria o resultado da reunião ou atualiza o que já existe (no máximo um por reunião). Mudou o dia de fechar ou o resultado: o aviso do dia vale de novo. */
+    async salvarResultado({ agendamentoId, leadId = null, resultado: res, servico = null, valorCentavos = null, forma = null, parcelas = null, motivo = null, fechamentoEm = null, vendaId = null, motivoCliente = null, followupAuto = false, registradoPor }) {
+      const r = await q(
+        'salvarResultado',
+        `insert into public.caju_reuniao_resultados as r (agendamento_id, lead_id, resultado, servico, valor_centavos, forma, parcelas, motivo, fechamento_em, venda_id, motivo_cliente, followup_auto, registrado_por)
+         select $1::uuid, (select id from public.caju_crm_leads where id = $2::uuid), $3::text, $4::text, $5::bigint, $6::text, $7::integer, $8::text, $9::date, (select id from public.caju_crm_vendas where id = $10::uuid), $11::text, $12::boolean, $13::text
+         where exists (select 1 from public.caju_agendamentos where id = $1::uuid)
+         on conflict (agendamento_id) do update set
+           lead_id = excluded.lead_id, resultado = excluded.resultado, servico = excluded.servico, valor_centavos = excluded.valor_centavos, forma = excluded.forma, parcelas = excluded.parcelas,
+           motivo = excluded.motivo, venda_id = excluded.venda_id, motivo_cliente = excluded.motivo_cliente, followup_auto = excluded.followup_auto, registrado_por = excluded.registrado_por, atualizado_em = now(),
+           fechamento_avisado_em = case when excluded.fechamento_em is distinct from r.fechamento_em or excluded.resultado <> r.resultado then null else r.fechamento_avisado_em end,
+           fechamento_em = excluded.fechamento_em
+         returning id`,
+        [agendamentoId, leadId, res, servico, valorCentavos, forma, parcelas, motivo, fechamentoEm, vendaId, motivoCliente, followupAuto, registradoPor],
+      );
+      return r.rows[0] ? this.obterResultado(agendamentoId) : null;
+    },
+
+    /** Só o que o servidor muda sozinho depois (o que o cliente disse no follow-up). */
+    async atualizarResultado(agendamentoId, campos) {
+      const chaves = ['motivo_cliente', 'motivo'].filter((c) => c in campos);
+      if (!chaves.length) return this.obterResultado(agendamentoId);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      await q('atualizarResultado', `update public.caju_reuniao_resultados set ${sets}, atualizado_em = now() where agendamento_id = $1`, [agendamentoId, ...chaves.map((c) => campos[c])]);
+      return this.obterResultado(agendamentoId);
+    },
+
+    async listarResultados(agendamentoIds) {
+      if (!agendamentoIds.length) return [];
+      return (await q('listarResultados', `select ${SELECT_RESULTADO} from public.caju_reuniao_resultados r where r.agendamento_id = any($1::uuid[])`, [agendamentoIds])).rows.map(resultado);
+    },
+
+    /** Vendas agendadas (com os dados da reunião), pelo dia de fechar. */
+    async listarVendasAgendadas({ limite = 500 } = {}) {
+      const linhas = (await q('listarVendasAgendadas', `select ${SELECT_RESULTADO}, to_jsonb(a) as agendamento from public.caju_reuniao_resultados r join public.caju_agendamentos a on a.id = r.agendamento_id where r.resultado = 'venda-agendada' order by r.fechamento_em asc limit $1`, [Math.min(limite, 1000)])).rows;
+      return linhas.map(({ agendamento, ...r }) => ({ ...resultado(r), agendamento: normalizar(agendamento) }));
+    },
+
+    /** O aviso do dia de fechar sai UMA vez só (atômico): devolve null se outra rodada chegou primeiro. */
+    async reservarAvisoFechamento(agendamentoId) {
+      const r = await q('reservarAvisoFechamento', `update public.caju_reuniao_resultados set fechamento_avisado_em = now() where agendamento_id = $1 and resultado = 'venda-agendada' and fechamento_avisado_em is null returning id`, [agendamentoId]);
+      return r.rows[0] ? this.obterResultado(agendamentoId) : null;
+    },
+
+    /** Reuniões confirmadas que já começaram (até `dias` atrás) e ainda não têm resultado. */
+    async listarReunioesSemResultado({ agora, dias = 30, limite = 100 }) {
+      const ate = new Date(agora).toISOString();
+      const desde = new Date(+new Date(agora) - dias * 86_400_000).toISOString();
+      return (await q('listarReunioesSemResultado', `select a.* from public.caju_agendamentos a where a.status = 'confirmado' and a.inicio <= $1 and a.inicio >= $2 and not exists (select 1 from public.caju_reuniao_resultados r where r.agendamento_id = a.id) order by a.inicio desc limit $3`, [ate, desde, limite])).rows.map(normalizar);
+    },
+
+    // ───────── follow-up automático ─────────
+    /** Cria o follow-up. Devolve null se o número já tem um ativo (nunca duas conversas ao mesmo tempo). */
+    async criarFollowup({ chave, numero, agendamentoId = null, leadId = null, nome = '', responsavel, proximoEm = null, contexto = {} }) {
+      const r = (
+        await q(
+          'criarFollowup',
+          `insert into public.caju_followups (chave, numero, agendamento_id, lead_id, nome, responsavel_email, proximo_em, contexto)
+           values ($1, $2, (select id from public.caju_agendamentos where id = $3), (select id from public.caju_crm_leads where id = $4), $5, $6, $7, $8::jsonb)
+           on conflict do nothing returning *`,
+          [chave, numero, agendamentoId, leadId, nome, responsavel, proximoEm ? new Date(proximoEm).toISOString() : null, JSON.stringify(contexto)],
+        )
+      ).rows[0];
+      return followup(r);
+    },
+
+    async obterFollowup(id) {
+      return followup((await q('obterFollowup', 'select * from public.caju_followups where id = $1', [id])).rows[0]);
+    },
+
+    async atualizarFollowup(id, campos) {
+      const chaves = COLUNAS_FOLLOWUP.filter((c) => c in campos);
+      if (!chaves.length) return this.obterFollowup(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}${c === 'contexto' ? '::jsonb' : ''}`).join(', ');
+      const valores = chaves.map((c) => (c === 'contexto' ? JSON.stringify(campos[c]) : TEMPOS_FOLLOWUP.includes(c) && campos[c] ? new Date(campos[c]).toISOString() : campos[c]));
+      return followup((await q('atualizarFollowup', `update public.caju_followups set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...valores])).rows[0]);
+    },
+
+    /** Passa de um dos estados `de` para `para` UMA vez só (atômico no banco). */
+    async reservarFollowup(id, de, para) {
+      return followup((await q('reservarFollowup', 'update public.caju_followups set estado = $3, atualizado_em = now() where id = $1 and estado = any($2::text[]) returning *', [id, de, para])).rows[0]);
+    },
+
+    async followupAtivo(chave) {
+      return followup((await q('followupAtivo', `select * from public.caju_followups where chave = $1 and estado <> 'encerrado' limit 1`, [chave])).rows[0]);
+    },
+
+    /** O mais recente deste número, em qualquer estado. */
+    async ultimoFollowup(chave) {
+      return followup((await q('ultimoFollowup', 'select * from public.caju_followups where chave = $1 order by criado_em desc limit 1', [chave])).rows[0]);
+    },
+
+    /** Os ativos e os que mudaram depois de `desdeIso` (o servidor monta o índice por número com isto). */
+    async listarFollowupsDesde(desdeIso) {
+      return (await q('listarFollowupsDesde', `select * from public.caju_followups where estado <> 'encerrado' or atualizado_em >= $1 order by criado_em limit 1000`, [new Date(desdeIso).toISOString()])).rows.map(followup);
+    },
+
+    /** O que o servidor precisa fazer agora: 1ª mensagem e lembretes na hora + envios que travaram (`enviando` há mais de `presaMin` minutos). */
+    async listarFollowupsDevidos({ agora, limite = 20, presaMin = 10 }) {
+      const t = new Date(agora);
+      const presa = new Date(+t - presaMin * 60_000).toISOString();
+      return (
+        await q(
+          'listarFollowupsDevidos',
+          `select * from public.caju_followups where (estado in ('pendente', 'aguardando', 'conversando') and proximo_em is not null and proximo_em <= $1) or (estado = 'enviando' and atualizado_em <= $2) order by coalesce(proximo_em, atualizado_em) asc limit $3`,
+          [t.toISOString(), presa, limite],
+        )
+      ).rows.map(followup);
+    },
+
+    /** O follow-up mais recente de cada reunião (para a lista da aba Reuniões mostrar o andamento). */
+    async listarFollowupsPorAgendamento(agendamentoIds) {
+      if (!agendamentoIds.length) return [];
+      return (await q('listarFollowupsPorAgendamento', 'select distinct on (agendamento_id) * from public.caju_followups where agendamento_id = any($1::uuid[]) order by agendamento_id, criado_em desc', [agendamentoIds])).rows.map(followup);
+    },
+
+    async contarFollowupsDesde(desdeIso) {
+      return (await q('contarFollowupsDesde', 'select count(*)::int as n from public.caju_followups where criado_em >= $1', [new Date(desdeIso).toISOString()])).rows[0].n;
     },
 
     async contarProspeccoesDesde(desdeIso) {

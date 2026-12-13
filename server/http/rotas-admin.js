@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
 import { lerCookie } from '../lib/seguranca.js';
-import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, esquemaRenomearConvidado, validar } from '../lib/validacao.js';
+import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, esquemaRenomearConvidado, esquemaResultadoReuniao, validar } from '../lib/validacao.js';
 import { HORA, MIN, NOME_COOKIE, exigir, exigirGestor, limitar } from './middleware.js';
 import { rotasAtividade } from './rotas-atividade.js';
 import { rotasCrm } from './rotas-crm.js';
+import { rotasDesempenho } from './rotas-desempenho.js';
 import { rotasEquipe } from './rotas-equipe.js';
 import { rotasKpi } from './rotas-kpi.js';
 import { rotasSdrIa } from './rotas-sdria.js';
@@ -13,7 +14,7 @@ import { rotasSdr } from './rotas-sdr.js';
 import { rotasSuporte } from './rotas-suporte.js';
 import { rotasMetas } from './rotas-metas.js';
 
-export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, atividade, metas, kpi, sdria, acoes, config, limites, log = console }) {
+export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, acoes, config, limites, log = console }) {
   const r = Router();
   const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
   const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
@@ -45,13 +46,14 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
 
   // Cada área exige a permissão dela (o menu escondido no navegador é só conforto; quem recusa é o servidor).
   r.use('/sdr', exigir('sdr'), rotasSdr({ sdr, abordagem, crm, acoes, limites }));
-  r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, limites }));
+  r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, limites }));
   r.use('/crm', exigir('crm'), rotasCrm({ crm, agenda, limites }));
   r.use('/ligacoes', rotasLigacoes({ ligacoes, limites })); // serve Suporte, CRM e SDR: a regra de cada uma está dentro
   r.use('/equipe', rotasEquipe({ equipe }));
   r.use('/atividade', rotasAtividade({ atividade, limites }));
-  r.use('/sdria', exigirGestor, rotasSdrIa({ sdria, limites })); // treinar a IA que fala com os clientes: só dono e acesso total
+  r.use('/sdria', rotasSdrIa({ sdria, limites })); // conversas públicas para toda a equipe logada; mudar o que a IA aprendeu é só de dono e acesso total (dentro do roteador)
   r.use('/kpi', exigirGestor, rotasKpi({ kpi, limites })); // desempenho da equipe: só dono e quem tem acesso total
+  r.use('/', rotasDesempenho({ desempenho, limites })); // /overview: toda pessoa logada · /desempenho: só dono e acesso total (dentro do roteador)
   r.use('/metas', rotasMetas({ metas, limites })); // sem permissão de área: toda pessoa logada tem as suas metas
 
   r.get('/sessao', (req, res) => {
@@ -68,7 +70,15 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
 
   r.get('/agendamentos', exigir('reunioes'), async (req, res) => {
     const filtro = esquemaFiltro.parse(req.query.filtro);
-    res.json({ filtro, agendamentos: await admin.listar(filtro) });
+    res.json({ filtro, agendamentos: await resultados.anexar(await admin.listar(filtro)) }); // cada reunião vem com o resultado e o andamento do follow-up
+  });
+
+  // Resultado da reunião: o que aconteceu (vendeu · não vendeu · venda agendada). Quem registra é a sessão; o servidor confere tudo.
+  r.get('/resultados/pendentes', exigir('reunioes'), async (req, res) => res.json(await resultados.pendentes()));
+  r.get('/resultados/vendas-agendadas', exigir('reunioes'), async (req, res) => res.json(await resultados.vendasAgendadas()));
+  r.put('/agendamentos/:id/resultado', exigir('reunioes'), limitar(HORA, 120, 'Muitos registros seguidos. Aguarde um pouco.'), async (req, res) => {
+    const id = validar(esquemaId, req.params.id);
+    res.json({ ok: true, ...(await resultados.registrar(req.admin, id, validar(esquemaResultadoReuniao, req.body))) });
   });
 
   // Encaixe: o painel inclui uma reunião (inclusive para hoje). O servidor decide o relógio e a disponibilidade.

@@ -4,6 +4,7 @@
 
 /** Nome de cada área na tela. "sdr" é a busca de empresas: na tela chama "Novos clientes" (SDR continua sendo a função da pessoa). */
 export const ROTULO_SECAO = Object.freeze({
+  overview: 'Overview',
   reunioes: 'Reuniões',
   meet: 'Meet',
   sdr: 'Novos clientes',
@@ -23,7 +24,10 @@ export const GRUPOS_NAV = Object.freeze([
   { id: 'time', rotulo: 'Time', secoes: Object.freeze(['equipe', 'metas', 'atividade', 'kpi']) },
 ]);
 
+/** Áreas que ficam soltas no topo do menu, fora dos grupos. O Overview (o dia de hoje) é a primeira coisa que se vê ao entrar. */
+export const AREAS_AVULSAS = Object.freeze(['overview']);
+
 /** Todas as áreas, na ordem do menu (a primeira liberada para a pessoa é a que abre ao entrar). */
-export const IDS_AREAS = Object.freeze(GRUPOS_NAV.flatMap((g) => g.secoes));
+export const IDS_AREAS = Object.freeze([...AREAS_AVULSAS, ...GRUPOS_NAV.flatMap((g) => g.secoes)]);
 
 export const grupoDaSecao = (secao) => GRUPOS_NAV.find((g) => g.secoes.includes(secao))?.id ?? null;

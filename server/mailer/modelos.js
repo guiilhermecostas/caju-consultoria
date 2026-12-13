@@ -214,6 +214,18 @@ export function emailAvisoProspeccao({ titulo, texto, nome, numero }) {
   return { assunto: titulo, html, texto: `${texto}\nContato: ${nome || 'sem nome'}${numero ? ` · WhatsApp ${numero}` : ''}\nVeja a conversa na aba Suporte e o retorno na aba CRM do painel.` };
 }
 
+/** Para a equipe: dia de fechar a venda, venda agendada que não fechou ou resultado que pede atenção (aba Reuniões). */
+export function emailAvisoReuniao({ titulo, texto, nome, empresa, numero }) {
+  const html = moldura(
+    titulo,
+    `<h1 style="margin:0 0 12px;font-size:22px;">${e(titulo)}</h1>
+     <p style="margin:0 0 12px;">${e(texto)}</p>
+     ${caixa(rotulo('Cliente', nome || 'Sem nome') + (empresa ? rotulo('Empresa', empresa) : '') + (numero ? rotulo('WhatsApp', numero) : ''))}
+     <p style="margin:0;color:#5b6577;font-size:14px;">Veja os detalhes na aba Reuniões do painel.</p>`,
+  );
+  return { assunto: titulo, html, texto: `${texto}\nCliente: ${nome || 'sem nome'}${empresa ? ` · ${empresa}` : ''}${numero ? ` · WhatsApp ${numero}` : ''}\nVeja os detalhes na aba Reuniões do painel.` };
+}
+
 // ───────── lembrete da reunião (3 h, 1 h e 20 min antes) ─────────
 export function emailLembrete(ag, cfg, tipo, restanteMin) {
   const faltam = quandoFalta(tipo, restanteMin);

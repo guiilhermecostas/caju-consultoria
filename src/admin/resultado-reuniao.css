@@ -1,0 +1,55 @@
+/* Resultado da reunião. Mobile primeiro: alvos de toque ≥ 44 px, campos com 16 px (sem zoom no iPhone), nada estoura a largura. */
+.adm-resultado { max-height: 94dvh; overflow: auto; }
+.adm-resultado__opcoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.adm-resultado__opcao { min-height: 52px; padding: 6px 8px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); font: 700 15px var(--display); color: var(--ink); cursor: pointer; line-height: 1.15; }
+.adm-resultado__opcao[aria-checked='true'] { color: #fff; border-color: var(--ink); background: var(--ink); }
+.adm-resultado__opcao--vendeu[aria-checked='true'] { background: #1c7a3f; border-color: #1c7a3f; }
+.adm-resultado__opcao--nao-vendeu[aria-checked='true'] { background: #b3342a; border-color: #b3342a; }
+.adm-resultado__opcao--venda-agendada[aria-checked='true'] { background: var(--amarelo); color: var(--ink); border-color: var(--ink); }
+.adm-resultado__opcao:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+.adm-resultado__dica { margin: 0; min-height: 1.2em; }
+.adm-resultado__bloco { display: grid; gap: 12px; }
+.adm-resultado__bloco[hidden] { display: none; }
+.adm-resultado__lido { min-height: 1.2em; }
+.adm-resultado .adm-select, .adm-resultado input[type='number'], .adm-resultado input[type='date'] { width: 100%; min-height: 52px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 16px; }
+.adm-resultado textarea { width: 100%; padding: 12px 16px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); font: inherit; font-size: 16px; resize: vertical; }
+.adm-resultado input[type='text'][disabled] { opacity: 0.5; }
+.adm-resultado .adm-check small { display: block; color: var(--muted); font-weight: 400; }
+
+/* bloco dentro do cartão da reunião */
+.adm-resultado-cartao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 12px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--bg); }
+.adm-resultado-cartao__texto { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+.adm-resultado-cartao__texto small { color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+.adm-resultado-cartao__fu { font-weight: 600; }
+.adm-resultado-cartao--pendente { border-color: var(--amarelo); background: #fff8e1; }
+.adm-resultado-cartao--vendeu { border-color: #1c7a3f; background: #e8f6ed; }
+.adm-resultado-cartao--nao-vendeu { border-color: #d98a84; background: #fdeeed; }
+.adm-resultado-cartao--venda-agendada { border-color: var(--amarelo); background: #fff8e1; }
+
+/* painéis do topo da aba (reuniões sem resultado · vendas agendadas) */
+.adm-resultado-painel { margin: 0 0 16px; padding: 16px; border: 1.5px solid var(--line); border-radius: 18px; background: var(--card); display: grid; gap: 10px; }
+.adm-resultado-painel[hidden] { display: none; }
+.adm-resultado-painel--pendentes { border-color: var(--amarelo); background: #fff8e1; }
+.adm-resultado-painel__titulo { font: 800 18px var(--display); letter-spacing: -0.02em; margin: 0; }
+.adm-resultado-painel__lista { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-resultado-painel__lista--vendas { display: grid; gap: 10px; }
+.adm-resultado-painel__lista .adm-btn { min-height: 44px; max-width: 100%; text-align: left; }
+.adm-resultado-painel__venda { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.adm-resultado-painel__info { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.adm-resultado-painel__info span { color: var(--muted); font-size: 14px; }
+.adm-resultado-painel__acoes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-resultado-painel__acoes .adm-btn { min-height: 44px; }
+.adm-resultado-painel__venda--hoje { border-color: #1c7a3f; background: #e8f6ed; }
+.adm-resultado-painel__venda--atrasada { border-color: var(--perigo); background: #fdeeed; }
+.adm-resultado-painel__situacao--hoje { background: #bfe8cd; border-color: #1c7a3f; }
+.adm-resultado-painel__situacao--atrasada { background: #fde4e1; border-color: var(--perigo); color: var(--perigo); }
+
+@media (max-width: 420px) {
+  .adm-resultado__opcoes { grid-template-columns: 1fr; }
+  .adm-resultado__opcao { min-height: 48px; }
+}
+@media (min-width: 640px) {
+  .adm-resultado-painel__venda { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .adm-resultado-painel__acoes { grid-column: auto; }
+}
+.adm-resultado select, .adm-resultado .adm-check, .adm-resultado input { font-family: var(--sans); }

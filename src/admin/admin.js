@@ -6,13 +6,15 @@ import { AVISO_MONITORAMENTO } from '../../shared/atividade.js';
 import { EQUIPES, FATURAMENTOS, rotuloDe } from '../../shared/opcoes.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { criarAtividade } from './atividade.js';
+import { criarOverview } from './overview.js';
 import { criarKpi } from './kpi.js';
 import { criarSdrIa } from './sdria.js';
 import { semEmailReal } from '../../shared/crm.js';
-import { GRUPOS_NAV, IDS_AREAS, ROTULO_SECAO, grupoDaSecao } from '../../shared/navegacao.js';
+import { AREAS_AVULSAS, GRUPOS_NAV, IDS_AREAS, ROTULO_SECAO, grupoDaSecao } from '../../shared/navegacao.js';
 import { criarCrm } from './crm.js';
 import { $, $$, copiar, el } from './dom.js';
 import { criarEncaixe } from './encaixe.js';
+import { criarResultadoReuniao } from './resultado-reuniao.js';
 import { criarEquipe } from './equipe.js';
 import { criarMetas } from './metas.js';
 import { criarDiscador } from './discador.js';
@@ -145,12 +147,18 @@ const encaixe = criarEncaixe({
   },
 });
 
-let secao = 'reunioes';
+const resultadoReuniao = criarResultadoReuniao({
+  hoje: () => chaveDia(new Date()),
+  aoSalvar: () => carregarTudo(),
+  aoSessaoExpirar: (err) => sessaoExpirou(err),
+});
+
+let secao = 'overview';
 let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servidor; o navegador só usa para esconder o que não é da pessoa (o servidor recusa de qualquer jeito)
 const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte, CRM e SDR); sobrevive à troca de aba
 const discador = criarDiscador({ ligacao }); // lista de ligações automática (a partir do SDR ou do CRM)
 const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a), ligacao, discador });
-let areas = {}; // crm, suporte, metas, kpi, sdria, equipe, atividade: criadas a cada login (dependem de quem entrou)
+let areas = {}; // overview, crm, suporte, metas, kpi, sdria, equipe, atividade: criadas a cada login (dependem de quem entrou)
 let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
 let avisoRetornos = null; // aviso fixo "hora de ligar" (retornos do CRM), visível em todas as áreas para quem tem CRM
 const rastro = criarRastro({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')) }); // contador de atividade: só liga para quem não é o dono
@@ -161,8 +169,8 @@ let diaSel = hojeChave;
 
 const expirou = (err) => sessaoExpirou(err);
 const SECOES = Object.fromEntries(IDS_AREAS.map((id) => [id, ROTULO_SECAO[id]])); // na ordem do menu (a primeira liberada abre ao entrar)
-const liberada = (id) => !!usuario && (id === 'metas' ? true : id === 'atividade' ? usuario.papel === 'dono' : id === 'equipe' || id === 'kpi' || id === 'sdria' ? podeGerirEquipe(usuario) : podeAcessar(usuario, id)); // Atividade: só o dono
-const primeiraLiberada = () => Object.keys(SECOES).find(liberada) ?? 'reunioes';
+const liberada = (id) => !!usuario && (id === 'metas' || id === 'sdria' || id === 'overview' ? true : id === 'atividade' ? usuario.papel === 'dono' : id === 'equipe' || id === 'kpi' ? podeGerirEquipe(usuario) : podeAcessar(usuario, id)); // Atividade: só o dono
+const primeiraLiberada = () => Object.keys(SECOES).find(liberada) ?? 'overview';
 const secaoDoHash = () => {
   const h = location.hash.slice(1);
   return Object.hasOwn(SECOES, h) && liberada(h) ? h : primeiraLiberada();
@@ -178,16 +186,17 @@ function pararAreas() {
 
 function montarAreas() {
   pararAreas();
-  for (const id of ['crm', 'suporte', 'metas', 'kpi', 'sdria', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
+  for (const id of ['overview', 'crm', 'suporte', 'metas', 'kpi', 'sdria', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
   const base = { usuario, aoSessaoExpirar: expirou };
   faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
   avisoRetornos = criarAvisoRetornos({ ...base, ligacao, raiz: $('[data-aviso-retornos]'), irPara: (...a) => trocarSecao(...a) });
   areas = {
+    overview: criarOverview({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=overview]'), usuario: () => usuario }),
     crm: criarCrm({ ...base, ligacao, discador, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
     suporte: criarSuporte({ ...base, ligacao, raiz: $('[data-conteudo=suporte]') }),
     metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),
     kpi: criarKpi({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=kpi]') }),
-    sdria: criarSdrIa({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=sdria]') }),
+    sdria: criarSdrIa({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=sdria]'), usuario: () => usuario }),
     equipe: criarEquipe({ ...base, raiz: $('[data-conteudo=equipe]') }),
     atividade: criarAtividade({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=atividade]') }),
   };
@@ -222,12 +231,12 @@ function trocarSecao(nova, params = {}) {
     else b.removeAttribute('aria-current');
   });
   ultimaDoGrupo.set(grupoDaSecao(nova), nova); // tocar no grupo (celular) volta para a última área dele que a pessoa estava usando
-  $(`[data-grupo=${grupoDaSecao(nova)}]`)?.classList.remove('adm-grupo-nav--recolhido'); // abrir uma área sempre abre o grupo dela
   pintarGrupos();
   $('[data-secao][aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // sub-abas roláveis no celular: mantém a área atual à vista
   $$('[data-conteudo]').forEach((c) => (c.hidden = c.dataset.conteudo !== nova));
   rastro.navegou(nova);
-  document.body.classList.toggle('secao-larga', nova === 'crm' || nova === 'suporte' || nova === 'kpi' || nova === 'sdria'); // o quadro do CRM e as conversas pedem mais largura
+  document.body.classList.toggle('secao-chat', nova === 'sdria'); // a SDR IA é um chat de tela cheia (sem o título grande)
+  document.body.classList.toggle('secao-larga', nova === 'overview' || nova === 'crm' || nova === 'suporte' || nova === 'kpi' || nova === 'sdria'); // o quadro do CRM e as conversas pedem mais largura
   $('[data-titulo-secao]').textContent = SECOES[nova];
   $('[data-atualizar]').hidden = nova !== 'reunioes';
   history.replaceState(null, '', nova === primeiraLiberada() ? location.pathname + location.search : `#${nova}`);
@@ -238,7 +247,7 @@ function trocarSecao(nova, params = {}) {
 
 async function carregarTudo() {
   hojeChave = chaveDia(new Date());
-  await Promise.all([carregar(), carregarCalendario()]);
+  await Promise.all([carregar(), carregarCalendario(), resultadoReuniao.carregarPaineis({ pendentes: $('[data-resultados-pendentes]'), vendas: $('[data-vendas-agendadas]') })]);
 }
 
 async function carregar() {
@@ -434,6 +443,7 @@ function cartao(a) {
     contatos,
     ...(a.status === 'confirmado' ? [el('p', { className: 'adm-pequeno adm-lembretes', textContent: linhaLembretes(a) })] : []),
     ...(a.dor ? [el('details', {}, el('summary', { textContent: encaixada ? 'Observação' : 'Maior dor' }), el('p', { textContent: a.dor }))] : []),
+    ...[resultadoReuniao.blocoDoCartao(a)].filter(Boolean),
     ...(a.status === 'confirmado' ? [botoesDaSala(a)] : []),
     rodape,
   );
@@ -473,49 +483,82 @@ $('[data-encaixe-dia]').addEventListener('click', () => encaixe.abrir(diaSel));
 $$('[data-secao]').forEach((b) => b.addEventListener('click', () => trocarSecao(b.dataset.secao)));
 
 /* ───────── menu em grupos (Agendamento · Clientes · Time) ───────── */
-const CHAVE_GRUPOS = 'caju_nav_recolhidos'; // só a preferência de quais grupos ficam fechados neste navegador (nada de dados)
 const celular = matchMedia('(max-width: 860px)');
 const ultimaDoGrupo = new Map();
-const lerRecolhidos = () => {
-  try {
-    const v = JSON.parse(localStorage.getItem(CHAVE_GRUPOS) ?? '[]');
-    return new Set(Array.isArray(v) ? v.filter((id) => GRUPOS_NAV.some((g) => g.id === id)) : []);
-  } catch {
-    return new Set(); // armazenamento bloqueado ou texto estragado: tudo aberto
-  }
-};
-const guardarRecolhidos = () => {
-  try {
-    localStorage.setItem(CHAVE_GRUPOS, JSON.stringify(GRUPOS_NAV.filter((g) => $(`[data-grupo=${g.id}]`).classList.contains('adm-grupo-nav--recolhido')).map((g) => g.id)));
-  } catch {
-    /* sem armazenamento: vale só nesta sessão */
-  }
+const ATRASO_FECHAR_MS = 180; // tira o mouse sem querer por um instante e o grupo não pisca fechando
+/** Por grupo: o que o mantém aberto no computador (mouse em cima, foco do teclado ou "fixado" por um clique/toque). */
+const abertura = new Map(GRUPOS_NAV.map((g) => [g.id, { mouse: false, foco: false, fixado: false, timer: null }]));
+const estaAberto = (id) => {
+  const a = abertura.get(id);
+  return a.mouse || a.foco || a.fixado;
 };
 
 /** Mostra só o que a pessoa pode usar (o servidor recusa o resto de qualquer jeito) e esconde grupos que ficaram vazios. */
 function atualizarMenu() {
   $$('[data-secao]').forEach((b) => (b.hidden = !liberada(b.dataset.secao)));
-  const recolhidos = lerRecolhidos();
-  let visiveis = 0;
+  let visiveis = AREAS_AVULSAS.filter(liberada).length; // o Overview também é uma coluna da barra de baixo no celular
   for (const g of GRUPOS_NAV) {
     const caixa = $(`[data-grupo=${g.id}]`);
     const algum = g.secoes.some(liberada);
     caixa.hidden = !algum;
     if (algum) visiveis += 1;
-    caixa.classList.toggle('adm-grupo-nav--recolhido', recolhidos.has(g.id));
   }
   $('.adm-lateral').style.setProperty('--n-grupos', String(Math.max(visiveis, 1)));
   pintarGrupos();
 }
 
-/** O grupo da área aberta fica marcado. `aria-expanded` diz a verdade em cada tamanho de tela (celular: só o grupo ativo mostra as sub-abas). */
+/**
+ * O grupo da área aberta fica marcado e mostra o nome da área ao lado ("Clientes · CRM"), porque as sub-abas começam fechadas.
+ * `aria-expanded` e `inert` dizem a verdade: fechado no computador = os botões de dentro não recebem foco nem clique.
+ * Celular: o grupo ativo mostra as sub-abas numa linha em cima da barra (sem animação de abrir/fechar).
+ */
 function pintarGrupos() {
   for (const g of GRUPOS_NAV) {
     const caixa = $(`[data-grupo=${g.id}]`);
     const ativo = g.secoes.includes(secao);
+    const aberto = celular.matches ? ativo : estaAberto(g.id);
     caixa.toggleAttribute('data-ativo', ativo);
-    $('[data-grupo-botao]', caixa).setAttribute('aria-expanded', String(celular.matches ? ativo : !caixa.classList.contains('adm-grupo-nav--recolhido')));
+    caixa.classList.toggle('adm-grupo-nav--aberto', !celular.matches && aberto);
+    $('[data-grupo-botao]', caixa).setAttribute('aria-expanded', String(aberto));
+    $('.adm-grupo-nav__itens', caixa).inert = celular.matches ? !ativo : !aberto;
+    $('.adm-grupo-nav__atual', caixa).textContent = ativo ? ROTULO_SECAO[secao] : '';
   }
+}
+
+for (const g of GRUPOS_NAV) {
+  const caixa = $(`[data-grupo=${g.id}]`);
+  const estado = abertura.get(g.id);
+  caixa.addEventListener('pointerenter', (e) => {
+    if (e.pointerType !== 'mouse' || celular.matches) return; // toque não tem "passar o mouse": ali vale o clique no nome do grupo
+    clearTimeout(estado.timer);
+    estado.mouse = true;
+    pintarGrupos();
+  });
+  caixa.addEventListener('pointerleave', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    clearTimeout(estado.timer);
+    estado.timer = setTimeout(() => {
+      estado.mouse = false;
+      pintarGrupos();
+    }, ATRASO_FECHAR_MS);
+  });
+  caixa.addEventListener('focusin', (e) => {
+    estado.foco = e.target.matches(':focus-visible'); // só o foco do TECLADO mantém aberto: depois de um clique do mouse o botão fica focado, mas o grupo deve fechar ao tirar o mouse
+    pintarGrupos();
+  });
+  caixa.addEventListener('focusout', (e) => {
+    if (caixa.contains(e.relatedTarget)) return; // o foco só andou de um botão para outro do mesmo grupo
+    estado.foco = false;
+    pintarGrupos();
+  });
+  caixa.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !estaAberto(g.id)) return;
+    estado.fixado = false;
+    estado.mouse = false;
+    estado.foco = false;
+    $('[data-grupo-botao]', caixa).blur();
+    pintarGrupos();
+  });
 }
 
 $$('[data-grupo-botao]').forEach((b) =>
@@ -527,8 +570,8 @@ $$('[data-grupo-botao]').forEach((b) =>
       trocarSecao(alvo && liberada(alvo) ? alvo : grupo.secoes.find(liberada));
       return;
     }
-    $(`[data-grupo=${grupo.id}]`).classList.toggle('adm-grupo-nav--recolhido');
-    guardarRecolhidos();
+    const a = abertura.get(grupo.id);
+    a.fixado = !a.fixado; // clique/toque (ou Enter): deixa aberto até clicar de novo (essencial em tela de toque, onde não há "passar o mouse")
     pintarGrupos();
   }),
 );

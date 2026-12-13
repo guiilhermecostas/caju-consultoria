@@ -4,6 +4,7 @@
 import { LIMITES_ATIVIDADE, ROTULO_TIPO, formatarDuracao } from '../../shared/atividade.js';
 import { rotuloFuncao } from '../../shared/acesso.js';
 import { ErroApi, chamar } from '../lib/http.js';
+import { criarDesempenho } from './desempenho.js';
 import { el } from './dom.js';
 import { avisar, comTrava, dataCalendario, textoDoErro } from './ui.js';
 import './atividade.css';
@@ -18,7 +19,7 @@ const somarDias = (d, n) => {
   return new Date(Date.UTC(a, m - 1, di + n)).toISOString().slice(0, 10);
 };
 const horaDe = (iso) => (iso ? fHora.format(new Date(iso)) : '—');
-const NOME_SECAO = { reunioes: 'Reuniões', meet: 'Meet', sdr: 'Novos clientes', crm: 'CRM', suporte: 'Suporte', equipe: 'Equipe', metas: 'Metas', kpi: 'KPI', sdria: 'SDR IA', atividade: 'Atividade' };
+const NOME_SECAO = { overview: 'Overview', reunioes: 'Reuniões', meet: 'Meet', sdr: 'Novos clientes', crm: 'CRM', suporte: 'Suporte', equipe: 'Equipe', metas: 'Metas', kpi: 'KPI', sdria: 'SDR IA', atividade: 'Atividade' };
 
 const PERIODOS = [
   ['hoje', 'Hoje', () => [hojeSP(), hojeSP()]],
@@ -33,6 +34,8 @@ export function criarAtividade({ raiz, aoSessaoExpirar }) {
   let rodada = 0;
   const refs = {};
   let pessoas = [];
+  let modo = 'uso'; // 'uso' (tempo no painel) | 'desempenho' (o que a equipe produziu)
+  let desempenho = null;
 
   const falha = (err) => {
     if (aoSessaoExpirar(err)) return true;
@@ -197,22 +200,51 @@ export function criarAtividade({ raiz, aoSessaoExpirar }) {
     refs.aviso = el('p', { className: 'adm-aviso', role: 'status' });
     refs.total = el('p', { className: 'adm-sub atv-total' });
     refs.lista = el('ul', { className: 'atv-lista' });
-    raiz.append(
+    refs.uso = el(
+      'div',
+      { className: 'atv-modo-uso' },
       el('p', { className: 'adm-sub adm-sdr__intro', textContent: `Mede o tempo e a atividade das pessoas convidadas no painel. Elas veem um aviso fixo de que o uso é registrado. Guardamos ${LIMITES_ATIVIDADE.diasGuardados} dias; o que a pessoa digita nunca é gravado. Você (administrador principal) não é medido.` }),
       el('div', { className: 'crm-barra' }, refs.periodo, refs.datas, el('span', { className: 'crm-barra__espaco' }), atualizar),
       refs.total,
       refs.aviso,
       refs.lista,
     );
+    // O que a equipe PRODUZ (ligações, reuniões, contratos…) por pessoa e por nicho: as mesmas medidas do Overview.
+    refs.desempenho = el('div', { className: 'atv-modo-desempenho', hidden: true });
+    desempenho = criarDesempenho({ raiz: refs.desempenho, aoSessaoExpirar });
+    const modos = el('div', { className: 'atv-modos', role: 'radiogroup', 'aria-label': 'O que mostrar' });
+    for (const [id, rotulo] of [['uso', 'Uso do painel'], ['desempenho', 'Desempenho da equipe']]) {
+      const campo = `atv-modo-${id}`;
+      modos.append(el('input', { type: 'radio', name: 'atv-modo', value: id, id: campo, checked: id === modo }), el('label', { htmlFor: campo, textContent: rotulo }));
+    }
+    modos.addEventListener('change', (e) => {
+      if (e.target.name !== 'atv-modo') return;
+      modo = e.target.value;
+      mostrarModo();
+    });
+    raiz.append(modos, refs.uso, refs.desempenho);
+  }
+
+  function mostrarModo() {
+    refs.uso.hidden = modo !== 'uso';
+    refs.desempenho.hidden = modo !== 'desempenho';
+    if (modo === 'desempenho') {
+      rodada += 1; // o relatório de uso para de atualizar
+      desempenho.abrir();
+    } else {
+      desempenho.fechar();
+      carregar();
+    }
   }
 
   return {
     abrir() {
       if (!montado) montar();
-      carregar();
+      mostrarModo();
     },
     fechar() {
       rodada += 1;
+      desempenho?.fechar();
     },
   };
 }

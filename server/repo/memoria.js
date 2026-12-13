@@ -17,7 +17,11 @@ const LEAD_VAZIO = { categoria: null, endereco: null, whatsapp: null, telefone: 
 // Colunas que o servidor pode gravar numa prospecção (lista fechada, igual à do Postgres).
 const CAMPOS_PROSPECCAO = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'remarcacoes', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em', 'retorno_id'];
 const TEMPOS_PROSPECCAO = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em'];
+const CAMPOS_FOLLOWUP = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em'];
+const TEMPOS_FOLLOWUP = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em'];
+const CAMPOS_RESULTADO = ['lead_id', 'resultado', 'servico', 'valor_centavos', 'forma', 'parcelas', 'motivo', 'fechamento_em', 'venda_id', 'motivo_cliente', 'followup_auto', 'registrado_por'];
 const pegar = (obj, chaves) => Object.fromEntries(chaves.filter((k) => k in obj).map((k) => [k, obj[k]]));
+const snake = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), v]));
 
 export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const agendamentos = [];
@@ -31,8 +35,11 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const ligacoes = new Map(); // id → linha (ligações pelo painel)
   const acoesSdr = []; // ações da equipe (KPI), só inclusão, na ordem de chegada
   const mensagensSdrIa = []; // conversa da equipe com a SDR IA, só inclusão
+  const conversasSdrIa = new Map(); // id → conversa (pública para toda a equipe)
   const conhecimentoSdrIa = new Map(); // id → item de conhecimento
   const prospeccoes = new Map(); // id → linha (prospecção automática por WhatsApp depois de ligação perdida)
+  const resultados = new Map(); // agendamento_id → linha (resultado da reunião: vendeu / não vendeu / venda agendada)
+  const followups = new Map(); // id → linha (follow-up automático da SDR IA depois de "não vendeu")
   const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
   const etiquetas = new Map(); // id → linha
@@ -640,21 +647,48 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     },
 
     // ───────── SDR IA: conversa e conhecimento ─────────
-    /** Guarda uma mensagem do chat (só inclusão: o histórico não se reescreve). */
-    async registrarMensagemSdrIa({ autorEmail, autorNome = '', papel, texto, em = null }) {
-      const linha = { id: randomUUID(), autor_email: autorEmail, autor_nome: autorNome, papel, texto, criado_em: new Date(em ?? agora()).toISOString() };
-      mensagensSdrIa.push(linha);
+    /** Cria uma conversa (pública). Nunca se apaga. */
+    async criarConversaSdrIa({ titulo, criadaPorEmail, criadaPorNome = '' }) {
+      const t = new Date(agora()).toISOString();
+      const linha = { id: randomUUID(), titulo, criada_por_email: criadaPorEmail, criada_por_nome: criadaPorNome, criada_em: t, atualizada_em: t };
+      conversasSdrIa.set(linha.id, linha);
       return structuredClone(linha);
     },
 
-    /** As últimas `limite` mensagens, da mais antiga para a mais nova. */
-    async listarMensagensSdrIa({ limite = 200 } = {}) {
-      return structuredClone(mensagensSdrIa.slice(Math.max(0, mensagensSdrIa.length - limite)));
+    async obterConversaSdrIa(id) {
+      const c = conversasSdrIa.get(id);
+      return c ? structuredClone(c) : null;
     },
 
-    async contarMensagensSdrIaDesde(desdeIso) {
+    /** As mais recentes primeiro (pela última mensagem). */
+    async listarConversasSdrIa({ limite = 100 } = {}) {
+      // empate de horário: a criada por último vem primeiro
+      const ordem = [...conversasSdrIa.values()].map((c, i) => ({ c, i }));
+      ordem.sort((a, b) => b.c.atualizada_em.localeCompare(a.c.atualizada_em) || b.i - a.i);
+      return structuredClone(ordem.slice(0, limite).map((x) => x.c));
+    },
+
+    /** Guarda uma mensagem do chat (só inclusão: o histórico não se reescreve) e marca a conversa como mexida agora. */
+    async registrarMensagemSdrIa({ conversaId, autorEmail, autorNome = '', papel, texto, em = null }) {
+      if (!conversasSdrIa.has(conversaId)) throw new Error('conversa inexistente');
+      const quando = new Date(em ?? agora()).toISOString();
+      const linha = { id: randomUUID(), conversa_id: conversaId, autor_email: autorEmail, autor_nome: autorNome, papel, texto, criado_em: quando };
+      mensagensSdrIa.push(linha);
+      const c = conversasSdrIa.get(conversaId);
+      if (quando > c.atualizada_em) c.atualizada_em = quando;
+      return structuredClone(linha);
+    },
+
+    /** As últimas `limite` mensagens DA CONVERSA, da mais antiga para a mais nova. */
+    async listarMensagensSdrIa({ conversaId, limite = 200 } = {}) {
+      const lista = mensagensSdrIa.filter((x) => x.conversa_id === conversaId);
+      return structuredClone(lista.slice(Math.max(0, lista.length - limite)));
+    },
+
+    /** Mensagens da EQUIPE desde um instante (de todos, ou só de uma pessoa). */
+    async contarMensagensSdrIaDesde(desdeIso, autorEmail = null) {
       const desde = new Date(desdeIso).toISOString();
-      return mensagensSdrIa.filter((x) => x.papel === 'equipe' && x.criado_em >= desde).length;
+      return mensagensSdrIa.filter((x) => x.papel === 'equipe' && x.criado_em >= desde && (!autorEmail || x.autor_email === autorEmail)).length;
     },
 
     async listarConhecimento({ apenasAtivos = false, limite = 400 } = {}) {
@@ -728,6 +762,17 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       return [...vendas.values()].filter((v) => !fim || v.criado_em < fim).map((v) => ({ lead_id: v.lead_id, valor_centavos: Number(v.valor_centavos), criado_em: v.criado_em }));
     },
 
+    /** Vendas com quem registrou (nome) e o instante: só o que o Overview e o desempenho por pessoa usam. */
+    async desempenhoVendas() {
+      return [...vendas.values()].map((v) => ({ lead_id: v.lead_id, valor_centavos: Number(v.valor_centavos), criado_por: v.criado_por, criado_em: v.criado_em }));
+    },
+
+    /** Reuniões (qualquer origem) criadas ou iniciadas a partir de `desde`: só id, situação e instantes. */
+    async desempenhoAgendamentos({ desde }) {
+      const d = new Date(desde).toISOString();
+      return agendamentos.filter((a) => a.criado_em >= d || new Date(a.inicio).toISOString() >= d).map((a) => ({ id: a.id, status: a.status, origem: a.origem ?? 'site', inicio: new Date(a.inicio).toISOString(), criado_em: new Date(a.criado_em).toISOString() }));
+    },
+
     // ───────── prospecção automática (SDR por WhatsApp) ─────────
     /** Cria a prospecção. Devolve null se esta ligação já gerou uma ou se o número já tem uma ativa (nunca duas conversas ao mesmo tempo). */
     async criarProspeccao({ chave, numero, leadId = null, ligacaoId = null, nome = '', responsavel, proximoEm = null, contexto = {} }) {
@@ -790,7 +835,147 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     /** Este número pediu para parar (permanente) ou recusou há menos de `recusouDesdeIso`? */
     async numeroBloqueado(chave, recusouDesdeIso) {
       const desde = new Date(recusouDesdeIso).toISOString();
-      return [...prospeccoes.values()].some((p) => p.chave === chave && (p.motivo_fim === 'pediu-parar' || (p.motivo_fim === 'recusou' && p.atualizado_em >= desde)));
+      const pediu = (p) => p.chave === chave && (p.motivo_fim === 'pediu-parar' || (p.motivo_fim === 'recusou' && p.atualizado_em >= desde));
+      return [...prospeccoes.values()].some(pediu) || [...followups.values()].some(pediu); // o "pare" dito no follow-up vale para toda prospecção
+    },
+
+    // ───────── resultado da reunião ─────────
+    async obterResultado(agendamentoId) {
+      const r = resultados.get(agendamentoId);
+      return r ? structuredClone(r) : null;
+    },
+
+    /** Cria o resultado da reunião ou atualiza o que já existe (no máximo um por reunião). Mudou o dia de fechar ou o resultado: o aviso do dia vale de novo. */
+    async salvarResultado({ agendamentoId, ...dados }) {
+      if (!agendamentos.some((a) => a.id === agendamentoId)) return null;
+      const t = agoraIso();
+      const atual = resultados.get(agendamentoId);
+      const novos = structuredClone(pegar({ lead_id: null, servico: null, valor_centavos: null, forma: null, parcelas: null, motivo: null, fechamento_em: null, venda_id: null, motivo_cliente: null, followup_auto: false, ...snake(dados) }, CAMPOS_RESULTADO));
+      if (novos.lead_id && !leads.has(novos.lead_id)) novos.lead_id = null;
+      if (!atual) {
+        const linha = { id: randomUUID(), agendamento_id: agendamentoId, fechamento_avisado_em: null, registrado_em: t, atualizado_em: t, ...novos };
+        resultados.set(agendamentoId, linha);
+        return structuredClone(linha);
+      }
+      const mudouDia = novos.fechamento_em !== atual.fechamento_em || novos.resultado !== atual.resultado;
+      Object.assign(atual, novos, { atualizado_em: t, ...(mudouDia ? { fechamento_avisado_em: null } : {}) });
+      return structuredClone(atual);
+    },
+
+    /** Só o que o servidor muda sozinho depois (o que o cliente disse no follow-up). */
+    async atualizarResultado(agendamentoId, campos) {
+      const r = resultados.get(agendamentoId);
+      if (!r) return null;
+      Object.assign(r, structuredClone(pegar(campos, ['motivo_cliente', 'motivo'])), { atualizado_em: agoraIso() });
+      return structuredClone(r);
+    },
+
+    async listarResultados(agendamentoIds) {
+      return structuredClone(agendamentoIds.map((id) => resultados.get(id)).filter(Boolean));
+    },
+
+    /** Vendas agendadas (com os dados da reunião), pelo dia de fechar. */
+    async listarVendasAgendadas({ limite = 500 } = {}) {
+      return structuredClone(
+        [...resultados.values()]
+          .filter((r) => r.resultado === 'venda-agendada')
+          .sort((a, b) => a.fechamento_em.localeCompare(b.fechamento_em))
+          .slice(0, limite)
+          .map((r) => ({ ...r, agendamento: agendamentos.find((a) => a.id === r.agendamento_id) ?? null })),
+      );
+    },
+
+    /** O aviso do dia de fechar sai UMA vez só: devolve null se outra rodada chegou primeiro. */
+    async reservarAvisoFechamento(agendamentoId) {
+      const r = resultados.get(agendamentoId);
+      if (!r || r.resultado !== 'venda-agendada' || r.fechamento_avisado_em) return null;
+      r.fechamento_avisado_em = agoraIso();
+      return structuredClone(r);
+    },
+
+    /** Reuniões confirmadas que já começaram (até `dias` atrás) e ainda não têm resultado. */
+    async listarReunioesSemResultado({ agora: ref, dias = 30, limite = 100 }) {
+      const t = +ref;
+      return structuredClone(
+        agendamentos
+          .filter((a) => a.status === 'confirmado' && +new Date(a.inicio) <= t && +new Date(a.inicio) >= t - dias * 86_400_000 && !resultados.has(a.id))
+          .sort((a, b) => +new Date(b.inicio) - +new Date(a.inicio))
+          .slice(0, limite),
+      );
+    },
+
+    // ───────── follow-up automático ─────────
+    /** Cria o follow-up. Devolve null se o número já tem um ativo (nunca duas conversas ao mesmo tempo). */
+    async criarFollowup({ chave, numero, agendamentoId = null, leadId = null, nome = '', responsavel, proximoEm = null, contexto = {} }) {
+      if ([...followups.values()].some((f) => f.chave === chave && f.estado !== 'encerrado')) return null;
+      const t = agoraIso();
+      const linha = { id: randomUUID(), chave, numero, agendamento_id: agendamentoId && agendamentos.some((a) => a.id === agendamentoId) ? agendamentoId : null, lead_id: leadId && leads.has(leadId) ? leadId : null, nome, responsavel_email: responsavel, estado: 'pendente', motivo_fim: null, contexto: structuredClone(contexto), toques: 0, msgs_bot: 0, tentativas_envio: 0, proximo_em: proximoEm ? new Date(proximoEm).toISOString() : null, ultima_nossa_msg: null, ultima_nossa_em: null, ultima_cliente_em: null, criado_em: t, atualizado_em: t };
+      followups.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async obterFollowup(id) {
+      const f = followups.get(id);
+      return f ? structuredClone(f) : null;
+    },
+
+    async atualizarFollowup(id, campos) {
+      const f = followups.get(id);
+      if (!f) return null;
+      const novos = structuredClone(pegar(campos, CAMPOS_FOLLOWUP));
+      for (const c of TEMPOS_FOLLOWUP) if (novos[c]) novos[c] = new Date(novos[c]).toISOString();
+      Object.assign(f, novos, { atualizado_em: agoraIso() });
+      return structuredClone(f);
+    },
+
+    /** Passa de um dos estados `de` para `para` UMA vez só (atômico). */
+    async reservarFollowup(id, de, para) {
+      const f = followups.get(id);
+      if (!f || !de.includes(f.estado)) return null;
+      Object.assign(f, { estado: para, atualizado_em: agoraIso() });
+      return structuredClone(f);
+    },
+
+    async followupAtivo(chave) {
+      const f = [...followups.values()].find((x) => x.chave === chave && x.estado !== 'encerrado');
+      return f ? structuredClone(f) : null;
+    },
+
+    /** O mais recente deste número, em qualquer estado. */
+    async ultimoFollowup(chave) {
+      const lista = [...followups.values()].filter((x) => x.chave === chave).map((f, i) => ({ f, i }));
+      lista.sort((a, b) => b.f.criado_em.localeCompare(a.f.criado_em) || b.i - a.i);
+      return lista[0] ? structuredClone(lista[0].f) : null;
+    },
+
+    /** Os ativos e os que mudaram depois de `desdeIso` (o servidor monta o índice por número com isto). */
+    async listarFollowupsDesde(desdeIso) {
+      const desde = new Date(desdeIso).toISOString();
+      return structuredClone([...followups.values()].filter((f) => f.estado !== 'encerrado' || f.atualizado_em >= desde));
+    },
+
+    /** O que o servidor precisa fazer agora: 1ª mensagem e lembretes na hora + envios que travaram (`enviando` há mais de `presaMin` minutos). */
+    async listarFollowupsDevidos({ agora: t, limite = 20, presaMin = 10 }) {
+      const ate = new Date(t).toISOString();
+      const presa = new Date(+new Date(t) - presaMin * 60_000).toISOString();
+      const lista = [...followups.values()].filter((f) => (['pendente', 'aguardando', 'conversando'].includes(f.estado) && f.proximo_em && f.proximo_em <= ate) || (f.estado === 'enviando' && f.atualizado_em <= presa));
+      return structuredClone(lista.sort((a, b) => (a.proximo_em ?? a.atualizado_em).localeCompare(b.proximo_em ?? b.atualizado_em)).slice(0, limite));
+    },
+
+    /** O follow-up mais recente de cada reunião (para a lista da aba Reuniões mostrar o andamento). */
+    async listarFollowupsPorAgendamento(agendamentoIds) {
+      const porReuniao = new Map();
+      for (const f of followups.values()) {
+        if (!agendamentoIds.includes(f.agendamento_id)) continue;
+        const atual = porReuniao.get(f.agendamento_id);
+        if (!atual || f.criado_em >= atual.criado_em) porReuniao.set(f.agendamento_id, f);
+      }
+      return structuredClone([...porReuniao.values()]);
+    },
+
+    async contarFollowupsDesde(desdeIso) {
+      const desde = new Date(desdeIso).toISOString();
+      return [...followups.values()].filter((f) => f.criado_em >= desde).length;
     },
 
     async contarProspeccoesDesde(desdeIso) {

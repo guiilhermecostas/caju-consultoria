@@ -25,20 +25,24 @@ import { criarServicoLembretes } from './services/lembretes.js';
 import { criarAtendimentoRemarcar } from './services/atendimento-remarcar.js';
 import { criarConversaIa } from './services/prospeccao-ia.js';
 import { criarProspeccao } from './services/prospeccao.js';
+import { criarFollowup } from './services/followup.js';
+import { criarServicoResultados } from './services/resultados.js';
 import { criarServicoAvisoRetornos } from './services/retornos-aviso.js';
 import { criarServicoAvisoClienteRetornos } from './services/retornos-cliente.js';
 import { criarServicoLigacoes } from './services/ligacoes.js';
 import { criarServicoMetas } from './services/metas.js';
 import { semEnderecoFalso } from './mailer/mailers.js';
 import { criarServicoAcoes } from './services/acoes.js';
+import { criarServicoDesempenho } from './services/desempenho.js';
 import { criarServicoKpi } from './services/kpi.js';
 import { criarServicoSdrIa } from './services/sdr-ia.js';
 
-const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, twilio: 600, kpi: 60, sdrIa: 12 };
+const LIMITE_JSON_SDRIA = '512kb'; // 100 000 letras (cirílico = 2 bytes, emoji = 4) + escapes do JSON
+const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, twilio: 600, kpi: 60, desempenho: 60, sdrIa: 12 };
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
 
-export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {}, sdrIaDeps = {} }) {
+export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {}, sdrIaDeps = {}, followupDeps = {} }) {
   const lim = { ...LIMITES_PADRAO, ...limites };
   const mailer = semEnderecoFalso(mailerBruto); // cliente que combinou só pelo WhatsApp tem um e-mail "falso": nada é enviado para ele
   const agenda = criarServicoAgenda({ repo, mailer, config, relogio, log });
@@ -49,6 +53,7 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   const acoes = criarServicoAcoes({ repo, relogio, log }); // registro das ações da equipe (base do KPI)
   const crm = criarServicoCrm({ repo, equipe, agenda, acoes, relogio, log });
   const kpi = criarServicoKpi({ repo, equipe, relogio });
+  const desempenho = criarServicoDesempenho({ repo, equipe, relogio }); // Overview do dia e desempenho por pessoa/nicho
   const sdria = criarServicoSdrIa({ repo, config, kpi, relogio, log, ...sdrIaDeps }); // o chat da equipe com a IA do SDR e o conhecimento dela
   const atividade = criarServicoAtividade({ repo, equipe, relogio, log });
   const metas = criarServicoMetas({ repo, equipe, mailer, config, relogio, log });
@@ -58,6 +63,11 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   const iaProspeccao = config.sdr.anthropicKey && config.prospeccao.iaPorDia > 0 ? criarConversaIa({ chave: config.sdr.anthropicKey, modelo: config.prospeccao.iaModelo, esforco: config.prospeccao.iaEsforco, objetivo: config.prospeccao.alvo }) : null;
   const prospeccao = criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, relogio, log, ia: iaProspeccao, conhecimento: sdria, ...prospeccaoDeps }); // a IA que atende os clientes usa o que a equipe ensinou
   prospeccao.ligar();
+  // Resultado da reunião (vendeu / não vendeu / venda agendada) e o follow-up da SDR IA para quem não fechou. Um precisa do outro: ligados depois de criados.
+  const resultados = criarServicoResultados({ repo, crm, mailer, whatsapp, acoes, config, relogio, log });
+  const followup = criarFollowup({ repo, whatsapp, crm, mailer, config, relogio, log, ia: iaProspeccao, conhecimento: sdria, resultados, ...followupDeps });
+  resultados.ligarFollowup(followup);
+  followup.ligar();
   const ligacoes = criarServicoLigacoes({ repo, crm, prospeccao, acoes, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
   const atendimento = criarAtendimentoRemarcar({ whatsapp, agenda, repo, crm, mailer, config, relogio, log, ...atendimentoDeps }); // atendimentoDeps: os testes controlam a espera e o sorteio
@@ -113,10 +123,21 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     },
     express.json({ limit: LIMITE_JSON_ARQUIVO }),
   );
+  // Mensagem para a SDR IA: pode trazer a legenda de um vídeo (até LIMITES_SDRIA.mensagem letras, em qualquer idioma).
+  // Mesma ideia do envio de arquivo: confere a sessão ANTES de ler o corpo maior.
+  api.post(
+    '/admin/sdria/mensagens',
+    async (req, res, next) => {
+      const u = await admin.sessao(lerCookie(req.get('cookie'), NOME_COOKIE));
+      if (!u) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
+      next();
+    },
+    express.json({ limit: LIMITE_JSON_SDRIA }),
+  );
   api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, atividade, metas, kpi, sdria, acoes, config, limites: lim, log }));
+  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, acoes, config, limites: lim, log }));
   api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);
@@ -154,6 +175,6 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, ligacoes, agenda, crm, kpi, sdria, acoes };
+  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, acoes };
   return app;
 }

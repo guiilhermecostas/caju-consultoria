@@ -21,6 +21,7 @@ export function whatsappFalso() {
         user: null,
         enviados: [],
         digitando: [],
+        assinaturas: [],
         emitir: (ev, dado) => (ouvintes[ev] ?? []).forEach((f) => f(dado)),
         async sendMessage(jid, c) {
           sock.enviados.push({ jid, ...c });
@@ -28,6 +29,9 @@ export function whatsappFalso() {
         },
         async sendPresenceUpdate(tipo, jid) {
           sock.digitando.push({ tipo, jid });
+        },
+        async presenceSubscribe(jid) {
+          sock.assinaturas.push(jid);
         },
         async onWhatsApp(n) {
           return [{ jid: `${n}@s.whatsapp.net`, exists: true }];

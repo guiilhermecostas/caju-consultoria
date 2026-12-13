@@ -12,7 +12,8 @@ export const TIPOS_CONHECIMENTO = Object.freeze({
 export const IDS_TIPOS_CONHECIMENTO = Object.freeze(Object.keys(TIPOS_CONHECIMENTO));
 
 export const LIMITES_SDRIA = Object.freeze({
-  mensagem: 4000, // o que a equipe escreve de uma vez
+  mensagem: 100_000, // o que a equipe escreve de uma vez, ANTES de limpar (um .srt de vídeo longo tem muito horário; em qualquer idioma)
+  materialMaxChars: 70_000, // o que a IA lê de uma mensagem depois da limpeza (o resto é cortado, com aviso): segura o custo
   titulo: 120,
   texto: 4000, // um item de conhecimento
   aprendizadoTexto: 1500, // o que a IA grava por conta própria é mais curto
@@ -22,6 +23,10 @@ export const LIMITES_SDRIA = Object.freeze({
   paginasPorMensagem: 3,
   paginaChars: 12_000,
   aprendizadosPorResposta: 3,
+  aprendizadosComMaterial: 6, // quando a mensagem traz a legenda/transcrição de um vídeo ou um texto longo, a IA pode guardar mais
+  materialLongoChars: 3000, // a partir daqui a mensagem conta como "material" (legenda, artigo colado)
+  historicoMensagemChars: 1500, // mensagens ANTIGAS da equipe voltam à IA só neste tamanho (a legenda inteira só vai na rodada em que foi mandada)
+  legendaArquivoBytes: 400_000, // tamanho máximo do arquivo de legenda (.srt/.vtt/.txt) que a tela aceita anexar
 });
 
 /** YouTube e afins: a IA lê título e descrição da página, não o vídeo em si (para isso, cole a transcrição no chat). */

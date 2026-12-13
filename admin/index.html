@@ -55,24 +55,25 @@
     <!-- 3 · painel -->
     <section class="adm-painel" data-tela="painel" hidden aria-labelledby="t-painel">
       <nav class="adm-lateral" aria-label="Seções do painel">
+        <button type="button" class="adm-nav adm-nav--avulso" data-secao="overview" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9" rx="2"/><rect x="13.5" y="3.5" width="7" height="5" rx="2"/><rect x="13.5" y="11.5" width="7" height="9" rx="2"/><rect x="3.5" y="15.5" width="7" height="5" rx="2"/></svg><span>Overview</span></button>
         <div class="adm-grupo-nav" data-grupo="agendamento">
-          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="agendamento" aria-expanded="true" aria-controls="grupo-agendamento"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Agendamento</span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="agendamento" aria-expanded="false" aria-controls="grupo-agendamento"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Agendamento</span><span class="adm-grupo-nav__atual"></span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
           <div class="adm-grupo-nav__itens" id="grupo-agendamento" role="group" aria-label="Agendamento">
-            <button type="button" class="adm-nav" data-secao="reunioes" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Reuniões</span></button>
+            <button type="button" class="adm-nav" data-secao="reunioes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Reuniões</span></button>
             <button type="button" class="adm-nav" data-secao="meet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3z"/></svg><span>Meet</span></button>
           </div>
         </div>
         <div class="adm-grupo-nav" data-grupo="clientes">
-          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="clientes" aria-expanded="true" aria-controls="grupo-clientes"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c.5-3.4 3-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16.5 9.5l2 2 3.5-4"/></svg><span>Clientes</span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="clientes" aria-expanded="false" aria-controls="grupo-clientes"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c.5-3.4 3-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16.5 9.5l2 2 3.5-4"/></svg><span>Clientes</span><span class="adm-grupo-nav__atual"></span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
           <div class="adm-grupo-nav__itens" id="grupo-clientes" role="group" aria-label="Clientes">
             <button type="button" class="adm-nav" data-secao="sdr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5V6M12 18v2.5M3.5 12H6M18 12h2.5"/></svg><span>Novos clientes</span></button>
             <button type="button" class="adm-nav" data-secao="crm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1.8"/><rect x="10" y="4.5" width="5" height="10" rx="1.8"/><rect x="16.5" y="4.5" width="4" height="6.5" rx="1.6"/></svg><span>CRM</span></button>
             <button type="button" class="adm-nav" data-secao="suporte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10.5H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/></svg><span>Suporte</span></button>
-            <button type="button" class="adm-nav" data-secao="sdria" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.3 4.3 1.7-4.3 1.7L12 15.5l-1.7-4.3L6 9.5l4.3-1.7z"/><path d="M18 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span>SDR IA</span></button>
+            <button type="button" class="adm-nav" data-secao="sdria"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.3 4.3 1.7-4.3 1.7L12 15.5l-1.7-4.3L6 9.5l4.3-1.7z"/><path d="M18 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span>SDR IA</span></button>
           </div>
         </div>
         <div class="adm-grupo-nav" data-grupo="time">
-          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="time" aria-expanded="true" aria-controls="grupo-time"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Time</span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="time" aria-expanded="false" aria-controls="grupo-time"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Time</span><span class="adm-grupo-nav__atual"></span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
           <div class="adm-grupo-nav__itens" id="grupo-time" role="group" aria-label="Time">
             <button type="button" class="adm-nav" data-secao="equipe" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Equipe</span></button>
             <button type="button" class="adm-nav" data-secao="metas"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.8"/></svg><span>Metas</span></button>
@@ -87,16 +88,19 @@
       <div class="adm-aviso-ret" data-aviso-retornos role="region" aria-label="Retornos para ligar agora" aria-live="polite" hidden></div>
       <div class="adm-faixa-metas" data-metas-faixa role="region" aria-label="Suas metas" hidden></div>
       <div class="adm-cab">
-        <h1 id="t-painel" data-titulo-secao>Reuniões</h1>
+        <h1 id="t-painel" data-titulo-secao>Overview</h1>
         <button class="adm-btn adm-btn--fantasma" type="button" data-atualizar>Atualizar</button>
       </div>
 
       <!-- seção: reuniões (calendário + dia + lista) -->
-      <div data-conteudo="reunioes" id="sec-reunioes">
+      <div data-conteudo="overview" id="sec-overview"></div>
+      <div data-conteudo="reunioes" id="sec-reunioes" hidden>
         <div class="adm-encaixe-barra">
           <button class="adm-btn adm-btn--laranja" type="button" data-encaixe-abrir>Encaixar reunião</button>
           <p class="adm-sub">Inclua uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail.</p>
         </div>
+        <section class="adm-resultado-painel adm-resultado-painel--pendentes" data-resultados-pendentes aria-label="Reuniões esperando o resultado" hidden></section>
+        <section class="adm-resultado-painel" data-vendas-agendadas aria-label="Vendas agendadas" hidden></section>
         <div class="adm-cal-wrap">
           <section class="adm-cal" aria-label="Calendário de reuniões">
             <div class="adm-cal__nav">

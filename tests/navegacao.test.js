@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { IDS_SECOES, SECOES } from '../shared/acesso.js';
-import { GRUPOS_NAV, IDS_AREAS, ROTULO_SECAO, grupoDaSecao } from '../shared/navegacao.js';
+import { AREAS_AVULSAS, GRUPOS_NAV, IDS_AREAS, ROTULO_SECAO, grupoDaSecao } from '../shared/navegacao.js';
 import { esquemaAtividade } from '../server/lib/validacao.js';
 
 const html = readFileSync(new URL('../admin/index.html', import.meta.url), 'utf8');
@@ -14,9 +14,19 @@ describe('menu do painel em grupos', () => {
     assert.deepEqual(GRUPOS_NAV.map((g) => [g.id, g.secoes]), [['agendamento', ['reunioes', 'meet']], ['clientes', ['sdr', 'crm', 'suporte', 'sdria']], ['time', ['equipe', 'metas', 'atividade', 'kpi']]]);
     assert.equal(new Set(IDS_AREAS).size, IDS_AREAS.length, 'nenhuma área repetida');
     assert.deepEqual([...IDS_AREAS].sort(), Object.keys(ROTULO_SECAO).sort(), 'toda área tem nome e grupo');
-    for (const id of IDS_AREAS) assert.equal(GRUPOS_NAV.filter((g) => g.secoes.includes(id)).length, 1, id);
+    for (const id of IDS_AREAS) assert.equal(GRUPOS_NAV.filter((g) => g.secoes.includes(id)).length, AREAS_AVULSAS.includes(id) ? 0 : 1, id);
     assert.equal(grupoDaSecao('crm'), 'clientes');
     assert.equal(grupoDaSecao('nao-existe'), null);
+  });
+
+  test('o Overview é a primeira área do menu, solta no topo (fora dos grupos), e é a que abre ao entrar', () => {
+    assert.deepEqual(AREAS_AVULSAS, ['overview']);
+    assert.equal(IDS_AREAS[0], 'overview');
+    assert.equal(grupoDaSecao('overview'), null);
+    assert.equal(ROTULO_SECAO.overview, 'Overview');
+    const antesDosGrupos = nav.slice(0, nav.indexOf('<div class="adm-grupo-nav"'));
+    assert.match(antesDosGrupos, /data-secao="overview" aria-current="page"[^>]*>.*<span>Overview<\/span>/);
+    assert.ok(!/data-secao="overview" hidden/.test(nav), 'todo mundo que entra vê o Overview');
   });
 
   test('"SDR" virou "Novos clientes" na tela, mas o id (permissão, endereço #sdr, registros) continua "sdr"', () => {
@@ -34,16 +44,23 @@ describe('menu do painel em grupos', () => {
       const grupo = GRUPOS_NAV.find((g) => g.id === id);
       const botoes = [...corpo.matchAll(/data-secao="([a-z]+)"[^>]*><svg[\s\S]*?<span>([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
       assert.deepEqual(botoes, grupo.secoes.map((s) => [s, ROTULO_SECAO[s]]), id);
-      assert.match(corpo, new RegExp(`data-grupo-botao="${id}" aria-expanded="true" aria-controls="grupo-${id}"`));
+      assert.match(corpo, new RegExp(`data-grupo-botao="${id}" aria-expanded="false" aria-controls="grupo-${id}"`));
       assert.match(corpo, new RegExp(`id="grupo-${id}" role="group"`));
     }
     assert.equal([...nav.matchAll(/data-secao="/g)].length, IDS_AREAS.length, 'nenhum botão sobrando ou faltando');
   });
 
+  test('as sub-abas começam FECHADAS (aria-expanded=false) e cada grupo tem um espaço para o nome da área aberta', () => {
+    assert.equal([...nav.matchAll(/aria-expanded="false"/g)].length, GRUPOS_NAV.length);
+    assert.ok(!/aria-expanded="true"/.test(nav));
+    assert.equal([...nav.matchAll(/class="adm-grupo-nav__atual"/g)].length, GRUPOS_NAV.length);
+  });
+
   test('só uma área abre marcada como atual, e as áreas restritas começam escondidas (o painel libera por permissão)', () => {
     assert.equal([...nav.matchAll(/aria-current="page"/g)].length, 1);
-    for (const id of ['equipe', 'atividade', 'kpi', 'sdria']) assert.match(nav, new RegExp(`data-secao="${id}" hidden`), id);
-    for (const id of ['reunioes', 'meet', 'sdr', 'crm', 'suporte', 'metas']) assert.ok(!new RegExp(`data-secao="${id}" hidden`).test(nav), id);
+    assert.match(nav, /data-secao="overview" aria-current="page"/, 'e é o Overview que abre marcado');
+    for (const id of ['equipe', 'atividade', 'kpi']) assert.match(nav, new RegExp(`data-secao="${id}" hidden`), id);
+    for (const id of ['reunioes', 'meet', 'sdr', 'crm', 'suporte', 'metas', 'sdria']) assert.ok(!new RegExp(`data-secao="${id}" hidden`).test(nav), id);
   });
 
   test('toda área tem o seu espaço na página (data-conteudo)', () => {

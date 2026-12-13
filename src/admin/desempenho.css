@@ -1,0 +1,47 @@
+/* Desempenho por pessoa e por nicho (aba Atividade). Tabelas que rolam de lado no celular, primeira coluna fixa. */
+.dsp-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 12px 0 6px; }
+.dsp-periodos { position: relative; display: flex; flex-wrap: wrap; gap: 8px; }
+.dsp-periodos input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.dsp-periodos label { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+.dsp-periodos label:hover { background: rgba(11, 26, 51, 0.06); }
+.dsp-periodos input:checked + label { background: var(--ink); border-color: var(--ink); color: #fff; }
+.dsp-periodos input:focus-visible + label { outline: 3px solid var(--azul); outline-offset: 2px; }
+.dsp-barra .adm-btn, .dsp-secao__topo .adm-btn { min-height: 44px; }
+.dsp-status { margin: 4px 0 12px; min-height: 1.5em; }
+.dsp-corpo { display: grid; gap: 16px; }
+.dsp-corpo[aria-busy='true'] { opacity: 0.55; transition: opacity 0.15s; }
+.dsp-secao { display: grid; gap: 12px; min-width: 0; padding: 16px; border-radius: 20px; }
+.dsp-secao__topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dsp-secao h3 { font: 800 19px / 1.25 var(--display); letter-spacing: -0.02em; }
+.dsp-rolagem { overflow-x: auto; overscroll-behavior-x: contain; border: 1.5px solid var(--line); border-radius: 14px; }
+.dsp-tabela { width: 100%; border-collapse: collapse; font-size: 14px; }
+.dsp-tabela th, .dsp-tabela td { padding: 10px; text-align: right; border-bottom: 1px solid var(--line); vertical-align: top; font-variant-numeric: tabular-nums; }
+.dsp-tabela thead th { position: sticky; top: 0; background: var(--bg); min-width: 92px; font-size: 12.5px; font-weight: 800; color: var(--muted); line-height: 1.2; vertical-align: bottom; }
+.dsp-tabela tbody tr:last-child > *, .dsp-tabela tfoot tr:last-child > * { border-bottom: 0; }
+.dsp-tabela tbody tr:hover { background: rgba(11, 26, 51, 0.03); }
+.dsp-col-texto { text-align: left !important; min-width: 150px; max-width: 260px; position: sticky; left: 0; background: #fff; font-weight: 700; overflow-wrap: anywhere; z-index: 1; }
+.dsp-tabela thead .dsp-col-texto { background: var(--bg); z-index: 2; }
+.dsp-col-texto small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.dsp-ordenar { display: block; width: 100%; min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 800; color: var(--muted); text-align: right; line-height: 1.2; cursor: pointer; }
+.dsp-ordenar:hover { color: var(--ink); }
+.dsp-ordenar--ativo { color: var(--ink); text-decoration: underline; text-decoration-color: var(--brand); text-decoration-thickness: 3px; text-underline-offset: 4px; }
+.dsp-num { display: block; font-weight: 800; font-size: 15px; white-space: nowrap; }
+.dsp-var { display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(11, 26, 51, 0.07); color: var(--muted); white-space: nowrap; }
+.dsp-var--sobe { background: #dff5e7; color: #14683a; }
+.dsp-var--desce { background: #fde5e2; color: var(--perigo); }
+.dsp-var--novo { background: #e3edff; color: #1f4fb0; }
+.dsp-melhor { background: #fff6d6; }
+.dsp-total > * { background: rgba(11, 26, 51, 0.04); }
+.dsp-total .dsp-col-texto { background: #f0eee8; }
+.dsp-vazio { text-align: center !important; color: var(--muted); padding: 22px !important; }
+.dsp-tabela tfoot { border-top: 2px solid var(--ink); }
+
+/* alternância Uso do painel | Desempenho */
+.atv-modos { display: inline-flex; gap: 8px; margin: 12px 0 14px; position: relative; flex-wrap: wrap; }
+.atv-modos input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.atv-modos label { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; font-weight: 700; font-size: 14px; cursor: pointer; }
+.atv-modos input:checked + label { background: var(--ink); border-color: var(--ink); color: #fff; }
+.atv-modos input:focus-visible + label { outline: 3px solid var(--azul); outline-offset: 2px; }
+
+@media (max-width: 520px) { .dsp-secao { padding: 12px; } .dsp-col-texto { min-width: 120px; } }
+@media (prefers-reduced-motion: reduce) { .dsp-corpo[aria-busy='true'] { transition: none; } }

@@ -16,6 +16,7 @@ export const TIPOS_ACAO = Object.freeze({
   'reuniao-marcada': 'Marcou uma reunião',
   'etapa-alterada': 'Mudou a etapa do cliente',
   'venda-registrada': 'Registrou uma venda',
+  'resultado-reuniao': 'Registrou o resultado de uma reunião',
 });
 export const IDS_TIPOS_ACAO = Object.freeze(Object.keys(TIPOS_ACAO));
 

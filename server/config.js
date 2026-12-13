@@ -117,6 +117,7 @@ export function carregarConfig(env = process.env) {
       modelo: ler('SDRIA_MODELO') || 'claude-opus-5-5',
       esforco: ['low', 'medium', 'high'].includes(ler('SDRIA_ESFORCO')) ? ler('SDRIA_ESFORCO') : 'medium',
       mensagensPorDia: Math.max(1, Number.parseInt(ler('SDRIA_MENSAGENS_POR_DIA') || '150', 10) || 150),
+      mensagensPorPessoa: Math.max(1, Number.parseInt(ler('SDRIA_MENSAGENS_POR_PESSOA') || '50', 10) || 50), // cada colaborador, por dia
     },
     prospeccao: {
       // O que a IA do SDR tenta marcar: 'reuniao' (videochamada rápida de até 20 min na sala própria, o padrão) ou 'retorno' (uma ligação para quem ligou).
@@ -126,6 +127,12 @@ export function carregarConfig(env = process.env) {
       iaEsforco: ['low', 'medium', 'high'].includes(ler('PROSPECCAO_IA_ESFORCO')) ? ler('PROSPECCAO_IA_ESFORCO') : 'low',
       iaPorDia: inteiro(ler('PROSPECCAO_IA_POR_DIA') || '400', 'PROSPECCAO_IA_POR_DIA', 0, 5000), // chamadas à IA por dia; passou disso, frases prontas
       aberturasPorDia: inteiro(ler('PROSPECCAO_ABERTURAS_POR_DIA') || '30', 'PROSPECCAO_ABERTURAS_POR_DIA', 1, 500), // conversas novas por dia (protege o número contra bloqueio)
+    },
+    // Follow-up da SDR IA depois de uma reunião sem venda (WhatsApp). A IA usa a mesma chave e o mesmo modelo da prospecção.
+    followup: {
+      ativo: !['0', 'off', 'false', 'nao'].includes(String(ler('FOLLOWUP_AUTO') || '1').toLowerCase()),
+      iaPorDia: inteiro(ler('FOLLOWUP_IA_POR_DIA') || '300', 'FOLLOWUP_IA_POR_DIA', 0, 5000), // chamadas à IA por dia; passou disso, frases prontas
+      conversasPorDia: inteiro(ler('FOLLOWUP_CONVERSAS_POR_DIA') || '30', 'FOLLOWUP_CONVERSAS_POR_DIA', 1, 500), // conversas novas por dia (protege o número contra bloqueio)
     },
     // Ligar para clientes pelo navegador (aba Suporte). O segredo da chave e o token de autenticação só existem aqui, no servidor.
     twilio: twilioPreenchidas.length

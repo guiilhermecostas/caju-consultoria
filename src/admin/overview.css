@@ -1,0 +1,56 @@
+/* Overview: o dia de hoje. Cartões de número com comparação, mini gráfico hora a hora e gráfico grande em CSS puro. */
+.ov-topo { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
+.ov-dia { font: 800 22px / 1.2 var(--display); letter-spacing: -0.02em; }
+.ov-sub { margin-top: 4px; max-width: 70ch; }
+.ov-topo .adm-btn { min-height: 44px; }
+
+.ov-cartoes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ov-cartoes[aria-busy='true'] { opacity: 0.7; transition: opacity 0.15s; }
+.ov-cartao { display: grid; gap: 6px; align-content: start; min-width: 0; min-height: 44px; padding: 16px; border: 1.5px solid var(--line); border-radius: 18px; background: #fff; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.ov-cartao:hover { border-color: rgba(11, 26, 51, 0.4); }
+.ov-cartao--escolhido { border-color: var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+.ov-cartao > span { display: block; min-width: 0; }
+.ov-cartao > .ov-var { display: flex; }
+.ov-cartao > .ov-mini { display: flex; }
+.ov-cartao__rotulo { font-size: 12.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.ov-cartao__valor { font: 800 34px / 1.1 var(--display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ov-cartao__sub { font-size: 12.5px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.ov-var { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 13px; color: var(--muted); }
+.ov-var b { padding: 2px 8px; border-radius: 999px; font-size: 13.5px; font-weight: 800; background: rgba(11, 26, 51, 0.07); color: var(--ink); white-space: nowrap; }
+.ov-var--sobe b { background: #dff5e7; color: #14683a; }
+.ov-var--desce b { background: #fde5e2; color: var(--perigo); }
+.ov-var--novo b { background: #e3edff; color: #1f4fb0; }
+
+/* mini gráfico dentro do cartão */
+.ov-mini { display: flex; align-items: flex-end; gap: 2px; height: 30px; margin-top: 2px; }
+.ov-mini i { flex: 1 1 0; min-width: 2px; border-radius: 2px 2px 0 0; background: rgba(11, 26, 51, 0.12); }
+.ov-mini .ov-mini__tem { background: var(--brand); }
+.ov-mini .ov-mini__futuro { background: rgba(11, 26, 51, 0.06); }
+
+/* detalhe por horário */
+.ov-detalhe { display: grid; gap: 10px; margin-top: 16px; min-width: 0; }
+.ov-detalhe__topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
+.ov-detalhe__titulo { font: 800 18px / 1.25 var(--display); letter-spacing: -0.02em; }
+.ov-legenda { display: flex; gap: 14px; margin: 0; font-size: 13px; color: var(--muted); }
+.ov-legenda__item { display: inline-flex; align-items: center; gap: 6px; }
+.ov-legenda .ov-barra { display: inline-block; width: 14px; height: 14px; border-radius: 4px; }
+.ov-rolagem { overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 4px; }
+.ov-grafico { display: flex; gap: 6px; min-width: min-content; margin: 0; padding: 0; list-style: none; }
+.ov-coluna { display: grid; grid-template-rows: 16px 180px auto; gap: 4px; flex: 1 0 34px; min-width: 34px; text-align: center; }
+.ov-coluna__valor { align-self: end; font-size: 11.5px; font-weight: 800; line-height: 1; white-space: nowrap; }
+.ov-coluna__barras { display: flex; align-items: flex-end; justify-content: center; gap: 3px; border-bottom: 1.5px solid var(--line); }
+.ov-barra { display: block; width: 11px; border-radius: 4px 4px 0 0; }
+.ov-barra--hoje { background: var(--brand); }
+.ov-barra--ontem { background: rgba(11, 26, 51, 0.22); }
+.ov-coluna__hora { font-size: 12px; color: var(--muted); }
+.ov-coluna--agora .ov-coluna__hora { color: var(--ink); font-weight: 800; }
+.ov-coluna--futura { opacity: 0.55; }
+
+@media (max-width: 1100px) { .ov-cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) {
+  .ov-cartoes { gap: 8px; }
+  .ov-cartao { padding: 12px; border-radius: 16px; }
+  .ov-cartao__valor { font-size: 26px; }
+  .ov-dia { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) { .ov-cartoes[aria-busy='true'], .ov-cartao { transition: none; } }

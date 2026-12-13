@@ -136,26 +136,34 @@ a.adm-btn { text-decoration: none; }
 body.no-painel .adm-main { width: min(100%, 1240px); }
 .adm-painel { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; }
 .adm-conteudo { min-width: 0; }
-.adm-lateral { position: sticky; top: 88px; display: grid; gap: 6px; }
+.adm-lateral { position: sticky; top: 88px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .adm-nav { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border-radius: 14px; border: 1.5px solid transparent; background: none; font-weight: 700; font-size: 16px; color: var(--muted); text-align: left; transition: background-color 0.15s ease, color 0.15s ease; }
 .adm-nav svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .adm-nav:hover { background: rgba(11, 26, 51, 0.06); color: var(--ink); }
 .adm-nav[aria-current='page'] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .adm-nav[aria-current='page'] svg { stroke: var(--amarelo); }
+.adm-nav--avulso { margin-bottom: 8px; }
 
 /* ── menu em grupos (Agendamento · Clientes · Time): no computador, grupos que abrem e fecham na barra lateral ── */
-.adm-grupo-nav { display: grid; gap: 2px; align-content: start; }
+.adm-grupo-nav { display: grid; gap: 2px; align-content: start; min-width: 0; }
 .adm-grupo-nav + .adm-grupo-nav { margin-top: 12px; }
 .adm-grupo-nav__cab { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: 800 12.5px var(--sans); letter-spacing: 0.07em; text-transform: uppercase; text-align: left; cursor: pointer; }
 .adm-grupo-nav__cab:hover { background: rgba(11, 26, 51, 0.06); color: var(--ink); }
 .adm-grupo-nav__icone { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.adm-grupo-nav__seta { width: 18px; height: 18px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
-.adm-grupo-nav--recolhido .adm-grupo-nav__seta { transform: rotate(-90deg); }
+.adm-grupo-nav__seta { flex: none; width: 18px; height: 18px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
+.adm-grupo-nav--aberto .adm-grupo-nav__seta { transform: rotate(180deg); }
+.adm-grupo-nav__atual { margin-left: 2px; padding: 1px 8px; border-radius: 999px; background: rgba(11, 26, 51, 0.08); color: var(--ink); font-size: 11.5px; font-weight: 800; letter-spacing: 0; text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.adm-grupo-nav__atual:empty { display: none; }
 .adm-grupo-nav[data-ativo] .adm-grupo-nav__cab { color: var(--ink); }
 .adm-grupo-nav__itens { display: grid; gap: 2px; }
 .adm-grupo-nav__itens .adm-nav { margin-left: 8px; width: calc(100% - 8px); }
-@media (min-width: 861px) { .adm-grupo-nav--recolhido .adm-grupo-nav__itens { display: none; } }
-@media (prefers-reduced-motion: reduce) { .adm-grupo-nav__seta { transition: none; } }
+/* computador: tudo FECHADO; passar o mouse (ou o foco do teclado, ou um toque no nome do grupo) abre as sub-abas com uma animação suave */
+@media (min-width: 861px) {
+  .adm-grupo-nav__itens { max-height: 0; opacity: 0; overflow: hidden; transform: translateY(-4px); pointer-events: none; transition: max-height 0.28s ease, opacity 0.2s ease, transform 0.28s ease; }
+  .adm-grupo-nav--aberto .adm-grupo-nav__itens { max-height: 280px; opacity: 1; transform: none; pointer-events: auto; }
+  .adm-grupo-nav--aberto .adm-grupo-nav__cab { color: var(--ink); background: rgba(11, 26, 51, 0.05); }
+}
+@media (prefers-reduced-motion: reduce) { .adm-grupo-nav__seta, .adm-grupo-nav__itens { transition: none; } }
 
 /* celular: barra fixa de 2 linhas. Em cima, as sub-abas do grupo aberto; embaixo, os grupos (abas principais). */
 @media (max-width: 860px) {
@@ -164,9 +172,12 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
   .adm-lateral { position: fixed; inset: auto 0 0 0; top: auto; z-index: 20; display: grid; grid-template-columns: repeat(var(--n-grupos, 3), minmax(0, 1fr)); gap: 6px; padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -10px 30px -20px rgba(11, 26, 51, 0.5); }
   .adm-grupo-nav { display: contents; }
   .adm-grupo-nav + .adm-grupo-nav { margin-top: 0; }
+  /* o Overview é uma aba principal igual aos grupos (primeira da barra de baixo) */
+  .adm-nav--avulso { order: 2; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; margin: 0; padding: 4px 6px; border-radius: 14px; font: 700 12.5px / 1.1 var(--sans); text-align: center; }
+  .adm-nav--avulso svg { width: 22px; height: 22px; }
   .adm-grupo-nav__cab { order: 2; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 4px 6px; border-radius: 14px; font: 700 12.5px / 1.1 var(--sans); letter-spacing: 0; text-transform: none; text-align: center; }
   .adm-grupo-nav__icone { display: block; }
-  .adm-grupo-nav__seta { display: none; }
+  .adm-grupo-nav__seta, .adm-grupo-nav__atual { display: none; }
   .adm-grupo-nav[data-ativo] .adm-grupo-nav__cab { background: var(--ink); color: #fff; }
   .adm-grupo-nav[data-ativo] .adm-grupo-nav__cab .adm-grupo-nav__icone { stroke: var(--amarelo); }
   .adm-grupo-nav__itens { order: 1; grid-column: 1 / -1; display: none; }
@@ -178,7 +189,7 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
   body.no-painel .adm-main { padding-bottom: calc(var(--barra-h) + 12px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 420px) {
-  .adm-grupo-nav__cab { font-size: 11.5px; }
+  .adm-grupo-nav__cab, .adm-nav--avulso { font-size: 11.5px; }
   .adm-grupo-nav__itens .adm-nav { padding: 0 12px; font-size: 13.5px; }
 }
 

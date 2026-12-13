@@ -19,6 +19,10 @@ const CODIGO_REINICIAR = 515;
 const DIA_MS = 86_400_000;
 const FAXINA_MS = 6 * 3_600_000; // de quanto em quanto tempo o servidor apaga o que passou da retenção
 const ESPERA_FINAL_MS = 3_000; // ao desligar, espera as gravações pendentes por no máximo isso
+const DIGITANDO_VALE_MS = 45_000; // "digitando…" sem novidade por mais que isto deixa de valer (o aviso de "parou" pode se perder)
+const GRAVANDO_VALE_MS = 150_000; // áudio longo: o WhatsApp avisa uma vez só que começou a gravar
+const ASSINATURA_PRESENCA_MS = 60_000; // de quanto em quanto tempo pede de novo a presença de uma conversa
+const MAX_PRESENCAS = 500;
 
 const controle = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩﻿]/g;
 const sanear = (t, max) => String(t ?? '').normalize('NFC').replace(controle, '').slice(0, max);
@@ -47,7 +51,7 @@ export function textoDaMensagem(message) {
   const legenda = (rotulo, c) => ({ texto: c?.caption ? `${rotulo} ${c.caption}` : rotulo, midia: true });
   if (m.imageMessage) return legenda('[Imagem]', m.imageMessage);
   if (m.videoMessage) return legenda('[Vídeo]', m.videoMessage);
-  if (m.audioMessage) return { texto: '[Áudio]', midia: true };
+  if (m.audioMessage) return { texto: '[Áudio]', midia: true, audio: true };
   if (m.stickerMessage) return { texto: '[Figurinha]', midia: true };
   if (m.documentMessage) return { texto: `[Documento] ${sanear(m.documentMessage.fileName, 80)}`.trim(), midia: true };
   if (m.locationMessage || m.liveLocationMessage) return { texto: '[Localização]', midia: true };
@@ -248,13 +252,15 @@ export function criarServicoWhatsapp({
 
   // ───────── atendimento automático (quem recebe as mensagens novas dos clientes) ─────────
   const ouvintesDeMensagem = [];
-  /** `fn({ chatId, numero, texto, msgId, em })` roda para cada mensagem NOVA de texto recebida (nunca para histórico, para as nossas, nem para mídia). */
+  /** `fn({ chatId, numero, texto, msgId, em, audio })` roda para cada mensagem NOVA de texto ou ÁUDIO recebida (`audio: true` com `texto: ''`; nunca para histórico, para as nossas, nem para outras mídias). */
   function aoReceber(fn) {
     ouvintesDeMensagem.push(fn);
   }
   function avisarOuvintes(entrada, msg) {
-    if (!entrada || msg.key?.fromMe || entrada.msg.midia) return;
-    const dado = { chatId: entrada.chat.id, numero: entrada.chat.numero, texto: entrada.msg.texto, msgId: entrada.msg.id, em: entrada.msg.em };
+    if (!entrada || msg.key?.fromMe) return;
+    const audio = !!textoDaMensagem(msg.message)?.audio;
+    if (entrada.msg.midia && !audio) return;
+    const dado = { chatId: entrada.chat.id, numero: entrada.chat.numero, texto: audio ? '' : entrada.msg.texto, msgId: entrada.msg.id, em: entrada.msg.em, audio };
     for (const fn of ouvintesDeMensagem) {
       try {
         // síncrono de propósito: a ordem em que as mensagens chegam é a ordem em que o atendimento as vê (nada de corrida entre duas mensagens)
@@ -263,6 +269,41 @@ export function criarServicoWhatsapp({
         log.error('[whatsapp] falha ao tratar a mensagem recebida:', e.message);
       }
     }
+  }
+
+  // ───────── presença (o cliente está digitando ou gravando áudio?) ─────────
+  const presencas = new Map(); // chatId → { tipo: 'digitando' | 'gravando', em }
+  const assinaturas = new Map(); // chatId → quando pedimos a presença pela última vez
+  function aoPresenca({ id, presences = {} } = {}) {
+    for (const [jid, p] of Object.entries(presences ?? {})) {
+      const chatId = resolverId(jid) ?? resolverId(id);
+      if (!chatId) continue;
+      const tipo = p?.lastKnownPresence === 'composing' ? 'digitando' : p?.lastKnownPresence === 'recording' ? 'gravando' : null;
+      if (!tipo) presencas.delete(chatId);
+      else {
+        presencas.set(chatId, { tipo, em: agora() });
+        if (presencas.size > MAX_PRESENCAS) presencas.delete(presencas.keys().next().value);
+      }
+    }
+  }
+  /** 'digitando' | 'gravando' | null: o que o cliente está fazendo agora (o aviso vence sozinho, para uma presença perdida não calar o atendimento). */
+  function escrevendo(id) {
+    const p = presencas.get(id);
+    if (!p) return null;
+    if (agora() - p.em > (p.tipo === 'gravando' ? GRAVANDO_VALE_MS : DIGITANDO_VALE_MS)) {
+      presencas.delete(id);
+      return null;
+    }
+    return p.tipo;
+  }
+  /** Pede ao WhatsApp para avisar quando este cliente digita/grava (a assinatura vence; renovamos de tempos em tempos). Só enfeite: falha nunca atrapalha. */
+  function acompanhar(id) {
+    const c = chats.get(id);
+    if (estado !== 'conectado' || !sock?.presenceSubscribe || !c?.jid) return;
+    if (agora() - (assinaturas.get(id) ?? 0) < ASSINATURA_PRESENCA_MS) return;
+    assinaturas.set(id, agora());
+    if (assinaturas.size > MAX_PRESENCAS) assinaturas.delete(assinaturas.keys().next().value);
+    Promise.resolve(sock.presenceSubscribe(c.jid)).catch(() => {});
   }
 
   // ───────── "visto" (o cliente leu a nossa mensagem) ─────────
@@ -401,6 +442,9 @@ export function criarServicoWhatsapp({
         }
         for (const id of new Set(messages.map((m) => idDoJid(m?.key?.remoteJid)))) if (id?.endsWith('-l') && chats.has(id)) descobrirTelefone(minha, s, id);
       });
+      s.ev.on('presence.update', (u) => {
+        if (vigente(minha, s)) aoPresenca(u);
+      });
       // "visto": status 4 (lida) e 5 (ouvida) em `messages.update`; ou o horário de leitura em `message-receipts.update`
       s.ev.on('messages.update', (lista = []) => {
         if (!vigente(minha, s)) return;
@@ -463,6 +507,8 @@ export function criarServicoWhatsapp({
     }
     qr = null;
     lidsTentados.clear();
+    presencas.clear();
+    assinaturas.clear();
     perfil = { numero: null, nome: null };
     tentativas = 0;
     estado = 'desconectado';
@@ -563,6 +609,7 @@ export function criarServicoWhatsapp({
     const id = resolverId(jid);
     const msgId = resp?.key?.id ?? `local-${agora()}-${Math.random().toString(36).slice(2, 8)}`;
     registrar({ key: { remoteJid: jid, fromMe: true, id: msgId }, message: { conversation: texto }, messageTimestamp: Math.floor(agora() / 1000) }, { auto });
+    if (auto && id) acompanhar(id); // o cliente vai responder: já pede o "digitando…" dele
     return { id, msgId };
   }
 
@@ -617,5 +664,5 @@ export function criarServicoWhatsapp({
   /** O cartão da conversa para o número, se já existe uma. */
   const idPorNumero = (numero) => (chats.has(`${numero}-s`) ? `${numero}-s` : null);
 
-  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, responder, digitando, aoReceber, aoLer, iniciarConversa, idPorNumero };
+  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, responder, digitando, escrevendo, acompanhar, aoReceber, aoLer, iniciarConversa, idPorNumero };
 }

@@ -13,8 +13,10 @@ import { ErroHttp } from './erros.js';
 import { IDS_TIPOS_META, LIMITES_META } from '../../shared/metas.js';
 import { LIMITES_RETORNO } from '../../shared/retornos.js';
 import { IDS_RESULTADOS, LIMITES_LIGACAO } from '../../shared/ligacao.js';
+import { IDS_PERIODOS_DESEMPENHO } from '../../shared/desempenho.js';
 import { IDS_PERIODOS_KPI, LIMITES_KPI } from '../../shared/kpi.js';
 import { IDS_TIPOS_CONHECIMENTO, LIMITES_SDRIA } from '../../shared/sdr-ia.js';
+import { IDS_MOTIVOS_CLIENTE, LIMITES_RESULTADO, IDS_RESULTADOS as IDS_RESULTADOS_REUNIAO } from '../../shared/resultados.js';
 
 // Remove caracteres de controle e os que invertem o sentido do texto (spoofing). `quebras` mantém \n.
 export const limpar = (s, quebras = false) => {
@@ -398,7 +400,7 @@ export const esquemaProgressoMeta = z
 
 
 // ───────── atividade da equipe no painel ─────────
-const SECOES_RASTREADAS = [...IDS_SECOES, 'equipe', 'metas', 'kpi', 'sdria', 'atividade'];
+const SECOES_RASTREADAS = [...IDS_SECOES, 'overview', 'equipe', 'metas', 'kpi', 'sdria', 'atividade'];
 // "entrada" e "saída" não vêm do navegador: o servidor as registra no login e no logout.
 export const esquemaAtividade = z.strictObject({
   eventos: z
@@ -424,6 +426,7 @@ export const esquemaDiaAtividade = z.strictObject({ email, dia: dataConsulta });
 
 // ───────── SDR IA (só dono e acesso total) ─────────
 export const esquemaSdrIaMensagem = z.strictObject({
+  conversaId: z.uuid({ error: 'Conversa inválida.' }).nullable().optional(),
   texto: z.string({ error: 'Escreva a mensagem.' }).transform((s) => limpar(s, true)).pipe(z.string().min(1, { error: 'Escreva a mensagem.' }).max(LIMITES_SDRIA.mensagem, { error: `Mensagem longa demais (até ${LIMITES_SDRIA.mensagem} letras).` })),
 });
 const tipoConhecimento = z.enum(IDS_TIPOS_CONHECIMENTO, { error: 'Tipo inválido.' });
@@ -433,6 +436,9 @@ export const esquemaConhecimentoNovo = z.strictObject({ tipo: tipoConhecimento.d
 export const esquemaConhecimentoEditar = z
   .strictObject({ tipo: tipoConhecimento.optional(), titulo: tituloConhecimento.optional(), texto: textoConhecimento.optional(), ativo: z.boolean({ error: 'Valor inválido.' }).optional() })
   .refine((o) => Object.keys(o).length > 0, { error: 'Nada para alterar.' });
+
+// ───────── Desempenho por pessoa/nicho (só leitura; só dono e acesso total) ─────────
+export const esquemaDesempenho = z.strictObject({ periodo: z.enum(IDS_PERIODOS_DESEMPENHO, { error: 'Período inválido.' }).default('7d') });
 
 // ───────── KPI do SDR (só leitura; só dono e acesso total) ─────────
 export const esquemaKpi = z
@@ -456,3 +462,34 @@ export const esquemaResultadoLigacao = z.strictObject({
   nota: z.string({ error: 'Texto inválido.' }).transform((s) => limpar(s, true)).pipe(z.string().max(LIMITES_LIGACAO.nota, { error: `Use até ${LIMITES_LIGACAO.nota} letras.` })).optional(),
 });
 export const esquemaFiltroLigacoes = z.strictObject({ conversa: esquemaChatId });
+
+// ───────── resultado da reunião: vendeu · não vendeu · venda agendada ─────────
+const anotacaoResultado = opcional(LIMITES_RESULTADO.motivo);
+const servicoVendido = z.string({ error: 'Informe o serviço vendido.' }).transform((s) => limpar(s)).pipe(z.string().min(1, { error: 'Informe o serviço vendido.' }).max(LIMITES_RESULTADO.servico, { error: `Use até ${LIMITES_RESULTADO.servico} letras.` }));
+export const esquemaResultadoReuniao = z.discriminatedUnion(
+  'resultado',
+  [
+    z.strictObject({
+      resultado: z.literal('vendeu'),
+      servico: servicoVendido,
+      valorCentavos: centavos,
+      forma: z.enum(IDS_FORMAS, { error: 'Escolha a forma de pagamento.' }),
+      parcelas: z.number({ error: 'Parcelas inválidas.' }).int({ error: 'Parcelas inválidas.' }).min(1, { error: 'Informe ao menos 1 parcela.' }).max(LIMITES_RESULTADO.parcelasMax, { error: `No máximo ${LIMITES_RESULTADO.parcelasMax} parcelas.` }).default(1),
+      motivo: anotacaoResultado,
+    }),
+    z.strictObject({
+      resultado: z.literal('nao-vendeu'),
+      motivo: anotacaoResultado,
+      motivoCliente: z.enum(IDS_MOTIVOS_CLIENTE, { error: 'Motivo inválido.' }).nullable().optional(),
+      followup: z.boolean({ error: 'Valor inválido.' }).default(true),
+    }),
+    z.strictObject({
+      resultado: z.literal('venda-agendada'),
+      fechamentoEm: dataIso,
+      servico: opcional(LIMITES_RESULTADO.servico),
+      valorCentavos: centavos.nullable().optional(),
+      motivo: anotacaoResultado,
+    }),
+  ],
+  { error: `Escolha o resultado: ${IDS_RESULTADOS_REUNIAO.join(', ')}.` },
+);
