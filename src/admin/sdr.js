@@ -3,11 +3,13 @@
 // Os filtros rodam aqui, na hora, sobre as empresas já carregadas (a regra é a mesma do servidor: shared/sdr.js).
 import { podeAcessar } from '../../shared/acesso.js';
 import { DISCADOR } from '../../shared/discador.js';
-import { FILTROS_FUNCIONAMENTO, descreverFuncionamento, resumoDaSemana } from '../../shared/funcionamento.js';
-import { FILTROS_SDR, SEGMENTOS_SUGERIDOS, descreverFaixa, formatarCnpj, faixaAtiva, faixaPadrao, filtrosPadrao, formatarSeguidores, lerSeguidores, passaFiltros } from '../../shared/sdr.js';
+import { descreverFuncionamento, resumoDaSemana } from '../../shared/funcionamento.js';
+import { SEGMENTOS_SUGERIDOS, ficaramDeFora, formatarCnpj, formatarSeguidores, passaFiltros } from '../../shared/sdr.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, $$, copiar, el, urlSegura } from './dom.js';
 import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
+import { criarPainelFiltros } from './sdr-filtros.js';
+import './sdr.css';
 import { avisar, comTrava, confirmar, textoDoErro } from './ui.js';
 
 const LOTE_CNPJ = 4; // empresas por pesquisa de CNPJ (cada pesquisa é um pedido à IA: poucas por vez dão resultado melhor)
@@ -22,17 +24,6 @@ const SITE_ROTULO = {
   terceiro: 'Só página de terceiros',
   nenhum: 'Sem site',
 };
-// Régua de seguidores em escala logarítmica: 0 … 100 → "sem mínimo" … 1 milhão ("sem máximo" na ponta). Cada passo ≈ 15%.
-const PRESETS_SEGUIDORES = [['Até 1k', null, 1000], ['1k a 10k', 1000, 10_000], ['10k a 50k', 10_000, 50_000], ['50k a 200k', 50_000, 200_000], ['200k ou mais', 200_000, null]];
-const MARCAS_REGUA = [[0, '0'], [50, '1k'], [66.7, '10k'], [83.3, '100k'], [100, '1M+']];
-const valorDaPosicao = (p) => {
-  if (p <= 0) return 0;
-  const n = 10 ** ((p * 6) / 100);
-  const passo = 10 ** (Math.floor(Math.log10(n)) - 1); // 2 algarismos significativos: 1.234 → 1.200
-  return Math.round(Math.round(n / passo) * passo);
-};
-const posicaoDoValor = (n) => (n <= 1 ? 0 : Math.min(100, Math.round((Math.log10(n) / 6) * 100)));
-const numeroCurto = (n) => (n == null ? '' : n < 1000 ? String(n) : formatarSeguidores(n));
 const CHAVE_VISTA = 'caju_sdr_vista'; // só a preferência "cartões ou lista" (nada de dados) fica neste navegador
 const lerVista = () => {
   try {
@@ -72,8 +63,9 @@ export function empresaParaLead(e) {
 }
 
 export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null, discador = null }) {
-  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, filtros: filtrosPadrao(), buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
+  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
   let montado = false;
+  const painel = criarPainelFiltros({ aoMudar: () => desenhar() });
 
   /* ───────── montagem (uma vez) ───────── */
   function montar() {
@@ -81,30 +73,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     montado = true;
     $('[data-sdr-segmentos]').replaceChildren(...SEGMENTOS_SUGERIDOS.map((s) => el('option', { value: s })));
 
-    const grade = $('[data-sdr-filtros]');
-    for (const f of FILTROS_SDR) {
-      const seg = el('div', { className: 'adm-seg' });
-      for (const [valor, rotulo] of [['qualquer', 'Tanto faz'], ['com', f.com], ['sem', f.sem]]) {
-        const id = `sdr-${f.chave}-${valor}`;
-        seg.append(el('input', { type: 'radio', name: `sdr-f-${f.chave}`, value: valor, id, checked: valor === 'qualquer' }), el('label', { htmlFor: id, textContent: rotulo }));
-      }
-      const grupo = el('div', { className: 'adm-filtro', role: 'radiogroup' }, el('span', { className: 'adm-filtro__nome', textContent: f.rotulo }), seg);
-      grupo.setAttribute('aria-label', f.rotulo);
-      grade.append(grupo);
-    }
-    montarFuncionamento();
-    montarSeguidores();
-    grade.addEventListener('change', (e) => {
-      const m = /^sdr-f-(\w+)$/.exec(e.target.name ?? '');
-      if (!m || !FILTROS_SDR.some((f) => f.chave === m[1])) return;
-      estado.filtros[m[1]] = e.target.value;
-      if (m[1] === 'instagram') {
-        // A faixa só existe com "Com Instagram". Ao sair desse estado ela é limpa (senão filtraria sem ninguém ver).
-        if (e.target.value !== 'com') estado.filtros.seguidores = faixaPadrao();
-        sincronizarSeguidores();
-      }
-      desenhar();
-    });
+    painel.montar();
 
     $('[data-sdr-form]').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -123,69 +92,18 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     aplicarVista();
   }
 
-  /* ───────── funcionamento: a empresa está aberta? (horário lido pela IA; a regra é a mesma do servidor: shared/funcionamento.js) ───────── */
-  const func = {};
-
-  function montarFuncionamento() {
-    const raiz = $('[data-sdr-funcionamento]');
-    const grupo = el('div', { className: 'adm-seg adm-seg--5', role: 'radiogroup' });
-    grupo.setAttribute('aria-label', 'Funcionamento');
-    for (const f of FILTROS_FUNCIONAMENTO) {
-      const id = `sdr-func-${f.id}`;
-      grupo.append(el('input', { type: 'radio', name: 'sdr-funcionamento', value: f.id, id, checked: f.id === estado.filtros.funcionamento }), el('label', { htmlFor: id, textContent: f.rotulo }));
-    }
-    func.radios = grupo;
-    func.sem = el('input', { type: 'checkbox', name: 'semHorario' });
-    func.semRotulo = el('label', { className: 'adm-check' }, func.sem, el('span', {}, 'Incluir quem não tem horário achado ', el('small', { textContent: 'a pesquisa nem sempre encontra o horário; sem marcar, essas empresas ficam de fora (feriados não entram na conta)' })));
-    raiz.append(
-      el('div', { className: 'adm-funcionamento__topo' }, el('span', { className: 'adm-filtro__nome', textContent: 'Funcionamento' }), el('small', { className: 'adm-pequeno', textContent: 'no fim de semana nem todo comércio abre' })),
-      grupo,
-      func.semRotulo,
-    );
-    grupo.addEventListener('change', (e) => {
-      if (e.target.name !== 'sdr-funcionamento') return;
-      estado.filtros.funcionamento = e.target.value;
-      sincronizarFuncionamento();
-      desenhar();
-    });
-    func.sem.addEventListener('change', () => {
-      estado.filtros.semHorario = func.sem.checked;
-      desenhar();
-    });
-    sincronizarFuncionamento();
-  }
-
-  function sincronizarFuncionamento() {
-    for (const r of func.radios.querySelectorAll('input')) r.checked = r.value === estado.filtros.funcionamento;
-    func.sem.checked = estado.filtros.semHorario;
-    func.sem.disabled = estado.filtros.funcionamento === 'qualquer';
-    func.semRotulo.classList.toggle('adm-check--off', func.sem.disabled);
-  }
-
   /* ───────── busca recolhida: uma faixa com o resumo e uma seta para editar ───────── */
-  /** "Com Instagram · até 6k seguidores · sites conferidos": o perfil escolhido, em uma linha. */
-  function resumoDoPerfil() {
-    const f = estado.filtros;
-    const partes = FILTROS_SDR.filter((x) => f[x.chave] !== 'qualquer').map((x) => (f[x.chave] === 'com' ? x.com : x.sem));
-    if (faixaAtiva(f.seguidores)) partes.push(`${descreverFaixa(f.seguidores)} seguidores${f.seguidores.semNumero ? ' (inclui sem número)' : ''}`);
-    const fn = FILTROS_FUNCIONAMENTO.find((x) => x.id === f.funcionamento);
-    if (fn && fn.id !== 'qualquer') partes.push(`${fn.rotulo}${f.semHorario ? ' (inclui sem horário)' : ''}`);
-    return partes.length ? partes.join(' · ') : 'Sem filtros de perfil';
-  }
-
   function recolher(sim) {
     estado.recolhido = sim;
     const form = $('[data-sdr-form]');
     const campos = form.elements;
     const segmento = campos.segmento.value.replace(/\s+/g, ' ').trim();
     const local = campos.local.value.replace(/\s+/g, ' ').trim();
-    const sub = $('[data-sdr-cab-sub]');
     form.classList.toggle('adm-sdr__form--recolhido', sim);
     $('[data-sdr-form-corpo]').hidden = sim;
     $('[data-sdr-alternar]').setAttribute('aria-expanded', String(!sim));
     $('[data-sdr-cab-titulo]').textContent = sim && (segmento || local) ? [segmento, local].filter(Boolean).join(' · ') : 'Buscar empresas';
-    sub.textContent = sim ? resumoDoPerfil() : '';
-    sub.hidden = !sim;
+    $('[data-sdr-cab-sub]').hidden = sim; // recolhida, a faixa só mostra "segmento · local"
     $('[data-sdr-cab-acao]').textContent = sim ? 'Editar busca' : 'Recolher';
   }
 
@@ -205,134 +123,6 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     }
     aplicarVista();
     desenhar();
-  }
-
-  /* ───────── faixa de seguidores (régua + campos digitáveis + atalhos) ───────── */
-  const seg = {};
-
-  function montarSeguidores() {
-    const raiz = $('[data-sdr-seguidores]');
-    seg.raiz = raiz;
-    const regua = (nome, rotulo) => el('input', { type: 'range', min: 0, max: 100, step: 1, className: `adm-faixa__${nome}` });
-    seg.rMin = regua('min');
-    seg.rMax = regua('max');
-    seg.rMin.value = 0;
-    seg.rMax.value = 100;
-    seg.rMin.setAttribute('aria-label', 'Mínimo de seguidores (régua)');
-    seg.rMax.setAttribute('aria-label', 'Máximo de seguidores (régua)');
-    seg.faixa = el('div', { className: 'adm-faixa' }, el('div', { className: 'adm-faixa__trilho' }), el('div', { className: 'adm-faixa__cheio' }), seg.rMin, seg.rMax);
-    const marcas = el('div', { className: 'adm-faixa__marcas', ariaHidden: 'true' }, ...MARCAS_REGUA.map(([p, t]) => {
-      const m = el('span', { textContent: t });
-      m.style.left = `${p}%`;
-      return m;
-    }));
-    marcas.setAttribute('aria-hidden', 'true');
-
-    const campo = (rotulo, dica, nome) => {
-      const input = el('input', { type: 'text', name: nome, placeholder: dica, autocomplete: 'off', inputMode: 'text', maxLength: 14 });
-      input.setAttribute('autocapitalize', 'none');
-      input.spellcheck = false;
-      return { input, rotulo: el('label', { className: 'adm-campo' }, el('span', { textContent: rotulo }), input) };
-    };
-    const de = campo('De', 'ex.: 500', 'segMin');
-    const ate = campo('Até', 'ex.: 5k ou 50 mil', 'segMax');
-    seg.tMin = de.input;
-    seg.tMax = ate.input;
-    seg.limpar = el('button', { type: 'button', className: 'adm-btn adm-btn--fantasma adm-btn--mini', textContent: 'Limpar' });
-    seg.presets = PRESETS_SEGUIDORES.map(([rotulo, min, max]) => {
-      const b = el('button', { type: 'button', className: 'adm-pilula', textContent: rotulo });
-      b.addEventListener('click', () => {
-        const ativo = estado.filtros.seguidores.min === min && estado.filtros.seguidores.max === max;
-        definirFaixa(ativo ? { min: null, max: null } : { min, max }, 'atalho');
-      });
-      return b;
-    });
-    seg.resumo = el('output', { className: 'adm-seguidores__resumo' });
-    seg.erro = el('p', { className: 'adm-erro', role: 'alert' });
-    seg.sem = el('input', { type: 'checkbox', name: 'segSemNumero' });
-    const semRotulo = el('label', { className: 'adm-check' }, seg.sem, el('span', {}, 'Incluir quem tem Instagram mas sem número de seguidores achado ', el('small', { textContent: 'a pesquisa nem sempre encontra o número; sem marcar, essas empresas ficam de fora da faixa' })));
-    seg.semRotulo = semRotulo;
-
-    raiz.append(
-      el('div', { className: 'adm-seguidores__topo' }, el('span', { className: 'adm-filtro__nome', textContent: 'Seguidores no Instagram' }), seg.resumo),
-      seg.faixa,
-      marcas,
-      el('div', { className: 'adm-seguidores__campos' }, de.rotulo, ate.rotulo, seg.limpar),
-      el('div', { className: 'adm-pilulas', role: 'group', ariaLabel: 'Faixas prontas' }, ...seg.presets),
-      semRotulo,
-      seg.erro,
-    );
-    raiz.querySelector('[role=group]').setAttribute('aria-label', 'Faixas prontas');
-
-    const daRegua = () => {
-      let a = +seg.rMin.value;
-      let b = +seg.rMax.value;
-      if (a > b) {
-        [a, b] = [b, a]; // as duas alças se cruzaram: troca de lugar
-        seg.rMin.value = a;
-        seg.rMax.value = b;
-      }
-      definirFaixa({ min: a === 0 ? null : valorDaPosicao(a), max: b === 100 ? null : valorDaPosicao(b) }, 'regua');
-    };
-    seg.rMin.addEventListener('input', daRegua);
-    seg.rMax.addEventListener('input', daRegua);
-
-    const doTexto = () => {
-      const min = lerSeguidores(seg.tMin.value);
-      const max = lerSeguidores(seg.tMax.value);
-      if (min === undefined || max === undefined) return (seg.erro.textContent = 'Digite só números, como 500, 10k, 1,5k ou 50 mil.');
-      if (min != null && max != null && min > max) return (seg.erro.textContent = 'O mínimo está maior que o máximo.');
-      definirFaixa({ min, max }, 'texto');
-    };
-    seg.tMin.addEventListener('input', doTexto);
-    seg.tMax.addEventListener('input', doTexto);
-    for (const t of [seg.tMin, seg.tMax]) {
-      t.addEventListener('change', () => {
-        // ao sair do campo: se o mínimo ficou maior que o máximo, troca; e arruma o texto ("10000" → "10k")
-        const min = lerSeguidores(seg.tMin.value);
-        const max = lerSeguidores(seg.tMax.value);
-        if (min === undefined || max === undefined) return;
-        const [a, b] = min != null && max != null && min > max ? [max, min] : [min, max];
-        definirFaixa({ min: a, max: b }, 'ajuste');
-      });
-    }
-    seg.limpar.addEventListener('click', () => definirFaixa({ min: null, max: null }, 'atalho'));
-    seg.sem.addEventListener('change', () => {
-      estado.filtros.seguidores = { ...estado.filtros.seguidores, semNumero: seg.sem.checked };
-      desenhar();
-    });
-    sincronizarSeguidores();
-  }
-
-  function definirFaixa({ min, max }, origem) {
-    estado.filtros.seguidores = { ...estado.filtros.seguidores, min, max };
-    sincronizarSeguidores(origem);
-    desenhar();
-  }
-
-  /** Deixa régua, campos, atalhos, resumo e "incluir sem número" coerentes com estado.filtros.seguidores. */
-  function sincronizarSeguidores(origem = '') {
-    const f = estado.filtros.seguidores;
-    seg.raiz.hidden = estado.filtros.instagram !== 'com';
-    const posMin = f.min == null ? 0 : posicaoDoValor(f.min);
-    const posMax = f.max == null ? 100 : posicaoDoValor(f.max);
-    if (origem !== 'regua') {
-      seg.rMin.value = posMin;
-      seg.rMax.value = posMax;
-    }
-    seg.rMin.style.zIndex = posMin > 90 ? 3 : 1; // alças juntas no fim: a de baixo continua alcançável
-    seg.faixa.style.setProperty('--de', `${seg.rMin.value}%`);
-    seg.faixa.style.setProperty('--ate', `${seg.rMax.value}%`);
-    if (origem !== 'texto') {
-      seg.tMin.value = numeroCurto(f.min);
-      seg.tMax.value = numeroCurto(f.max);
-    }
-    seg.erro.textContent = '';
-    seg.resumo.textContent = faixaAtiva(f) ? `${descreverFaixa(f)} seguidores` : 'qualquer quantidade';
-    seg.presets.forEach((b, i) => b.setAttribute('aria-pressed', String(f.min === PRESETS_SEGUIDORES[i][1] && f.max === PRESETS_SEGUIDORES[i][2])));
-    seg.sem.checked = f.semNumero;
-    seg.sem.disabled = !faixaAtiva(f);
-    seg.semRotulo.classList.toggle('adm-check--off', seg.sem.disabled);
   }
 
   /* ───────── estado do servidor (chave do Claude configurada? quanto já gastou hoje?) ───────── */
@@ -371,13 +161,13 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     let corpo;
     if (maisPaginas) {
       // O perfil (filtros) orienta a pesquisa; a lista "excluir" evita repetir o que já veio.
-      corpo = { ...estado.consulta, filtros: { ...estado.filtros }, excluir: [...estado.empresas.values()].map((e) => e.nome).slice(-60), rodada: estado.rodadas + 1 };
+      corpo = { ...estado.consulta, filtros: structuredClone(painel.filtros), excluir: [...estado.empresas.values()].map((e) => e.nome).slice(-60), rodada: estado.rodadas + 1 };
     } else {
       const segmento = form.elements.segmento.value.replace(/\s+/g, ' ').trim();
       const local = form.elements.local.value.replace(/\s+/g, ' ').trim();
       if (segmento.length < 2) return falhaCampo(erro, form.elements.segmento, 'Diga o que você procura (ex.: clínica odontológica).');
       if (local.length < 2) return falhaCampo(erro, form.elements.local, 'Diga a região (bairro, cidade ou estado).');
-      corpo = { segmento, local, verificarSites: form.elements.verificarSites.checked, fonte: 'ia', filtros: { ...estado.filtros } };
+      corpo = { segmento, local, verificarSites: form.elements.verificarSites.checked, fonte: 'ia', filtros: structuredClone(painel.filtros) };
     }
 
     if (!maisPaginas) {
@@ -489,29 +279,55 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   }
 
   /* ───────── resultados ───────── */
-  const filtradas = () => [...estado.empresas.values()].filter((e) => passaFiltros(e, estado.filtros));
+  const filtradas = () => [...estado.empresas.values()].filter((e) => passaFiltros(e, painel.filtros));
+
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
   function desenhar() {
     $('[data-sdr-resultados]').hidden = !estado.consulta;
     if (!estado.consulta) return;
     const todas = [...estado.empresas.values()];
     const lista = filtradas();
+    const f = painel.filtros;
     const parciais = lista.filter((e) => e.verificacao === 'parcial' && e.site.tipo === 'proprio').length;
-    // Quantas ficaram de fora só porque a pesquisa não achou o número de seguidores (o usuário pode querer incluí-las).
-    const f = estado.filtros;
-    const semNumero = faixaAtiva(f.seguidores) && !f.seguidores.semNumero ? todas.filter((e) => passaFiltros(e, { ...f, seguidores: { ...f.seguidores, semNumero: true } }) && !passaFiltros(e, f)).length : 0;
-    // O mesmo para o horário de funcionamento: quem ficou de fora só porque a pesquisa não achou o horário.
-    const semHorario = f.funcionamento !== 'qualquer' && !f.semHorario ? todas.filter((e) => passaFiltros(e, { ...f, semHorario: true }) && !passaFiltros(e, f)).length : 0;
+    // Quem ficou de fora SÓ porque a pesquisa não achou um dado (seguidores, avaliações, horário): a pessoa pode querer incluir.
+    const fora = ficaramDeFora(todas, f);
     const procurando = estado.cnpjAndamento.size;
-    $('[data-sdr-resumo]').textContent = `${lista.length} de ${todas.length} ${todas.length === 1 ? 'empresa combina' : 'empresas combinam'} com os filtros${parciais ? ` · ${parciais} com site não verificado` : ''}${semNumero ? ` · ${semNumero} com Instagram sem número de seguidores (fora da faixa)` : ''}${semHorario ? ` · ${semHorario} sem horário achado (fora do filtro de funcionamento)` : ''}${procurando ? ` · procurando o CNPJ de ${procurando} ${procurando === 1 ? 'empresa' : 'empresas'}…` : ''}`;
+    $('[data-sdr-filtros-contagem]').textContent = `${lista.length} de ${todas.length} ${todas.length === 1 ? 'empresa' : 'empresas'} na lista`; // o painel de filtros mostra o efeito sem precisar rolar
+    $('[data-sdr-filtros-fechar]').textContent = 'Ver resultados';
+
+    // Resumo: o número grande é o que está na tela; o resto é contexto.
+    const filtrando = lista.length !== todas.length;
+    $('[data-sdr-resumo]').replaceChildren(el('strong', { textContent: plural(lista.length, 'empresa', 'empresas') }), el('span', { textContent: filtrando ? ` de ${todas.length} achadas, de acordo com os filtros` : todas.length ? ' achadas' : '' }));
+
+    const notas = [];
+    const nota = (texto, acao) => notas.push({ texto, acao });
+    if (fora.seguidores) nota(`${plural(fora.seguidores, 'empresa com Instagram sem número de seguidores ficou', 'empresas com Instagram sem número de seguidores ficaram')} fora da faixa.`, ['Incluir', () => painel.incluirSemNumero('seguidores')]);
+    if (fora.avaliacoes) nota(`${plural(fora.avaliacoes, 'empresa sem avaliações achadas no Google ficou', 'empresas sem avaliações achadas no Google ficaram')} fora da faixa.`, ['Incluir', () => painel.incluirSemNumero('avaliacoes')]);
+    if (fora.horario) nota(`${plural(fora.horario, 'empresa sem horário achado ficou', 'empresas sem horário achado ficaram')} fora do filtro de funcionamento.`, ['Incluir', () => painel.incluirSemHorario()]);
+    if (parciais) nota(`${plural(parciais, 'empresa com site não verificado', 'empresas com site não verificado')}: Instagram e WhatsApp podem existir dentro dele.`);
+    if (procurando) nota(`Procurando o CNPJ de ${plural(procurando, 'empresa', 'empresas')}…`);
+    const caixaNotas = $('[data-sdr-notas]');
+    caixaNotas.hidden = !notas.length;
+    caixaNotas.replaceChildren(
+      ...notas.map(({ texto, acao }) => {
+        const li = el('li', {}, el('span', { textContent: texto }));
+        if (acao) {
+          const b = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: acao[0] });
+          b.addEventListener('click', acao[1]);
+          li.append(b);
+        }
+        return li;
+      }),
+    );
+
     const d = estado.diagnostico;
-    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
     $('[data-sdr-vazio]').textContent = !todas.length
       ? `O Claude pesquisou${d?.ampliada ? ' duas vezes' : ''} e não achou empresas com fonte confiável para essa busca${d?.semFonte ? ` (${plural(d.semFonte, 'descartada por não ter fonte verificável', 'descartadas por não terem fonte verificável')})` : ''}. Tente um bairro ou uma cidade específica, ou um termo mais comum do segmento.`
       : !lista.length
         ? `Achamos ${plural(todas.length, 'empresa', 'empresas')}, mas nenhuma combina com os filtros atuais.`
         : '';
-    desenharSaidas(todas, lista, semNumero, semHorario);
+    desenharSaidas(todas, lista);
     $('[data-sdr-lista]').replaceChildren(...lista.map((e) => (estado.vista === 'lista' ? linhaEmpresa(e) : cartaoEmpresa(e))));
     $('[data-sdr-csv]').disabled = !lista.length;
     pintarSelecao(lista);
@@ -522,7 +338,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   }
 
   /** Sem resultado na tela: botões de um toque para sair do beco (nunca deixa a pessoa olhando uma lista vazia). */
-  function desenharSaidas(todas, lista, semNumero, semHorario) {
+  function desenharSaidas(todas, lista) {
     const caixa = $('[data-sdr-vazio-acoes]');
     const botoes = [];
     const botao = (texto, aoClicar, primario = false) => {
@@ -533,32 +349,14 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     if (!todas.length) {
       botao('Tentar de novo', () => buscar(false), true);
     } else if (!lista.length) {
-      if (semNumero) botao(`Incluir os ${semNumero} sem número de seguidores`, incluirSemNumero, true);
-      if (semHorario) botao(`Incluir os ${semHorario} sem horário achado`, incluirSemHorario, !semNumero);
-      botao('Limpar os filtros', limparFiltros, !semNumero && !semHorario); // "Carregar mais empresas" já fica logo abaixo da lista
+      botao('Limpar os filtros', () => painel.limpar(), true); // "Carregar mais empresas" já fica logo abaixo da lista
+      botao('Ver os filtros', () => {
+        painel.abrir();
+        $('[data-sdr-filtros-alternar]').scrollIntoView({ block: 'center', behavior: reduzMovimento() ? 'auto' : 'smooth' });
+      });
     }
     caixa.replaceChildren(...botoes);
     caixa.hidden = !botoes.length;
-  }
-
-  function incluirSemNumero() {
-    estado.filtros.seguidores = { ...estado.filtros.seguidores, semNumero: true };
-    sincronizarSeguidores();
-    desenhar();
-  }
-
-  function incluirSemHorario() {
-    estado.filtros.semHorario = true;
-    sincronizarFuncionamento();
-    desenhar();
-  }
-
-  function limparFiltros() {
-    estado.filtros = filtrosPadrao();
-    for (const r of $$('[data-sdr-filtros] input[type="radio"]')) r.checked = r.value === 'qualquer';
-    sincronizarFuncionamento();
-    sincronizarSeguidores();
-    desenhar();
   }
 
   /* ───────── lista de ligações: selecionar empresas → salvar no CRM (Primeiro contato) → discador ───────── */
@@ -819,7 +617,9 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       acoes.append(copia);
     }
 
-    const nota = e.nota == null ? null : el('span', { className: 'adm-emp__nota', textContent: `★ ${fNota.format(e.nota)}${e.avaliacoes != null ? ` · ${e.avaliacoes.toLocaleString('pt-BR')} avaliações` : ''}` });
+    // Nota e nº de avaliações da ficha no Google (só existem quando a pesquisa leu a ficha).
+    const notaTxt = [e.nota == null ? '' : `★ ${fNota.format(e.nota)}`, e.avaliacoes == null ? '' : `${e.avaliacoes.toLocaleString('pt-BR')} ${e.avaliacoes === 1 ? 'avaliação' : 'avaliações'}`].filter(Boolean).join(' · ');
+    const nota = notaTxt ? el('span', { className: 'adm-emp__nota', title: 'Nota e avaliações da ficha no Google', textContent: notaTxt }) : null;
     const telefone = e.telefone?.texto && /^\d{8,15}$/.test(e.telefone.digitos ?? '')
       ? el('a', { className: 'adm-emp__tel', href: `tel:+${e.telefone.digitos}`, textContent: e.telefone.texto })
       : el('span', { className: 'adm-pequeno', textContent: e.telefone?.texto ?? 'Sem telefone encontrado' });
@@ -874,8 +674,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     const lista = filtradas();
     if (!lista.length) return;
     const agoraCsv = new Date();
-    const cab = ['Empresa', 'Categoria', 'Endereço', 'Telefone', 'WhatsApp', 'Tipo de WhatsApp', 'Instagram', 'Seguidores', 'Site próprio', 'Verificação do site', 'Google Meu Negócio', 'Funcionamento', 'Horários da semana', 'CNPJ', 'Razão social', 'Situação do CNPJ', 'Sócios', 'Observação', 'Fontes'];
-    const linhas = lista.map((e) => [e.nome, e.categoria, e.endereco, e.telefone?.texto, e.whatsapp.tem ? e.whatsapp.link : '', e.whatsapp.tem ? WHATS_ROTULO[e.whatsapp.nivel] : '', e.instagram.tem ? e.instagram.url : '', e.instagram.seguidores, e.site.tipo === 'proprio' ? e.site.url : '', e.verificacao === 'parcial' && e.site.tipo === 'proprio' ? 'parcial' : 'completa', { on: 'ON', off: 'OFF' }[e.google?.status] ?? 'não verificado', descreverFuncionamento(e.horarios ?? null, agoraCsv).texto, resumoDaSemana(e.horarios), e.registro?.status === 'ok' ? formatarCnpj(e.registro.cnpj) : e.registro ? 'Empresa sem registro' : '', e.registro?.razaoSocial, e.registro?.situacao, (e.registro?.socios ?? []).map((so) => so.nome).join(' | '), e.observacao, (e.evidencias ?? []).join(' ')]);
+    const cab = ['Empresa', 'Categoria', 'Endereço', 'Telefone', 'WhatsApp', 'Tipo de WhatsApp', 'Instagram', 'Seguidores', 'Site próprio', 'Verificação do site', 'Google Meu Negócio', 'Nota no Google', 'Avaliações no Google', 'Funcionamento', 'Horários da semana', 'CNPJ', 'Razão social', 'Situação do CNPJ', 'Sócios', 'Observação', 'Fontes'];
+    const linhas = lista.map((e) => [e.nome, e.categoria, e.endereco, e.telefone?.texto, e.whatsapp.tem ? e.whatsapp.link : '', e.whatsapp.tem ? WHATS_ROTULO[e.whatsapp.nivel] : '', e.instagram.tem ? e.instagram.url : '', e.instagram.seguidores, e.site.tipo === 'proprio' ? e.site.url : '', e.verificacao === 'parcial' && e.site.tipo === 'proprio' ? 'parcial' : 'completa', { on: 'ON', off: 'OFF' }[e.google?.status] ?? 'não verificado', e.nota == null ? '' : fNota.format(e.nota), e.avaliacoes, descreverFuncionamento(e.horarios ?? null, agoraCsv).texto, resumoDaSemana(e.horarios), e.registro?.status === 'ok' ? formatarCnpj(e.registro.cnpj) : e.registro ? 'Empresa sem registro' : '', e.registro?.razaoSocial, e.registro?.situacao, (e.registro?.socios ?? []).map((so) => so.nome).join(' | '), e.observacao, (e.evidencias ?? []).join(' ')]);
     const texto = `﻿${[cab, ...linhas].map((l) => l.map(celula).join(';')).join('\r\n')}\r\n`; // BOM + ";" = abre certo no Excel em português
     const url = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
     const slug = `${estado.consulta.segmento}-${estado.consulta.local}`.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);

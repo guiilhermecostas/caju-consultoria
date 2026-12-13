@@ -8,7 +8,7 @@ import { CORES_ETIQUETA, IDS_ETAPAS, LIMITES_ETIQUETAS } from '../../shared/crm.
 import { IDS_FORMAS, LIMITES_VENDA } from '../../shared/vendas.js';
 import { dataValida, somarDias } from './tempo.js';
 import { IDS_FUNCIONAMENTO } from '../../shared/funcionamento.js';
-import { ESTADOS_FILTRO, LIMITES_SDR, SEGUIDORES_MAX, normalizarCnpj } from '../../shared/sdr.js';
+import { AVALIACOES_MAX, ESTADOS_FILTRO, LIMITES_SDR, SEGUIDORES_MAX, normalizarCnpj } from '../../shared/sdr.js';
 import { ErroHttp } from './erros.js';
 import { IDS_TIPOS_META, LIMITES_META } from '../../shared/metas.js';
 import { LIMITES_RETORNO } from '../../shared/retornos.js';
@@ -142,6 +142,14 @@ export const esquemaBuscaSdr = z.strictObject({
           semNumero: z.boolean().default(false),
         })
         .refine((f) => f.min == null || f.max == null || f.min <= f.max, { error: 'O mínimo de seguidores não pode ser maior que o máximo.' })
+        .optional(),
+      avaliacoes: z
+        .strictObject({
+          min: z.number().int({ error: 'Avaliações inválido.' }).min(0).max(AVALIACOES_MAX).nullable().default(null),
+          max: z.number().int({ error: 'Avaliações inválido.' }).min(0).max(AVALIACOES_MAX).nullable().default(null),
+          semNumero: z.boolean().default(false),
+        })
+        .refine((f) => f.min == null || f.max == null || f.min <= f.max, { error: 'O mínimo de avaliações não pode ser maior que o máximo.' })
         .optional(),
       funcionamento: z.enum(IDS_FUNCIONAMENTO, { error: 'Funcionamento inválido.' }).default('qualquer'),
       semHorario: z.boolean().default(true),

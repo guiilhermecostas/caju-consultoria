@@ -148,7 +148,7 @@
 
       <!-- seção: SDR (prospecção de empresas por região, busca inteligente com o Claude) -->
       <div data-conteudo="sdr" id="sec-sdr" hidden>
-        <p class="adm-sub adm-sdr__intro">O Claude pesquisa na web as empresas de uma região e confere as fontes. Filtre quem tem (ou não) Instagram, site próprio e WhatsApp.</p>
+        <p class="adm-sub adm-sdr__intro">O Claude pesquisa na web as empresas de uma região e confere as fontes. Use os filtros para achar quem tem (ou não) Instagram, site próprio e WhatsApp, e também por seguidores, avaliações no Google e horário de funcionamento.</p>
 
         <section class="adm-cartao adm-sdr__config" data-sdr-config hidden aria-labelledby="t-sdr-config-ia">
           <h2 id="t-sdr-config-ia">Falta ativar a busca inteligente</h2>
@@ -160,31 +160,50 @@
           <p class="adm-pequeno">A chave fica só no servidor: nunca vai para o navegador.</p>
         </section>
 
+        <!-- 1) Busca: o que e onde. Depois de buscar ela recolhe em uma faixa ("Editar busca"). -->
         <form class="adm-cartao adm-sdr__form" data-sdr-form novalidate>
           <button class="adm-sdr__cabeca" type="button" data-sdr-alternar aria-expanded="true" aria-controls="sdr-form-corpo">
-            <span class="adm-sdr__cabeca-txt"><strong data-sdr-cab-titulo>Buscar empresas</strong><small data-sdr-cab-sub hidden></small></span>
+            <span class="adm-sdr__cabeca-txt"><strong data-sdr-cab-titulo>Buscar empresas</strong><small data-sdr-cab-sub>Diga o segmento e a região; o Claude pesquisa na web.</small></span>
             <span class="adm-sdr__cabeca-acao"><span data-sdr-cab-acao>Recolher</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
           </button>
           <div class="adm-sdr__corpo" id="sdr-form-corpo" data-sdr-form-corpo>
-          <div class="adm-sdr__campos">
-            <label class="adm-campo"><span>O que você procura?</span><input name="segmento" type="text" list="sdr-segmentos" maxlength="80" required autocomplete="off" placeholder="ex.: clínica odontológica"></label>
-            <label class="adm-campo"><span>Onde?</span><input name="local" type="text" maxlength="100" required autocomplete="off" placeholder="ex.: Pinheiros, São Paulo - SP"></label>
-            <datalist id="sdr-segmentos" data-sdr-segmentos></datalist>
-          </div>
-          <fieldset class="adm-filtros">
-            <legend>Perfil desejado <small>orientam a pesquisa do Claude e valem na hora para as empresas já carregadas</small></legend>
-            <div class="adm-filtros__grade" data-sdr-filtros></div>
-            <div class="adm-funcionamento" data-sdr-funcionamento></div>
-            <div class="adm-seguidores" data-sdr-seguidores></div>
-          </fieldset>
-          <label class="adm-check"><input type="checkbox" name="verificarSites" checked><span>Abrir os sites das empresas para conferir <small>(acha Instagram e WhatsApp dentro do site; leva alguns segundos a mais)</small></span></label>
-          <p class="adm-erro" data-sdr-erro role="alert"></p>
-          <div class="adm-sdr__acoes">
-            <button class="adm-btn adm-btn--laranja" type="submit" data-sdr-buscar>Buscar empresas</button>
-            <span class="adm-pequeno" data-sdr-uso></span>
-          </div>
+            <div class="adm-sdr__campos">
+              <label class="adm-campo"><span>O que você procura?</span><input name="segmento" type="text" list="sdr-segmentos" maxlength="80" required autocomplete="off" placeholder="ex.: clínica odontológica"></label>
+              <label class="adm-campo"><span>Onde?</span><input name="local" type="text" maxlength="100" required autocomplete="off" placeholder="ex.: Pinheiros, São Paulo - SP"></label>
+              <datalist id="sdr-segmentos" data-sdr-segmentos></datalist>
+            </div>
+            <label class="adm-check"><input type="checkbox" name="verificarSites" checked><span>Abrir os sites das empresas para conferir <small>acha Instagram e WhatsApp dentro do site; leva alguns segundos a mais</small></span></label>
+            <p class="adm-erro" data-sdr-erro role="alert"></p>
+            <div class="adm-sdr__acoes">
+              <button class="adm-btn adm-btn--laranja" type="submit" data-sdr-buscar>Buscar empresas</button>
+              <span class="adm-pequeno" data-sdr-uso></span>
+            </div>
           </div>
         </form>
+
+        <!-- 2) Filtros: fechados por padrão; o resumo e o contador mostram o que está ligado. Valem na hora para a lista já carregada. -->
+        <section class="adm-cartao adm-sdr__filtros" aria-label="Filtros do perfil desejado">
+          <button class="adm-sdr__cabeca" type="button" data-sdr-filtros-alternar aria-expanded="false" aria-controls="sdr-filtros-corpo">
+            <span class="adm-sdr__cabeca-txt"><strong>Filtros</strong><small data-sdr-filtros-resumo>Sem filtros: todas as empresas aparecem</small></span>
+            <span class="adm-sdr__cabeca-acao"><span class="adm-selo" data-sdr-filtros-n hidden></span><span data-sdr-filtros-acao>Abrir filtros</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+          </button>
+          <div class="adm-sdr__filtros-corpo" id="sdr-filtros-corpo" data-sdr-filtros-corpo hidden>
+            <p class="adm-pequeno">Os filtros valem na hora para as empresas já carregadas e também orientam a pesquisa do Claude nas próximas buscas.</p>
+            <div class="adm-sdr__grupos">
+              <section class="adm-grupo" data-sdr-presenca></section>
+              <section class="adm-grupo" data-sdr-funcionamento></section>
+              <section class="adm-grupo" data-sdr-seguidores></section>
+              <section class="adm-grupo" data-sdr-avaliacoes></section>
+            </div>
+            <div class="adm-sdr__filtros-rodape">
+              <p class="adm-sdr__filtros-contagem" data-sdr-filtros-contagem role="status"></p>
+              <div class="adm-sdr__filtros-botoes">
+                <button class="adm-btn adm-btn--fantasma adm-btn--mini" type="button" data-sdr-filtros-limpar>Limpar filtros</button>
+                <button class="adm-btn adm-btn--laranja adm-btn--mini" type="button" data-sdr-filtros-fechar>Pronto</button>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <section class="adm-sdr__res" data-sdr-resultados hidden aria-label="Resultados da busca">
           <div class="adm-sdr__barra">
@@ -197,6 +216,7 @@
               <button class="adm-btn adm-btn--fantasma adm-btn--mini" type="button" data-sdr-csv>Exportar CSV</button>
             </div>
           </div>
+          <ul class="adm-sdr__notas" data-sdr-notas hidden></ul>
           <p class="adm-sdr__ia-aviso">Estes dados foram lidos da web por uma IA. Abra as fontes e confirme o contato antes de abordar.</p>
           <div class="adm-sdr__selecao" data-sdr-selecao hidden>
             <p class="adm-sdr__selecao-txt" data-sdr-sel-txt role="status"></p>

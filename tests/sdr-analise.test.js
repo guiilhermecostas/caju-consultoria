@@ -1,7 +1,7 @@
 // SDR: regras puras (classificação de site/telefone, extração de contatos, filtros).
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { FILTROS_SDR, formatarCnpj, normalizarCnpj, descreverFaixa, faixaPadrao, filtrosPadrao, formatarSeguidores, lerSeguidores, passaFiltros } from '../shared/sdr.js';
+import { AVALIACOES_MAX, FILTROS_SDR, faixaAvaliacoesPadrao, ficaramDeFora, formatarCnpj, normalizarCnpj, descreverFaixa, faixaPadrao, filtrosPadrao, formatarSeguidores, lerAvaliacoes, lerSeguidores, passaFiltros } from '../shared/sdr.js';
 import { analisarSite, analisarTelefone, aplicarContatosDoSite, cnpjDoHtml, contatosDoHtml, montarEmpresaIa, nomesCompativeis, numeroWhatsapp, telefoneDoHtml } from '../server/services/sdr-analise.js';
 
 describe('analisarSite (campo "site" do Google)', () => {
@@ -254,5 +254,59 @@ describe('montarEmpresaIa: Google Meu Negócio', () => {
     assert.equal(off.nota, null);
     assert.equal(g({ google_perfil: null }).google.status, 'desconhecido');
     assert.equal(g({}).google.status, 'desconhecido');
+  });
+});
+
+describe('SDR · filtro por avaliações do Google', () => {
+  const ficha = (avaliacoes, status = 'on') => ({ instagram: { tem: false }, site: { tipo: 'nenhum' }, whatsapp: { tem: false }, google: { status }, avaliacoes });
+  const filtros = (faixa) => ({ ...filtrosPadrao(), avaliacoes: { ...faixaAvaliacoesPadrao(), ...faixa } });
+
+  test('padrão: faixa vazia, "incluir quem não tem" ligado; faixa vazia não filtra ninguém', () => {
+    assert.deepEqual(filtrosPadrao().avaliacoes, { min: null, max: null, semNumero: true });
+    for (const e of [ficha(5), ficha(null), ficha(0, 'off'), ficha(null, 'desconhecido')]) assert.ok(passaFiltros(e, filtrosPadrao()));
+    assert.ok(passaFiltros(ficha(5), { site: 'sem' }), 'filtros antigos, sem o campo, continuam valendo');
+  });
+
+  test('lerAvaliacoes aceita o jeito brasileiro de digitar e respeita o teto', () => {
+    const casos = { 50: 50, '1k': 1000, '1,5 mil': 1500, '1.200': 1200, '2 mil': 2000, '': null };
+    for (const [texto, esperado] of Object.entries(casos)) assert.equal(lerAvaliacoes(texto), esperado, texto);
+    for (const ruim of ['abc', '-5', '1..2', String(AVALIACOES_MAX + 1)]) assert.equal(lerAvaliacoes(ruim), undefined, ruim);
+    assert.equal(lerAvaliacoes(String(AVALIACOES_MAX)), AVALIACOES_MAX);
+    assert.equal(lerSeguidores('20000000'), 20_000_000, 'o teto dos seguidores continua o antigo');
+  });
+
+  test('faixa: limites incluídos; mínimo e máximo podem vir sozinhos; 0 avaliações é um número de verdade', () => {
+    const f = filtros({ min: 10, max: 100, semNumero: false });
+    assert.ok(passaFiltros(ficha(10), f) && passaFiltros(ficha(55), f) && passaFiltros(ficha(100), f));
+    assert.ok(!passaFiltros(ficha(9), f) && !passaFiltros(ficha(101), f));
+    assert.ok(passaFiltros(ficha(5000), filtros({ min: 1000, semNumero: false })) && !passaFiltros(ficha(999), filtros({ min: 1000, semNumero: false })));
+    assert.ok(passaFiltros(ficha(0), filtros({ max: 10, semNumero: false })), 'ficha sem avaliação conta como 0');
+    assert.ok(!passaFiltros(ficha(0), filtros({ min: 1, semNumero: false })));
+  });
+
+  test('sem ficha no Google ou sem número lido: só passa com "incluir quem não tem" ligado', () => {
+    const sem = [ficha(null), ficha(40, 'off'), ficha(40, 'desconhecido'), ficha(undefined)];
+    for (const e of sem) {
+      assert.ok(!passaFiltros(e, filtros({ min: 10, max: 100, semNumero: false })), JSON.stringify(e));
+      assert.ok(passaFiltros(e, filtros({ min: 10, max: 100, semNumero: true })), JSON.stringify(e));
+    }
+    assert.ok(!passaFiltros(ficha(500, 'off'), filtros({ max: 100, semNumero: false })), 'número solto sem ficha ON não vale (não há ficha para provar)');
+  });
+
+  test('junta com os outros filtros (seguidores, Instagram) sem um atrapalhar o outro', () => {
+    const e = { ...ficha(120), instagram: { tem: true, seguidores: 5000 } };
+    const f = { ...filtrosPadrao(), instagram: 'com', seguidores: { min: 1000, max: 10_000, semNumero: false }, avaliacoes: { min: 100, max: 200, semNumero: false } };
+    assert.ok(passaFiltros(e, f));
+    assert.ok(!passaFiltros({ ...e, avaliacoes: 99 }, f));
+    assert.ok(!passaFiltros({ ...e, instagram: { tem: true, seguidores: 50 } }, f));
+  });
+
+  test('ficaramDeFora conta quem só saiu por falta de dado, e some quando a pessoa liga "incluir"', () => {
+    const todas = [ficha(120), ficha(null), ficha(30), ficha(40, 'off')];
+    const f = filtros({ min: 100, max: 200, semNumero: false });
+    assert.deepEqual(ficaramDeFora(todas, f), { seguidores: 0, avaliacoes: 2, horario: 0 }, 'a de 30 está fora por número, não por falta de dado');
+    assert.deepEqual(ficaramDeFora(todas, filtros({ min: 100, max: 200, semNumero: true })), { seguidores: 0, avaliacoes: 0, horario: 0 });
+    assert.deepEqual(ficaramDeFora(todas, filtrosPadrao()), { seguidores: 0, avaliacoes: 0, horario: 0 });
+    assert.deepEqual(ficaramDeFora([], undefined), { seguidores: 0, avaliacoes: 0, horario: 0 });
   });
 });

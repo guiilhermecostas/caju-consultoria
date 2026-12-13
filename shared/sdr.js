@@ -13,16 +13,23 @@ export const FILTROS_SDR = [
 ];
 
 export const SEGUIDORES_MAX = 1_000_000_000;
+export const AVALIACOES_MAX = 10_000_000;
 /** Faixa de seguidores vazia = sem restrição. `semNumero` (ligado por padrão): incluir quem tem Instagram mas a pesquisa não achou o número de seguidores (a maioria dos perfis não mostra o número nos resultados da busca). */
 export const faixaPadrao = () => ({ min: null, max: null, semNumero: true });
+/** Faixa de avaliações do Google (mesmo formato). `semNumero` (ligado por padrão): incluir quem não tem ficha no Google ou cuja ficha a pesquisa não conseguiu ler. */
+export const faixaAvaliacoesPadrao = () => ({ min: null, max: null, semNumero: true });
 /** `funcionamento`: 'qualquer' | 'agora' | 'hoje' | 'sabado' | 'domingo' (ver shared/funcionamento.js). `semHorario` (ligado por padrão): incluir quem a pesquisa não achou o horário. */
-export const filtrosPadrao = () => ({ ...Object.fromEntries(FILTROS_SDR.map((f) => [f.chave, 'qualquer'])), seguidores: faixaPadrao(), funcionamento: 'qualquer', semHorario: true });
+export const filtrosPadrao = () => ({ ...Object.fromEntries(FILTROS_SDR.map((f) => [f.chave, 'qualquer'])), seguidores: faixaPadrao(), avaliacoes: faixaAvaliacoesPadrao(), funcionamento: 'qualquer', semHorario: true });
 
 /**
  * Texto digitado → número de seguidores. Aceita "500", "10k", "1,5k", "1.5k", "10 mil", "2m", "2 mi", "1.500" (milhar).
  * Vazio → null (sem limite). Texto que não é número → undefined (a tela avisa).
  */
-export function lerSeguidores(texto) {
+export const lerSeguidores = (texto) => lerQuantidade(texto, SEGUIDORES_MAX);
+/** Igual a lerSeguidores, para o número de avaliações do Google. */
+export const lerAvaliacoes = (texto) => lerQuantidade(texto, AVALIACOES_MAX);
+
+function lerQuantidade(texto, maximo) {
   const t = String(texto ?? '').trim().toLowerCase().replace(/\s+/g, '');
   if (!t) return null;
   const m = /^(\d+(?:[.,]\d+)*)(k|mil|m|mi|milhao|milhão|milhoes|milhões)?$/.exec(t);
@@ -34,7 +41,7 @@ export function lerSeguidores(texto) {
   else return undefined;
   const fator = !sufixo ? 1 : sufixo === 'k' || sufixo === 'mil' ? 1e3 : 1e6;
   const valor = Math.round(numero * fator);
-  return Number.isFinite(valor) && valor >= 0 && valor <= SEGUIDORES_MAX ? valor : undefined;
+  return Number.isFinite(valor) && valor >= 0 && valor <= maximo ? valor : undefined;
 }
 
 /** 12500 → "12,5k"; 1200000 → "1,2M"; 850 → "850". */
@@ -57,7 +64,7 @@ export function descreverFaixa({ min, max }) {
 export const faixaAtiva = (f) => f?.min != null || f?.max != null;
 
 /**
- * `filtros` = { instagram, site, whatsapp: 'qualquer'|'com'|'sem', seguidores: { min, max, semNumero }, funcionamento, semHorario }. Valor desconhecido = "qualquer".
+ * `filtros` = { instagram, site, whatsapp: 'qualquer'|'com'|'sem', seguidores: { min, max, semNumero }, avaliacoes: { min, max, semNumero }, funcionamento, semHorario }. Valor desconhecido = "qualquer".
  * Faixa de seguidores só vale para quem TEM Instagram; quem tem Instagram mas sem número só passa se `semNumero` estiver ligado.
  */
 export function passaFiltros(empresa, filtros, agora = new Date()) {
@@ -69,12 +76,39 @@ export function passaFiltros(empresa, filtros, agora = new Date()) {
   });
   if (!basicos) return false;
   if (!passaFuncionamento(empresa.horarios ?? null, filtros?.funcionamento, filtros?.semHorario ?? true, agora)) return false;
-  const faixa = filtros?.seguidores;
+  return passaFaixaSeguidores(empresa, filtros?.seguidores) && passaFaixaAvaliacoes(empresa, filtros?.avaliacoes);
+}
+
+const dentroDaFaixa = (n, faixa) => (faixa.min == null || n >= faixa.min) && (faixa.max == null || n <= faixa.max);
+
+function passaFaixaSeguidores(empresa, faixa) {
   if (!faixaAtiva(faixa)) return true;
   if (!empresa.instagram?.tem) return false;
   const n = empresa.instagram.seguidores;
   if (n == null) return !!faixa.semNumero;
-  return (faixa.min == null || n >= faixa.min) && (faixa.max == null || n <= faixa.max);
+  return dentroDaFaixa(n, faixa);
+}
+
+/** Avaliações só existem para quem tem ficha no Google (e a pesquisa leu o número). Quem não tem passa só se `semNumero` estiver ligado. */
+function passaFaixaAvaliacoes(empresa, faixa) {
+  if (!faixaAtiva(faixa)) return true;
+  const n = empresa.google?.status === 'on' ? empresa.avaliacoes : null;
+  if (!Number.isInteger(n)) return !!faixa.semNumero;
+  return dentroDaFaixa(n, faixa);
+}
+
+/**
+ * Quantas empresas ficaram de fora SÓ porque faltava um dado (nº de seguidores, nº de avaliações do Google, horário) e o
+ * "incluir quem não tem" está desligado. A tela mostra o número e oferece incluí-las. `empresas` = todas as carregadas.
+ */
+export function ficaramDeFora(empresas, filtros, agora = new Date()) {
+  const f = filtros ?? {};
+  const alternativas = {
+    seguidores: faixaAtiva(f.seguidores) && !f.seguidores.semNumero ? { ...f, seguidores: { ...f.seguidores, semNumero: true } } : null,
+    avaliacoes: faixaAtiva(f.avaliacoes) && !f.avaliacoes.semNumero ? { ...f, avaliacoes: { ...f.avaliacoes, semNumero: true } } : null,
+    horario: f.funcionamento && f.funcionamento !== 'qualquer' && f.semHorario === false ? { ...f, semHorario: true } : null,
+  };
+  return Object.fromEntries(Object.entries(alternativas).map(([chave, alt]) => [chave, alt ? empresas.filter((e) => passaFiltros(e, alt, agora) && !passaFiltros(e, f, agora)).length : 0]));
 }
 
 export const SEGMENTOS_SUGERIDOS = ['Clínica odontológica', 'Salão de beleza', 'Barbearia', 'Pet shop', 'Academia', 'Restaurante', 'Loja de roupas', 'Estética e depilação', 'Oficina mecânica', 'Escritório de advocacia', 'Imobiliária', 'Padaria'];

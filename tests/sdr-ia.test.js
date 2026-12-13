@@ -149,6 +149,22 @@ describe('SDR inteligente · busca', () => {
     assert.equal(ia.pedidos.length, antes);
   });
 
+  test('faixa de avaliações: chega ao Claude; inválida (mínimo > máximo, negativa, texto, teto, campo extra) → 422 sem chamar o Claude', async () => {
+    ia.respostas.push(resposta([item('Com Faixa')]));
+    const avaliacoes = { min: 20, max: 300, semNumero: false };
+    const ok = await c.post('/api/admin/sdr/buscar', busca({ filtros: { avaliacoes } }));
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ia.pedidos.at(-1).filtros.avaliacoes, avaliacoes);
+    const antes = ia.pedidos.length;
+    const ruins = [{ min: 300, max: 20 }, { min: -1 }, { min: '20' }, { max: 1.5 }, { min: 0, max: 10 ** 8 }, { min: 1, extra: true }];
+    for (const faixa of ruins) {
+      const r = await c.post('/api/admin/sdr/buscar', busca({ filtros: { avaliacoes: faixa } }));
+      assert.equal(r.status, 422, JSON.stringify(faixa));
+      assert.ok(!JSON.stringify(r.json).includes(CHAVE));
+    }
+    assert.equal(ia.pedidos.length, antes);
+  });
+
   test('o que a IA escreve não vira HTML nem link perigoso: formatos estritos para tudo', async () => {
     ia.respostas.push(
       resposta([
@@ -377,6 +393,7 @@ describe('SDR inteligente · CNPJ, sócios e Google', () => {
     assert.equal(por['Barbearia On'].nota, 4.8);
     assert.equal(por['Barbearia On'].avaliacoes, 321);
     assert.equal(por['Barbearia Off'].google.status, 'off');
+    assert.equal(por['Barbearia Off'].avaliacoes, null, 'sem ficha não há número de avaliações');
     assert.equal(por['Barbearia Chute'].google.status, 'desconhecido', 'link que a pesquisa nunca viu não prova nada');
     assert.equal(por['Barbearia Nula'].google.status, 'desconhecido');
   });

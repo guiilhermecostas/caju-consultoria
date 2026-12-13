@@ -5,7 +5,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { FILTROS_FUNCIONAMENTO } from '../../shared/funcionamento.js';
-import { SEGUIDORES_MAX, descreverFaixa, faixaAtiva, lerSeguidores, normalizarCnpj } from '../../shared/sdr.js';
+import { AVALIACOES_MAX, SEGUIDORES_MAX, descreverFaixa, faixaAtiva, lerAvaliacoes, lerSeguidores, normalizarCnpj } from '../../shared/sdr.js';
 import { limpar } from '../lib/validacao.js';
 
 export class ErroIa extends Error {
@@ -38,7 +38,7 @@ Regras:
 - "seguidores": número INTEIRO de seguidores do Instagram da empresa, só se você viu o número em alguma página ou no trecho do resultado (ex.: "2,5 mil seguidores" → 2500; "12,3k" → 12300; "1.643 Followers" → 1643). Se não viu, use null. NUNCA estime nem chute.
 - "telefone": com DDD, exatamente como visto (ficha do Google, bio do Instagram, site, diretório). Null se não viu.
 - "cnpj": CNPJ da empresa (14 dígitos, com ou sem pontuação) SOMENTE se você viu o número escrito em alguma página (rodapé do site, cadastro público de empresas). NUNCA calcule, adivinhe nem copie o CNPJ de outra empresa. Atenção: muitos sites mostram o CNPJ da agência que fez o site; só use se a razão social/nome combina com a empresa. Sem certeza: null.
-- "google_perfil": true se você viu a ficha da empresa no Google (Perfil da Empresa / Google Maps: páginas google.com/maps/place…, g.page, maps.app.goo.gl); false se pesquisou o nome da empresa com a cidade e NÃO achou nenhuma ficha; null se não conseguiu verificar. "google_url": o endereço da ficha quando google_perfil for true. "nota" (0 a 5) e "avaliacoes" (inteiro): só se viu na ficha do Google.
+- "google_perfil": true se você viu a ficha da empresa no Google (Perfil da Empresa / Google Maps: páginas google.com/maps/place…, g.page, maps.app.goo.gl); false se pesquisou o nome da empresa com a cidade e NÃO achou nenhuma ficha; null se não conseguiu verificar. "google_url": o endereço da ficha quando google_perfil for true. "nota" (0 a 5) e "avaliacoes" (número INTEIRO de avaliações): só se você viu na ficha do Google ou no trecho do resultado (ex.: "4,8 (132)" ou "132 avaliações" → nota 4.8 e avaliacoes 132; "1,2 mil avaliações" → 1200). Ficha sem nenhuma avaliação: 0. Se não viu o número, use null. NUNCA estime nem chute.
 - "horarios": o horário de funcionamento SEMANAL, lido da ficha do Google (Perfil da Empresa), do Instagram, do site ou de diretórios. Objeto com as chaves "seg","ter","qua","qui","sex","sab","dom"; cada valor é "HH:MM-HH:MM" (use vírgula para mais de uma faixa, ex.: "09:00-12:00,14:00-18:00"), "fechado" ou "24h". Use null no dia que você não viu. Se não viu horário nenhum, devolva "horarios": null. NUNCA suponha que o comércio abre no sábado ou no domingo: só o que está escrito.
 - "whatsapp": número só se você viu um botão/link de WhatsApp da empresa (wa.me, api.whatsapp.com) ou ela divulga "WhatsApp" com aquele número. Celular divulgado como telefone comum NÃO é confirmação.
 - "fontes": de 1 a 3 URLs de páginas que você realmente viu nos resultados da busca e que comprovam a existência da empresa (o perfil do Instagram conta). Obrigatório.
@@ -55,6 +55,11 @@ const seguidores = z.union([z.number(), z.string(), z.null()]).optional().transf
   if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v <= SEGUIDORES_MAX ? v : null;
   return lerSeguidores(v) ?? null;
 });
+const avaliacoes = z.union([z.number(), z.string(), z.null()]).optional().transform((v) => {
+  if (v == null) return null;
+  if (typeof v === 'number') return Number.isInteger(v) && v >= 0 && v <= AVALIACOES_MAX ? v : null;
+  return lerAvaliacoes(v) ?? null;
+});
 const esquemaItem = z.object({
   nome: texto(120).pipe(z.string().min(2)),
   categoria: opcional(60),
@@ -68,7 +73,7 @@ const esquemaItem = z.object({
   google_perfil: z.union([z.boolean(), z.null()]).optional().transform((v) => (typeof v === 'boolean' ? v : null)),
   google_url: opcional(500),
   nota: z.union([z.number(), z.null()]).optional().transform((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 5 ? v : null)),
-  avaliacoes: z.union([z.number(), z.null()]).optional().transform((v) => (Number.isInteger(v) && v >= 0 && v <= 10_000_000 ? v : null)),
+  avaliacoes, // a IA pode mandar 132, "132" ou "1,2 mil"
   whatsapp: opcional(60),
   fontes: z.array(z.string().max(500)).max(5).default([]),
   observacao: opcional(240),
@@ -86,7 +91,9 @@ export function montarPedido({ segmento, local, filtros = {}, excluir = [], quan
   if (funcionamento) desejos.push(`${funcionamento.rotulo.toUpperCase()} (confira o horário de funcionamento)`);
   const faixa = filtros.seguidores;
   if (faixaAtiva(faixa)) desejos.push(`Instagram com ${descreverFaixa(faixa)} seguidores`);
-  const total = quantidade ?? (faixaAtiva(faixa) ? POR_PEDIDO_COM_FAIXA : POR_PEDIDO);
+  const avaliacoesPedidas = filtros.avaliacoes;
+  if (faixaAtiva(avaliacoesPedidas)) desejos.push(`ficha no Google com ${descreverFaixa(avaliacoesPedidas)} avaliações (abra o resultado da ficha no Google Maps e leia o número de avaliações)`);
+  const total = quantidade ?? (faixaAtiva(faixa) || faixaAtiva(avaliacoesPedidas) ? POR_PEDIDO_COM_FAIXA : POR_PEDIDO);
   const linhas = [
     `Segmento: ${segmento}`,
     `Região: ${local}`,

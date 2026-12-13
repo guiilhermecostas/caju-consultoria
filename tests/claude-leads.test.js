@@ -48,6 +48,13 @@ describe('Busca inteligente · pedido', () => {
     assert.match(montarPedido({ ...dados, filtros: { seguidores: { min: null, max: 5000 } } }), /até 5k seguidores/);
     assert.ok(!/seguidores\)?[.;]/.test(montarPedido({ ...dados, filtros: { seguidores: { min: null, max: null } } }).split('PERFIL')[1].split('\n')[0]));
   });
+  test('faixa de avaliações do Google entra no perfil desejado e manda ler o número na ficha', () => {
+    const p = montarPedido({ ...dados, filtros: { avaliacoes: { min: 50, max: 500, semNumero: true } } });
+    assert.match(p, /ficha no Google com 50 a 500 avaliações/);
+    assert.match(p, /Google Maps/);
+    assert.match(montarPedido({ ...dados, filtros: { avaliacoes: { min: 1000, max: null } } }), /a partir de 1k avaliações/);
+    assert.ok(!/avaliações \(abra/.test(montarPedido({ ...dados, filtros: { avaliacoes: { min: null, max: null } } })), 'faixa vazia não vira pedido');
+  });
   test('sem filtros nem lista: pede um bom mix', () => {
     assert.match(montarPedido({ segmento: 'Pet shop', local: 'Santos' }), /sem preferência/);
   });
@@ -144,6 +151,22 @@ describe('Busca inteligente · chamada ao Claude', () => {
     const { c } = cliente([msg({ content: [{ type: 'text', text: JSON.stringify(lista) }] })]);
     const r = await c.buscar(dados);
     assert.deepEqual(r.itens.map((i) => i.seguidores), [2500, 2500, null, null, null, null, null, null]);
+  });
+  test('avaliações: aceita número, texto "1,2 mil" e null; descarta o que não é confiável', async () => {
+    const lista = { empresas: [
+      { nome: 'Num', fontes: ['https://a.com'], avaliacoes: 132 },
+      { nome: 'Txt', fontes: ['https://a.com'], avaliacoes: '1,2 mil' },
+      { nome: 'Zero', fontes: ['https://a.com'], avaliacoes: 0 },
+      { nome: 'Nulo', fontes: ['https://a.com'], avaliacoes: null },
+      { nome: 'Sem campo', fontes: ['https://a.com'] },
+      { nome: 'Negativo', fontes: ['https://a.com'], avaliacoes: -3 },
+      { nome: 'Quebrado', fontes: ['https://a.com'], avaliacoes: 12.7 },
+      { nome: 'Lixo', fontes: ['https://a.com'], avaliacoes: 'muitas' },
+      { nome: 'Enorme', fontes: ['https://a.com'], avaliacoes: 1e15 },
+    ] };
+    const { c } = cliente([msg({ content: [{ type: 'text', text: JSON.stringify(lista) }] })]);
+    const r = await c.buscar(dados);
+    assert.deepEqual(r.itens.map((i) => i.avaliacoes), [132, 1200, 0, null, null, null, null, null, null]);
   });
   test('resposta que não é JSON → erro "resposta"; recusa → erro "recusa"', async () => {
     let { c } = cliente([msg({ content: [{ type: 'text', text: 'Desculpe, não consegui.' }] })]);
