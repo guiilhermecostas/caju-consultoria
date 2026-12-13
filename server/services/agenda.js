@@ -15,6 +15,8 @@ export function criarServicoAgenda({ repo, mailer, config, relogio = () => new D
   async function comecosOcupados(de, ate) {
     return (await repo.listarOcupados(new Date(+de - DURACAO_MS), new Date(+ate + DURACAO_MS))).map((i) => +new Date(i));
   }
+  /** Começos (ms) das reuniões confirmadas que encostam em [de, ate): a prospecção usa para não marcar retorno em cima de reunião. */
+  const reunioesEntre = (de, ate) => comecosOcupados(de, ate);
   /** Reunião que começa em `inicio` bateria com alguma já marcada? (duas de 30 min se sobrepõem quando os começos distam menos de 30 min) */
   const sobrepoe = (inicio, comecos) => comecos.some((c) => Math.abs(c - +inicio) < DURACAO_MS);
 
@@ -240,5 +242,5 @@ export function criarServicoAgenda({ repo, mailer, config, relogio = () => new D
     return { agendamento: novo, anterior: ag.inicio, emailEnviado: cliente.status === 'fulfilled', link: linkDaSala(cfg, novo) };
   }
 
-  return { obterAgenda, agendar, horariosDoEncaixeNoDia, encaixar, reuniaoRemarcavel, motivoHorarioInvalido, horariosLivresParaRemarcar, remarcar };
+  return { reunioesEntre, obterAgenda, agendar, horariosDoEncaixeNoDia, encaixar, reuniaoRemarcavel, motivoHorarioInvalido, horariosLivresParaRemarcar, remarcar };
 }

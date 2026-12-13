@@ -11,7 +11,7 @@ import { rotasSdr } from './rotas-sdr.js';
 import { rotasSuporte } from './rotas-suporte.js';
 import { rotasMetas } from './rotas-metas.js';
 
-export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites, log = console }) {
+export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, atividade, metas, config, limites, log = console }) {
   const r = Router();
   const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
   const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
@@ -43,7 +43,7 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
 
   // Cada área exige a permissão dela (o menu escondido no navegador é só conforto; quem recusa é o servidor).
   r.use('/sdr', exigir('sdr'), rotasSdr({ sdr, abordagem, crm, limites }));
-  r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, limites }));
+  r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, limites }));
   r.use('/crm', exigir('crm'), rotasCrm({ crm, agenda, limites }));
   r.use('/ligacoes', rotasLigacoes({ ligacoes, limites })); // serve Suporte, CRM e SDR: a regra de cada uma está dentro
   r.use('/equipe', rotasEquipe({ equipe }));

@@ -10,6 +10,7 @@ import { criarRepoMemoria } from '../server/repo/memoria.js';
 import { criarRepoPostgres } from '../server/repo/postgres.js';
 import { horaFalada, diaFalado, primeiroNomeSeguro } from '../server/services/atendimento-remarcar.js';
 import { cliente, entrarComo, reserva, subir } from './ajuda.js';
+import { esperar, whatsappFalso } from './zap-falso.js';
 
 const ZAP = '5511988887777';
 const JID = `${ZAP}@s.whatsapp.net`;
@@ -99,53 +100,6 @@ suiteRepo('Postgres, como o usuário limitado caju_app', async () => {
 });
 
 /* ───────── ajudantes do atendimento ───────── */
-const esperar = async (cond, ms = 2000) => {
-  const fim = Date.now() + ms;
-  while (Date.now() < fim) {
-    if (await cond()) return;
-    await new Promise((ok) => setTimeout(ok, 5));
-  }
-  throw new Error('tempo esgotado esperando a condição');
-};
-
-function whatsappFalso() {
-  const socks = [];
-  const estadoAuth = { registered: false };
-  const deps = {
-    abrirAuth: async () => ({ state: { creds: estadoAuth, keys: {} }, salvarCreds: async () => {}, apagarTudo: async () => {} }),
-    criarSocket: async () => {
-      const ouvintes = {};
-      const sock = {
-        ev: { on: (ev, fn) => (ouvintes[ev] ??= []).push(fn) },
-        user: null,
-        enviados: [],
-        digitando: [],
-        emitir: (ev, dado) => (ouvintes[ev] ?? []).forEach((f) => f(dado)),
-        async sendMessage(jid, c) {
-          sock.enviados.push({ jid, ...c });
-          return { key: { id: `BOT${sock.enviados.length}` } };
-        },
-        async sendPresenceUpdate(tipo, jid) {
-          sock.digitando.push({ tipo, jid });
-        },
-        async onWhatsApp(n) {
-          return [{ jid: `${n}@s.whatsapp.net`, exists: true }];
-        },
-        async logout() {},
-        end() {},
-      };
-      socks.push(sock);
-      return sock;
-    },
-    gerarQr: async () => ({ tamanho: 3, linhas: ['101', '010', '101'] }),
-    temSessaoGuardada: async () => estadoAuth.registered,
-    apagarEmDisco: async () => {},
-    agendar: () => 0,
-    cancelar: () => {},
-  };
-  return { deps, atual: () => socks.at(-1), estadoAuth };
-}
-
 /** Sobe o app com WhatsApp falso CONECTADO e o atendimento com espera controlada pelo teste. `sorteio` fixa o sorteio (0 = 3 s; 0.9999 = 5 s). */
 async function montar({ sorteio = 0, configExtra } = {}) {
   const f = whatsappFalso();

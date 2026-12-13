@@ -41,6 +41,26 @@ export const REMARCAR = Object.freeze({
   maxPorDia: 3, // no máximo 3 remarcações automáticas da mesma reunião a cada 24 h
 });
 
+/**
+ * Prospecção automática: depois de uma ligação não atendida o WhatsApp manda uma mensagem e conduz a conversa até combinar o
+ * melhor dia e horário do RETORNO (um retorno do CRM para quem ligou). Tudo no relógio de São Paulo.
+ */
+export const PROSPECCAO = Object.freeze({
+  antecedenciaMin: 10, // o retorno combinado começa daqui a pelo menos 10 min (dá tempo de abrir o cliente; o aviso sai 5 min antes)
+  diasAFrente: 14, // de hoje até hoje + 14 dias, nas janelas de 30 min da agenda (09:00 a 17:30)
+  envioInicioH: 8, // mensagens por iniciativa nossa (abertura e lembretes) só entre 08:00 e 20:00
+  envioFimH: 20,
+  toquesMax: 3, // lembretes depois da abertura, se o cliente não responde (nunca mais que isso)
+  lidoEsperaMin: 30, // viu e não respondeu: próximo lembrete 30 min depois de ver
+  naoLidoEsperaMin: 180, // não dá para saber se viu (recibo desligado): próximo lembrete em 3 h
+  vidaMaxH: 48, // depois de 48 h sem desfecho a conversa se encerra
+  novaProspeccaoDias: 3, // não abre outra conversa com o mesmo número antes disto
+  recusaBloqueioDias: 30, // quem recusou (duas vezes) não é procurado por 30 dias; quem pediu para parar, nunca mais
+  mudancasMax: 3, // o cliente pode mudar o horário combinado até 3 vezes
+  botPorProspeccao: 14, // teto de mensagens automáticas por conversa
+  botPorHora: 12,
+});
+
 export const ENCAIXE = Object.freeze({
   horaInicio: 0, // primeira da grade: 00:00
   horaFim: 24, // a última da grade começa 23:30

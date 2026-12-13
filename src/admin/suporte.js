@@ -148,7 +148,11 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
               l.dataset.supLigar = '';
               l.addEventListener('click', ligarAgora);
               return l;
-            })(), el('div', { className: 'adm-sup__etqs', 'aria-label': 'Etiquetas do cliente' }), el('details', { className: 'adm-sup__ligs', hidden: true }, el('summary'), el('ul', { className: 'adm-sup__ligs-lista' }))),
+            })(), el('div', { className: 'adm-sup__etqs', 'aria-label': 'Etiquetas do cliente' }), (() => {
+              const b = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini', type: 'button', textContent: 'Assumir conversa', title: 'Para o atendimento automático e deixa a conversa com você', 'data-rastro': 'Assumir conversa' });
+              b.addEventListener('click', assumirConversa);
+              return el('div', { className: 'adm-sup__auto', hidden: true, role: 'status' }, el('span', { className: 'adm-sup__auto-texto' }), b);
+            })(), el('details', { className: 'adm-sup__ligs', hidden: true }, el('summary'), el('ul', { className: 'adm-sup__ligs-lista' }))),
             el('div', { className: 'adm-sup__msgs', tabIndex: 0, role: 'log', 'aria-live': 'polite', 'aria-label': 'Mensagens' }),
             (() => {
               const area = el('textarea', { className: 'adm-area adm-sup__texto-envio', rows: 2, maxLength: 4000, placeholder: 'Escreva a resposta…', 'aria-label': 'Mensagem' });
@@ -275,6 +279,21 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
     ligacao.ligar({ conversa: c.id, nome: nomeDaConversa(c), telefone: c.numero, aoFim: carregarLigacoes });
   }
 
+  async function assumirConversa() {
+    const id = selecionada;
+    if (!id) return;
+    if (!(await confirmar({ titulo: 'Assumir esta conversa?', texto: 'O atendimento automático para de escrever para este cliente. Daqui em diante é com você.', ok: 'Assumir' }))) return;
+    try {
+      await chamar(`/admin/suporte/conversas/${encodeURIComponent(id)}/assumir`, { metodo: 'POST' });
+      avisar('Conversa assumida: o atendimento automático parou.');
+    } catch (err) {
+      if (err instanceof ErroApi && err.status === 404) avisar('Esta conversa já não estava em atendimento automático.');
+      else if (!falha(err)) return;
+    }
+    ultimaVista = '';
+    carregarConversa();
+  }
+
   function desenharLigacoes(lista) {
     const caixa = q('.adm-sup__ligs');
     caixa.hidden = lista.length === 0;
@@ -306,7 +325,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
       const c = await chamar(`/admin/suporte/conversas/${encodeURIComponent(id)}`);
       if (id !== selecionada) return;
       conversaAberta = c;
-      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${c.numero ?? ''}:${chaveEtiquetas(c)}`;
+      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${c.numero ?? ''}:${chaveEtiquetas(c)}:${c.prospeccao?.estado ?? ''}`;
       const caixa = q('.adm-sup__msgs');
       if (assinatura !== ultimaVista) {
         const noFim = rolarFim || caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 80;
@@ -318,6 +337,9 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
         botaoLigar.setAttribute('aria-disabled', semLigacao ? 'true' : 'false');
         botaoLigar.title = semLigacao ?? 'Ligar para este cliente pelo painel';
         q('.adm-sup__topo .adm-sup__etqs').replaceChildren(...(c.etiquetas ?? []).map(chipEtiqueta)); // vêm do CRM (cliente com este WhatsApp)
+        const auto = q('.adm-sup__auto');
+        auto.hidden = !c.prospeccao;
+        if (c.prospeccao) $('.adm-sup__auto-texto', auto).textContent = `Atendimento automático · ${c.prospeccao.rotulo}`;
         let dia = '';
         caixa.replaceChildren(
           ...c.mensagens.flatMap((m) => {

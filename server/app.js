@@ -23,6 +23,8 @@ import { criarServicoSdr } from './services/sdr.js';
 import { criarServicoWhatsapp } from './services/whatsapp.js';
 import { criarServicoLembretes } from './services/lembretes.js';
 import { criarAtendimentoRemarcar } from './services/atendimento-remarcar.js';
+import { criarConversaIa } from './services/prospeccao-ia.js';
+import { criarProspeccao } from './services/prospeccao.js';
 import { criarServicoAvisoRetornos } from './services/retornos-aviso.js';
 import { criarServicoLigacoes } from './services/ligacoes.js';
 import { criarServicoMetas } from './services/metas.js';
@@ -31,7 +33,7 @@ const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, pain
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
 
-export function criarApp({ config, repo, mailer, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {} }) {
+export function criarApp({ config, repo, mailer, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {} }) {
   const lim = { ...LIMITES_PADRAO, ...limites };
   const agenda = criarServicoAgenda({ repo, mailer, config, relogio, log });
   const admin = criarServicoAdmin({ repo, mailer, config, relogio, log });
@@ -43,7 +45,11 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   const metas = criarServicoMetas({ repo, equipe, mailer, config, relogio, log });
   const whatsapp = criarServicoWhatsapp({ config, repo, relogio, log, ...whatsappDeps }); // whatsappDeps: os testes trocam o WhatsApp real por um falso
   const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, config, relogio, log });
-  const ligacoes = criarServicoLigacoes({ repo, crm, config, relogio, log });
+  // Prospecção por WhatsApp depois de ligação não atendida. A IA só existe com a chave da Anthropic; prospeccaoDeps: os testes trocam a IA, a espera e o sorteio.
+  const iaProspeccao = config.sdr.anthropicKey && config.prospeccao.iaPorDia > 0 ? criarConversaIa({ chave: config.sdr.anthropicKey, modelo: config.prospeccao.iaModelo, esforco: config.prospeccao.iaEsforco }) : null;
+  const prospeccao = criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, relogio, log, ia: iaProspeccao, ...prospeccaoDeps });
+  prospeccao.ligar();
+  const ligacoes = criarServicoLigacoes({ repo, crm, prospeccao, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
   const atendimento = criarAtendimentoRemarcar({ whatsapp, agenda, repo, crm, mailer, config, relogio, log, ...atendimentoDeps }); // atendimentoDeps: os testes controlam a espera e o sorteio
   atendimento.ligar();
@@ -100,7 +106,7 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
   api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, atividade, metas, config, limites: lim, log }));
+  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, atividade, metas, config, limites: lim, log }));
   api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);
@@ -138,6 +144,6 @@ export function criarApp({ config, repo, mailer, relogio = () => new Date(), log
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, atendimento, agenda, crm };
+  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, atendimento, prospeccao, ligacoes, agenda, crm };
   return app;
 }

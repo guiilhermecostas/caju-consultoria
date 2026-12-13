@@ -202,6 +202,18 @@ export function emailAvisoAtendimento(ag, motivo) {
   return { assunto: `Cliente aguardando no WhatsApp${ag ? `: ${ag.nome}` : ''}`, html, texto };
 }
 
+/** Para quem ligou: a prospecção automática combinou um retorno, passou o cliente para a equipe ou foi pedida para parar. */
+export function emailAvisoProspeccao({ titulo, texto, nome, numero }) {
+  const html = moldura(
+    titulo,
+    `<h1 style="margin:0 0 12px;font-size:22px;">${e(titulo)}</h1>
+     <p style="margin:0 0 12px;">${e(texto)}</p>
+     ${caixa(rotulo('Contato', nome || 'Sem nome') + (numero ? rotulo('WhatsApp', numero) : ''))}
+     <p style="margin:0;color:#5b6577;font-size:14px;">Veja a conversa na aba Suporte e o retorno na aba CRM do painel.</p>`,
+  );
+  return { assunto: titulo, html, texto: `${texto}\nContato: ${nome || 'sem nome'}${numero ? ` · WhatsApp ${numero}` : ''}\nVeja a conversa na aba Suporte e o retorno na aba CRM do painel.` };
+}
+
 // ───────── lembrete da reunião (3 h, 1 h e 20 min antes) ─────────
 export function emailLembrete(ag, cfg, tipo, restanteMin) {
   const faltam = quandoFalta(tipo, restanteMin);

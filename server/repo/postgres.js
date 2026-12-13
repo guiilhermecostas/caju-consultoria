@@ -12,6 +12,10 @@ const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? is
 // Colunas que o servidor pode gravar numa ligação (lista fechada).
 const COLUNAS_LIGACAO = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
 const ligacao = (r) => (r ? { ...r, duracao_s: Number(r.duracao_s), criado_em: iso(r.criado_em), iniciada_em: r.iniciada_em ? iso(r.iniciada_em) : null, encerrada_em: r.encerrada_em ? iso(r.encerrada_em) : null } : null);
+// Colunas que o servidor pode gravar numa prospecção (lista fechada: nome de coluna nunca vem do cliente).
+const COLUNAS_PROSPECCAO = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'remarcacoes', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em', 'retorno_id'];
+const TEMPOS_PROSPECCAO = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em'];
+const prospeccao = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), proximo_em: r.proximo_em ? iso(r.proximo_em) : null, ultima_nossa_em: r.ultima_nossa_em ? iso(r.ultima_nossa_em) : null, ultima_cliente_em: r.ultima_cliente_em ? iso(r.ultima_cliente_em) : null, lida_em: r.lida_em ? iso(r.lida_em) : null } : null);
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
 const tempo = (v) => (v ? iso(v) : null);
@@ -646,6 +650,78 @@ export function criarRepoPostgres(db) {
 
     async contarLigacoesDesde(desdeIso) {
       return (await q('contarLigacoesDesde', 'select count(*)::int as n from public.caju_ligacoes where criado_em >= $1', [new Date(desdeIso).toISOString()])).rows[0].n;
+    },
+
+    // ───────── prospecção automática (SDR por WhatsApp) ─────────
+    /** Cria a prospecção. Devolve null se esta ligação já gerou uma ou se o número já tem uma ativa (índices únicos parciais). */
+    async criarProspeccao({ chave, numero, leadId = null, ligacaoId = null, nome = '', responsavel, proximoEm = null, contexto = {} }) {
+      const r = (
+        await q(
+          'criarProspeccao',
+          `insert into public.caju_prospeccoes (chave, numero, lead_id, ligacao_id, nome, responsavel_email, proximo_em, contexto)
+           values ($1, $2, (select id from public.caju_crm_leads where id = $3), (select id from public.caju_ligacoes where id = $4), $5, $6, $7, $8::jsonb)
+           on conflict do nothing returning *`,
+          [chave, numero, leadId, ligacaoId, nome, responsavel, proximoEm ? new Date(proximoEm).toISOString() : null, JSON.stringify(contexto)],
+        )
+      ).rows[0];
+      return prospeccao(r);
+    },
+
+    async obterProspeccao(id) {
+      return prospeccao((await q('obterProspeccao', 'select * from public.caju_prospeccoes where id = $1', [id])).rows[0]);
+    },
+
+    async atualizarProspeccao(id, campos) {
+      const chaves = COLUNAS_PROSPECCAO.filter((c) => c in campos);
+      if (!chaves.length) return this.obterProspeccao(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}${c === 'contexto' ? '::jsonb' : ''}`).join(', ');
+      const valores = chaves.map((c) => (c === 'contexto' ? JSON.stringify(campos[c]) : TEMPOS_PROSPECCAO.includes(c) && campos[c] ? new Date(campos[c]).toISOString() : campos[c]));
+      const r = await q('atualizarProspeccao', `update public.caju_prospeccoes set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...valores]);
+      return prospeccao(r.rows[0]);
+    },
+
+    /** Passa de um dos estados `de` para `para` UMA vez só (atômico no banco): devolve null se outra rodada chegou primeiro. */
+    async reservarProspeccao(id, de, para) {
+      return prospeccao((await q('reservarProspeccao', 'update public.caju_prospeccoes set estado = $3, atualizado_em = now() where id = $1 and estado = any($2::text[]) returning *', [id, de, para])).rows[0]);
+    },
+
+    async prospeccaoAtiva(chave) {
+      return prospeccao((await q('prospeccaoAtiva', `select * from public.caju_prospeccoes where chave = $1 and estado <> 'encerrado' limit 1`, [chave])).rows[0]);
+    },
+
+    /** As ativas e as que mudaram depois de `desdeIso` (o servidor monta o índice por número com isto). */
+    async listarProspeccoesDesde(desdeIso) {
+      return (await q('listarProspeccoesDesde', `select * from public.caju_prospeccoes where estado <> 'encerrado' or atualizado_em >= $1 order by criado_em limit 1000`, [new Date(desdeIso).toISOString()])).rows.map(prospeccao);
+    },
+
+    /** A mais recente deste número, em qualquer estado. */
+    async ultimaProspeccao(chave) {
+      return prospeccao((await q('ultimaProspeccao', 'select * from public.caju_prospeccoes where chave = $1 order by criado_em desc limit 1', [chave])).rows[0]);
+    },
+
+    /** O que o servidor precisa fazer agora: aberturas e lembretes na hora + envios que travaram (`enviando` há mais de `presaMin` minutos). */
+    async listarProspeccoesDevidas({ agora: t, limite = 20, presaMin = 10 }) {
+      const ate = new Date(t).toISOString();
+      const presa = new Date(+new Date(t) - presaMin * 60_000).toISOString();
+      const r = await q(
+        'listarProspeccoesDevidas',
+        `select * from public.caju_prospeccoes
+          where (estado in ('abertura-pendente', 'aguardando', 'conversando', 'agendado') and proximo_em is not null and proximo_em <= $1)
+             or (estado = 'enviando' and atualizado_em <= $2)
+          order by coalesce(proximo_em, atualizado_em) limit $3`,
+        [ate, presa, Math.min(limite, 100)],
+      );
+      return r.rows.map(prospeccao);
+    },
+
+    /** Este número pediu para parar (permanente) ou recusou depois de `recusouDesdeIso`? */
+    async numeroBloqueado(chave, recusouDesdeIso) {
+      const r = await q('numeroBloqueado', `select 1 from public.caju_prospeccoes where chave = $1 and (motivo_fim = 'pediu-parar' or (motivo_fim = 'recusou' and atualizado_em >= $2)) limit 1`, [chave, new Date(recusouDesdeIso).toISOString()]);
+      return r.rows.length > 0;
+    },
+
+    async contarProspeccoesDesde(desdeIso) {
+      return (await q('contarProspeccoesDesde', 'select count(*)::int as n from public.caju_prospeccoes where criado_em >= $1', [new Date(desdeIso).toISOString()])).rows[0].n;
     },
 
     async listarArquivos(leadId) {

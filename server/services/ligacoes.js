@@ -26,7 +26,7 @@ export const ligacaoApi = (l) => ({
   criadaEm: l.criado_em,
 });
 
-export function criarServicoLigacoes({ repo, crm, config, relogio = () => new Date(), log = console }) {
+export function criarServicoLigacoes({ repo, crm, prospeccao = null, config, relogio = () => new Date(), log = console }) {
   const tw = config.twilio;
   const indisponivel = () => new ErroHttp(503, 'LIGACAO_INDISPONIVEL', 'As ligações ainda não foram ativadas neste sistema. Falta cadastrar a conta da Twilio no servidor.');
 
@@ -94,6 +94,7 @@ export function criarServicoLigacoes({ repo, crm, config, relogio = () => new Da
       const segundos = status === 'atendida' ? Math.min(Math.max(parseInt(duracao, 10) || 0, 0), LIMITES_LIGACAO.maxSegundos + 60) : 0;
       const atual = await repo.atualizarLigacao(id, { status, duracao_s: segundos, encerrada_em: relogio().toISOString() });
       if (atual) await crm.anotarPara(atual.lead_id, atual.membro_nome || atual.membro_email, `Ligou pelo painel para ${formatarTelefone(atual.numero.slice(1))}: ${STATUS_LIGACAO[status].toLowerCase()}${segundos ? ` (${formatarDuracao(segundos)})` : ''}`);
+      if (atual && prospeccao) await prospeccao.aoLigacaoPerdida(atual); // não atendida: o WhatsApp combina o melhor horário de retorno (nunca lança)
     } catch (erro) {
       log.error('[ligacoes] aoTerminar:', erro.message);
     }

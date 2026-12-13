@@ -14,6 +14,9 @@ export const CAMPOS_LIGACAO_EDITAVEIS = ['status', 'duracao_s', 'resultado', 'no
 export const CAMPOS_LEAD_EDITAVEIS = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
 const CAMPOS_LEAD_NOVO = ['chave', 'origem', ...CAMPOS_LEAD_EDITAVEIS];
 const LEAD_VAZIO = { categoria: null, endereco: null, whatsapp: null, telefone: null, instagram: null, seguidores: null, site: null, cnpj: null, razao_social: null, socios: [], google_status: null, origem: 'sdr', etapa: 'primeiro-contato', ordem: 0, sdr_email: null, closer_email: null, notas: '', abordado_em: null, historico: [] };
+// Colunas que o servidor pode gravar numa prospecção (lista fechada, igual à do Postgres).
+const CAMPOS_PROSPECCAO = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'remarcacoes', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em', 'retorno_id'];
+const TEMPOS_PROSPECCAO = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em'];
 const pegar = (obj, chaves) => Object.fromEntries(chaves.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
 export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
@@ -26,6 +29,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const comentarios = new Map(); // id → linha
   const retornos = new Map(); // id → linha
   const ligacoes = new Map(); // id → linha (ligações pelo painel)
+  const prospeccoes = new Map(); // id → linha (prospecção automática por WhatsApp depois de ligação perdida)
   const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
   const etiquetas = new Map(); // id → linha
@@ -614,6 +618,76 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     async contarLigacoesDesde(desdeIso) {
       const desde = new Date(desdeIso).toISOString();
       return [...ligacoes.values()].filter((l) => l.criado_em >= desde).length;
+    },
+
+    // ───────── prospecção automática (SDR por WhatsApp) ─────────
+    /** Cria a prospecção. Devolve null se esta ligação já gerou uma ou se o número já tem uma ativa (nunca duas conversas ao mesmo tempo). */
+    async criarProspeccao({ chave, numero, leadId = null, ligacaoId = null, nome = '', responsavel, proximoEm = null, contexto = {} }) {
+      const todas = [...prospeccoes.values()];
+      if (todas.some((p) => p.chave === chave && p.estado !== 'encerrado')) return null;
+      if (ligacaoId && todas.some((p) => p.ligacao_id === ligacaoId)) return null;
+      const t = agoraIso();
+      const linha = { id: randomUUID(), chave, numero, lead_id: leadId && leads.has(leadId) ? leadId : null, ligacao_id: ligacaoId && ligacoes.has(ligacaoId) ? ligacaoId : null, nome, responsavel_email: responsavel, estado: 'abertura-pendente', motivo_fim: null, contexto: structuredClone(contexto), toques: 0, msgs_bot: 0, tentativas_envio: 0, remarcacoes: 0, proximo_em: proximoEm ? new Date(proximoEm).toISOString() : null, ultima_nossa_msg: null, ultima_nossa_em: null, ultima_cliente_em: null, lida_em: null, retorno_id: null, criado_em: t, atualizado_em: t };
+      prospeccoes.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async obterProspeccao(id) {
+      const p = prospeccoes.get(id);
+      return p ? structuredClone(p) : null;
+    },
+
+    async atualizarProspeccao(id, campos) {
+      const p = prospeccoes.get(id);
+      if (!p) return null;
+      const novos = structuredClone(pegar(campos, CAMPOS_PROSPECCAO));
+      for (const c of TEMPOS_PROSPECCAO) if (novos[c]) novos[c] = new Date(novos[c]).toISOString();
+      Object.assign(p, novos, { atualizado_em: agoraIso() });
+      return structuredClone(p);
+    },
+
+    /** Passa de um dos estados `de` para `para` UMA vez só (atômico): devolve null se outra rodada chegou primeiro. */
+    async reservarProspeccao(id, de, para) {
+      const p = prospeccoes.get(id);
+      if (!p || !de.includes(p.estado)) return null;
+      Object.assign(p, { estado: para, atualizado_em: agoraIso() });
+      return structuredClone(p);
+    },
+
+    async prospeccaoAtiva(chave) {
+      const p = [...prospeccoes.values()].find((x) => x.chave === chave && x.estado !== 'encerrado');
+      return p ? structuredClone(p) : null;
+    },
+
+    /** As ativas e as que mudaram depois de `desdeIso` (o servidor monta o índice por número com isto). */
+    async listarProspeccoesDesde(desdeIso) {
+      const desde = new Date(desdeIso).toISOString();
+      return structuredClone([...prospeccoes.values()].filter((p) => p.estado !== 'encerrado' || p.atualizado_em >= desde));
+    },
+
+    /** A mais recente deste número, em qualquer estado. */
+    async ultimaProspeccao(chave) {
+      const p = [...prospeccoes.values()].filter((x) => x.chave === chave).reverse().sort((a, b) => b.criado_em.localeCompare(a.criado_em))[0]; // empate de milissegundo: vale a criada por último
+      return p ? structuredClone(p) : null;
+    },
+
+    /** O que o servidor precisa fazer agora: aberturas e lembretes na hora + envios que travaram (`enviando` há mais de `presaMin` minutos). */
+    async listarProspeccoesDevidas({ agora: t, limite = 20, presaMin = 10 }) {
+      const ate = new Date(t).toISOString();
+      const presa = new Date(+new Date(t) - presaMin * 60_000).toISOString();
+      const lista = [...prospeccoes.values()].filter((p) => (['abertura-pendente', 'aguardando', 'conversando', 'agendado'].includes(p.estado) && p.proximo_em && p.proximo_em <= ate) || (p.estado === 'enviando' && p.atualizado_em <= presa));
+      return structuredClone(lista.sort((a, b) => (a.proximo_em ?? a.atualizado_em).localeCompare(b.proximo_em ?? b.atualizado_em)).slice(0, limite));
+    },
+
+    /** Este número pediu para parar (permanente) ou recusou há menos de `recusouDesdeIso`? */
+    async numeroBloqueado(chave, recusouDesdeIso) {
+      const desde = new Date(recusouDesdeIso).toISOString();
+      return [...prospeccoes.values()].some((p) => p.chave === chave && (p.motivo_fim === 'pediu-parar' || (p.motivo_fim === 'recusou' && p.atualizado_em >= desde)));
+    },
+
+    async contarProspeccoesDesde(desdeIso) {
+      const desde = new Date(desdeIso).toISOString();
+      return [...prospeccoes.values()].filter((p) => p.criado_em >= desde).length;
     },
 
     /** Só os dados do arquivo; o conteúdo vem por obterArquivo. */

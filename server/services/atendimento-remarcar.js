@@ -14,19 +14,16 @@ import { REMARCAR } from '../../shared/opcoes.js';
 import { partesSP, rotuloQuando } from '../../shared/retornos.js';
 import { chaveZap } from '../../shared/zap.js';
 import { ErroHttp } from '../lib/erros.js';
+import { ESPERA_MAX_MS, ESPERA_MIN_MS, criarCaixaDeEntrada } from '../lib/caixa-de-entrada.js';
 import { escolherOpcao, lerQuando, normalizar, parteAfirmativa, querCancelar, querHumano, querRemarcar, simOuNao } from '../lib/conversa-remarcar.js';
 import { hojeSP, somarDias } from '../lib/tempo.js';
 import { emailAvisoAtendimento } from '../mailer/modelos.js';
 
-export const ESPERA_MIN_MS = 3_000; // a resposta nunca sai antes disto…
-export const ESPERA_MAX_MS = 5_000; // …nem depois disto (contado a partir da primeira mensagem do lote)
+export { ESPERA_MAX_MS, ESPERA_MIN_MS }; // a espera de 3 a 5 s mora na caixa de entrada comum (server/lib/caixa-de-entrada.js)
 const ESTADO_VALE_MS = 30 * 60_000; // conversa parada por mais que isso recomeça do zero
 const HUMANO_RESPONDEU_MS = 15 * 60_000; // alguém da equipe escreveu há menos que isso: o automático se cala
 const SILENCIO_MS = 12 * 3_600_000; // depois de passar para uma pessoa, o automático não volta por 12 h
-const IDADE_MAX_MSG_MS = 120_000; // mensagem mais velha que isso (ex.: chegou na reconexão) não é respondida
 const RESPOSTAS_POR_HORA = 15;
-const MAX_VISTAS = 2000;
-const MAX_TEXTO_LOTE = 600;
 
 const DIAS_SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 const minutos = (hora) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3));
@@ -57,9 +54,6 @@ export function primeiroNomeSeguro(nome) {
 export function criarAtendimentoRemarcar({ whatsapp, agenda, repo, crm = null, mailer, config, relogio = () => new Date(), log = console, agendar = (fn, ms) => setTimeout(fn, ms).unref?.() ?? 0, sortear = Math.random }) {
   const ativo = config.whatsapp.remarcarAuto !== false;
   const estados = new Map(); // chatId → { fase, agId, data, hora, opcoes, erros, em }
-  const lotes = new Map(); // chatId → { textos[], numero }
-  const filas = new Map(); // chatId → promessa (uma conversa nunca é processada em paralelo)
-  const vistas = new Set(); // ids de mensagens já tratadas
   const silencio = new Map(); // chatId → instante (ms) até quando fica calado
   const respostas = new Map(); // chatId → instantes das respostas da última hora
   const remarcacoes = new Map(); // id da reunião → instantes das remarcações das últimas 24 h
@@ -282,49 +276,21 @@ export function criarAtendimentoRemarcar({ whatsapp, agenda, repo, crm = null, m
     else estados.delete(chatId);
   }
 
-  function processarLote(chatId) {
-    const lote = lotes.get(chatId);
-    lotes.delete(chatId);
-    if (!lote) return;
-    const texto = lote.textos.join(' ').slice(0, MAX_TEXTO_LOTE);
-    const anterior = filas.get(chatId) ?? Promise.resolve();
-    const fila = anterior
-      .then(() => atender(chatId, lote.numero, texto))
-      .catch((erro) => log.error(`[atendimento] falha ao atender ${chatId}:`, erro.message))
-      .finally(() => {
-        if (filas.get(chatId) === fila) filas.delete(chatId);
-      });
-    filas.set(chatId, fila);
-    return fila;
-  }
-
-  /** Chamado a cada mensagem NOVA de texto recebida (o WhatsApp avisa por `aoReceber`). Não responde na hora: agenda a resposta. */
-  function receber({ chatId, numero, texto, msgId, em }) {
-    if (!ativo || !numero || typeof texto !== 'string') return;
-    if (vistas.has(msgId)) return; // o WhatsApp reenviou a mesma mensagem
-    vistas.add(msgId);
-    if (vistas.size > MAX_VISTAS) vistas.delete(vistas.values().next().value);
-    if (agora() - em > IDADE_MAX_MSG_MS) return;
-    if ((silencio.get(chatId) ?? 0) > agora()) return;
+  /** A mensagem é com o atendimento? (só se ele está ligado, não está calado e a conversa está em andamento ou pede remarcação/atendente/cancelamento) */
+  function aceita({ chatId, texto }) {
+    if (!ativo) return false;
+    if ((silencio.get(chatId) ?? 0) > agora()) return false;
     const parada = estados.get(chatId);
     if (parada && agora() - parada.em > ESTADO_VALE_MS) estados.delete(chatId);
-    const conversando = estados.has(chatId);
-    if (!conversando && !querHumano(texto) && !querCancelar(texto) && !querRemarcar(texto)) return;
-
-    const lote = lotes.get(chatId);
-    if (lote) {
-      lote.textos.push(texto); // chegou durante a espera: entra na MESMA resposta
-      return;
-    }
-    lotes.set(chatId, { textos: [texto], numero });
-    whatsapp.digitando(chatId).catch(() => {});
-    agendar(() => processarLote(chatId), ESPERA_MIN_MS + Math.floor(sortear() * (ESPERA_MAX_MS - ESPERA_MIN_MS + 1)));
+    return estados.has(chatId) || querHumano(texto) || querCancelar(texto) || querRemarcar(texto);
   }
+
+  const caixa = criarCaixaDeEntrada({ nome: 'atendimento', whatsapp, processar: atender, aceita, agora, agendar, sortear, log });
 
   /** Liga o atendimento ao WhatsApp (chamado uma vez ao montar o app). */
   function ligar() {
-    whatsapp.aoReceber(receber);
+    whatsapp.aoReceber(caixa.receber);
   }
 
-  return { ligar, receber, aguardar: () => Promise.all([...filas.values()]), estadoDe: (chatId) => estados.get(chatId) ?? null };
+  return { ligar, receber: caixa.receber, aguardar: caixa.aguardar, estadoDe: (chatId) => estados.get(chatId) ?? null };
 }

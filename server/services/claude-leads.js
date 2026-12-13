@@ -175,7 +175,7 @@ export function extrairEmpresas(textoBruto) {
   return itens.length ? { itens, parcial: true } : null;
 }
 
-function traduzirErro(e) {
+export function traduzirErro(e) {
   if (e instanceof ErroIa) return e;
   const status = typeof e?.status === 'number' ? e.status : 0;
   const msg = String(e?.message ?? '');

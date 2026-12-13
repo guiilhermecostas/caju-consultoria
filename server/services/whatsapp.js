@@ -265,6 +265,26 @@ export function criarServicoWhatsapp({
     }
   }
 
+  // ───────── "visto" (o cliente leu a nossa mensagem) ─────────
+  const ouvintesDeLeitura = [];
+  /** `fn({ chatId, msgId, em })` roda quando o WhatsApp avisa que uma mensagem NOSSA foi lida. Só chega se o cliente deixa o "visto" ligado. */
+  function aoLer(fn) {
+    ouvintesDeLeitura.push(fn);
+  }
+  function avisarLeitura(key, quando) {
+    if (!key?.fromMe || !key.id) return;
+    const chatId = resolverId(key.remoteJid, key.remoteJidAlt);
+    if (!chatId) return;
+    const dado = { chatId, msgId: sanear(key.id, 64), em: Number.isFinite(quando) && quando > 0 ? quando : agora() };
+    for (const fn of ouvintesDeLeitura) {
+      try {
+        Promise.resolve(fn(dado)).catch((e) => log.error('[whatsapp] falha ao tratar o "visto":', e.message));
+      } catch (e) {
+        log.error('[whatsapp] falha ao tratar o "visto":', e.message);
+      }
+    }
+  }
+
   // ───────── conexão ─────────
   function limparTimer() {
     if (espera !== null) cancelar(espera);
@@ -380,6 +400,18 @@ export function criarServicoWhatsapp({
           if (type === 'notify') avisarOuvintes(entrada, m);
         }
         for (const id of new Set(messages.map((m) => idDoJid(m?.key?.remoteJid)))) if (id?.endsWith('-l') && chats.has(id)) descobrirTelefone(minha, s, id);
+      });
+      // "visto": status 4 (lida) e 5 (ouvida) em `messages.update`; ou o horário de leitura em `message-receipts.update`
+      s.ev.on('messages.update', (lista = []) => {
+        if (!vigente(minha, s)) return;
+        for (const u of lista) if (Number(u?.update?.status) >= 4) avisarLeitura(u.key);
+      });
+      s.ev.on('message-receipts.update', (lista = []) => {
+        if (!vigente(minha, s)) return;
+        for (const u of lista) {
+          const segundos = Number(u?.receipt?.readTimestamp ?? u?.receipt?.playedTimestamp);
+          if (Number.isFinite(segundos) && segundos > 0) avisarLeitura(u.key, segundos * 1000);
+        }
       });
       s.ev.on('messaging-history.set', ({ messages = [], lidPnMappings = [] }) => {
         if (!vigente(minha, s)) return;
@@ -578,12 +610,12 @@ export function criarServicoWhatsapp({
       throw new ErroHttp(502, 'ENVIO_FALHOU', 'Não foi possível consultar o WhatsApp agora. Tente de novo.');
     }
     if (!achado?.exists || !idDoJid(achado.jid)) throw new ErroHttp(422, 'SEM_WHATSAPP', 'Este número não tem WhatsApp.');
-    const { id } = await enviarPara(achado.jid, texto, { auto });
-    return { chatId: id };
+    const { id, msgId } = await enviarPara(achado.jid, texto, { auto });
+    return { chatId: id, msgId };
   }
 
   /** O cartão da conversa para o número, se já existe uma. */
   const idPorNumero = (numero) => (chats.has(`${numero}-s`) ? `${numero}-s` : null);
 
-  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, responder, digitando, aoReceber, iniciarConversa, idPorNumero };
+  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, responder, digitando, aoReceber, aoLer, iniciarConversa, idPorNumero };
 }

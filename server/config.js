@@ -108,6 +108,15 @@ export function carregarConfig(env = process.env) {
       // Por quanto tempo as conversas ficam guardadas no banco (texto cifrado). Passou disso, o servidor apaga (LGPD: guarda só o necessário).
       retencaoDias: inteiro(ler('WHATSAPP_RETENCAO_DIAS') || '90', 'WHATSAPP_RETENCAO_DIAS', 1, 365),
     },
+    // Prospecção automática por WhatsApp depois de ligação não atendida (SDR automático). PROSPECCAO_AUTO=0 desliga tudo.
+    // A conversa usa o Claude (mesma ANTHROPIC_API_KEY do SDR); sem chave, ou com PROSPECCAO_IA_POR_DIA=0, usa frases prontas.
+    prospeccao: {
+      ativo: !['0', 'off', 'false', 'nao'].includes(String(ler('PROSPECCAO_AUTO') || '1').toLowerCase()),
+      iaModelo: ler('PROSPECCAO_IA_MODELO') || 'claude-opus-5-5',
+      iaEsforco: ['low', 'medium', 'high'].includes(ler('PROSPECCAO_IA_ESFORCO')) ? ler('PROSPECCAO_IA_ESFORCO') : 'low',
+      iaPorDia: inteiro(ler('PROSPECCAO_IA_POR_DIA') || '400', 'PROSPECCAO_IA_POR_DIA', 0, 5000), // chamadas à IA por dia; passou disso, frases prontas
+      aberturasPorDia: inteiro(ler('PROSPECCAO_ABERTURAS_POR_DIA') || '30', 'PROSPECCAO_ABERTURAS_POR_DIA', 1, 500), // conversas novas por dia (protege o número contra bloqueio)
+    },
     // Ligar para clientes pelo navegador (aba Suporte). O segredo da chave e o token de autenticação só existem aqui, no servidor.
     twilio: twilioPreenchidas.length
       ? {

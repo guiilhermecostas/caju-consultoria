@@ -6,7 +6,7 @@ import { MIN, exigirGestor, limitar } from './middleware.js';
 
 // Aba Suporte (WhatsApp conectado). Já dentro do roteador do admin: exige sessão E acesso à área "suporte".
 // Conectar e desconectar o número são ações do time todo, então ficam com quem tem acesso total.
-export function rotasSuporte({ whatsapp, crm, ligacoes, limites }) {
+export function rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, limites }) {
   const r = Router();
 
   r.get('/estado', (req, res) => res.json(whatsapp.estado()));
@@ -21,9 +21,12 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, limites }) {
     res.json({ estado: whatsapp.estado().estado, conversas: whatsapp.conversas().map((c) => comEtiquetas(mapa, c)) });
   });
   r.get('/conversas/:id', async (req, res) => {
-    const c = whatsapp.conversa(validar(esquemaChatId, req.params.id));
-    res.json(comEtiquetas(await crm.etiquetasPorWhatsapp(), c));
+    const id = validar(esquemaChatId, req.params.id);
+    const c = whatsapp.conversa(id);
+    res.json({ ...comEtiquetas(await crm.etiquetasPorWhatsapp(), c), prospeccao: await prospeccao.porConversa(id) }); // o cabeçalho mostra se o atendimento automático está ativo
   });
+  // "Assumir": a pessoa da equipe para o atendimento automático desta conversa (ele também para sozinho quando alguém escreve).
+  r.post('/conversas/:id/assumir', limitar(MIN, limites.envioWhatsapp), async (req, res) => res.json(await prospeccao.assumir(req.admin, validar(esquemaChatId, req.params.id))));
   r.post('/conversas/:id/ler', (req, res) => res.json(whatsapp.marcarLida(validar(esquemaChatId, req.params.id))));
   r.post('/conversas/:id/mensagens', limitar(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {
     const id = validar(esquemaChatId, req.params.id);
