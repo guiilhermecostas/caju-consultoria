@@ -48,6 +48,7 @@ export function ipDe(req, confiarProxy) {
 }
 
 export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () => new Date(), log = console, ice = criarProvedorIce({ config, log }), limites = {} }) {
+  let avisoSemTurn = 0; // quando foi o último aviso de "sala sem TURN" no log (no máximo um a cada 10 min)
   const lim = { porIp: 10, entradasPorMin: 40, chatPor10s: 8, msgsPor10s: 400, festaMs: 6000, vivoMs: 30_000, verificaMs: 30_000, ...limites };
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
   const salas = new Map(); // sala -> Map(id -> participante)
@@ -214,7 +215,12 @@ export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () 
     p.dentro = true;
     const outros = [...sala.values()].map(publico);
     sala.set(p.id, p);
-    enviar(p, { tipo: 'bemvindo', id: p.id, papel: p.papel, iceServers: p.ice, pares: outros, max: config.reuniao.maxPessoas });
+    const comTurn = p.ice.some((i) => i.urls.some((u) => /^turns?:/.test(u)));
+    if (!comTurn && +relogio() - avisoSemTurn > 10 * 60_000) {
+      avisoSemTurn = +relogio();
+      log.warn?.('[reuniao] sala SEM servidor TURN: quem estiver em rede restrita (4G, empresa) pode não ouvir nem ver. Confira CLOUDFLARE_TURN_KEY_ID/CLOUDFLARE_TURN_API_TOKEN no servidor.');
+    }
+    enviar(p, { tipo: 'bemvindo', id: p.id, papel: p.papel, iceServers: p.ice, turn: comTurn, pares: outros, max: config.reuniao.maxPessoas });
     paraTodos(p.sala, { tipo: 'entrou', par: publico(p) }, p.id);
   }
 

@@ -307,3 +307,19 @@ body.na-escuro { background: #000; color: #fff; overflow: hidden; }
 .reu-renomear button { min-height: 40px; padding: 0 12px; border-radius: 999px; font-weight: 700; font-size: 13px; border: 1.5px solid var(--line); }
 .reu-renomear button[type='submit'] { background: var(--brand); border-color: var(--brand); color: #fff; }
 .reu-renomear-abrir { min-height: 40px; padding: 0 12px; border-radius: 999px; font-weight: 700; font-size: 13px; border: 1.5px solid var(--line); }
+
+/* aviso fixo de problema de som/conexão (com um botão para resolver) */
+.reu-alerta { position: absolute; z-index: 25; left: 50%; top: 56px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(94vw, 560px); padding: 10px 12px 10px 18px; background: var(--amarelo); color: var(--ink); border: 2px solid var(--ink); border-radius: 18px; box-shadow: 3px 3px 0 var(--ink); }
+.reu-alerta[hidden] { display: none; }
+.reu-alerta p { margin: 0; font-weight: 700; font-size: 14.5px; line-height: 1.35; }
+.reu-alerta .reu-btn { flex: none; min-height: 44px; padding: 0 16px; font-size: 14.5px; }
+.reu-sala { position: relative; }
+@media (max-width: 520px) { .reu-alerta { flex-direction: column; align-items: stretch; width: 94vw; padding: 12px 14px; } .reu-alerta p { font-size: 14px; } }
+
+/* medidor do microfone no saguão */
+.reu-nivel { display: grid; gap: 6px; margin: 0 0 14px; font-weight: 700; font-size: 14px; }
+.reu-nivel[hidden] { display: none; }
+.reu-nivel small { font-weight: 500; color: var(--muted, #5a6479); }
+.reu-nivel__barra { height: 10px; border-radius: 999px; background: rgba(11, 26, 51, 0.12); overflow: hidden; }
+.reu-nivel__barra i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--brand); transition: width 0.08s linear; }
+@media (prefers-reduced-motion: reduce) { .reu-nivel__barra i { transition: none; } }

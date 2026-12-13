@@ -68,6 +68,7 @@
               <span>Seu nome</span>
               <input name="nome" type="text" autocomplete="name" maxlength="40" required placeholder="Como quer aparecer na reunião">
             </label>
+            <div class="reu-nivel" data-nivel hidden><span id="rot-nivel">Seu microfone</span><div class="reu-nivel__barra" role="meter" aria-labelledby="rot-nivel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-nivel-barra></i></div><small>Fale algo: a barra deve se mexer.</small></div>
             <details class="reu-disp" data-dispositivos hidden>
               <summary>Trocar câmera ou microfone</summary>
               <label class="reu-campo"><span>Microfone</span><select data-sel-mic></select></label>
@@ -88,6 +89,8 @@
         <p class="reu-sala__info"><span data-relogio>--:--</span><i aria-hidden="true">·</i><span>Reunião Caju</span></p>
         <p class="reu-aviso-rede" data-rede role="status" hidden>Reconectando…</p>
       </header>
+
+      <div class="reu-alerta" data-alerta role="alert" hidden><p data-alerta-texto></p><button type="button" class="reu-btn reu-btn--laranja" data-alerta-acao></button></div>
 
       <div class="reu-palco">
         <div class="reu-grade" data-grade data-n="1"></div>

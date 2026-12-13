@@ -27,7 +27,7 @@ const ic = (nome) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome]
 
 /* ── estado ──────────────────────────────────────────────────────────────────────────────────────────────── */
 const midia = { audio: null, video: null, tela: null, micLigado: true, camLigada: true, erroAudio: '', erroVideo: '', micId: '', camId: '' };
-const S = { ws: null, id: '', papel: 'convidado', nome: '', convidado: '', aberturaVista: false, entrando: false, iceServers: [], max: 4, pares: new Map(), tentativas: 0, saindo: false, motivoFim: '', erroSala: '', naoLidas: 0, painel: '', tile: null, reiniciar: 0 };
+const S = { ws: null, id: '', papel: 'convidado', nome: '', convidado: '', aberturaVista: false, entrando: false, iceServers: [], turn: true, max: 4, alertas: new Map(), pares: new Map(), tentativas: 0, saindo: false, motivoFim: '', erroSala: '', naoLidas: 0, painel: '', tile: null, reiniciar: 0 };
 let anfitriaoPeloServidor = false;
 let temporizador = null;
 let relogioTimer = null;
@@ -141,7 +141,10 @@ async function abrirMidia() {
       }
     }
   }
-  if (midia.audio) midia.audio.enabled = midia.micLigado;
+  if (midia.audio) {
+    midia.audio.enabled = midia.micLigado;
+    vigiarMicrofone(midia.audio);
+  }
   midia.camLigada = !!midia.video;
   midia.micLigado = !!midia.audio && midia.micLigado;
   await listarDispositivos();
@@ -224,6 +227,41 @@ function pintarInicial() {
   $('[data-previa-avatar]').textContent = inicial($('[data-form-entrar] input[name=nome]').value || '?');
 }
 
+/** Barrinha do microfone no saguão: a pessoa vê que o som está sendo captado ANTES de entrar (e não descobre só na reunião). */
+let nivel = { trilha: null, ctx: null, analisador: null, buf: null, timer: null };
+function medirNivelDoSaguao() {
+  const caixa = $('[data-nivel]');
+  const trilha = midia.audio;
+  caixa.hidden = !trilha;
+  if (!trilha) return pararNivel();
+  if (nivel.trilha === trilha && nivel.timer) return;
+  pararNivel();
+  try {
+    nivel.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    nivel.analisador = nivel.ctx.createAnalyser();
+    nivel.analisador.fftSize = 512;
+    nivel.ctx.createMediaStreamSource(new MediaStream([trilha])).connect(nivel.analisador);
+    nivel.buf = new Uint8Array(nivel.analisador.fftSize);
+    nivel.trilha = trilha;
+    nivel.timer = setInterval(() => {
+      if ($('[data-tela=lobby]').hidden) return pararNivel();
+      nivel.analisador.getByteTimeDomainData(nivel.buf);
+      let soma = 0;
+      for (const x of nivel.buf) soma += ((x - 128) / 128) ** 2;
+      const pct = midia.micLigado ? Math.min(100, Math.round(Math.sqrt(soma / nivel.buf.length) * 400)) : 0;
+      $('[data-nivel-barra]').style.width = `${pct}%`;
+      $('.reu-nivel__barra').setAttribute('aria-valuenow', String(pct));
+    }, 100);
+  } catch {
+    caixa.hidden = true; // sem WebAudio: só não mostra a barrinha
+  }
+}
+function pararNivel() {
+  clearInterval(nivel.timer);
+  nivel.ctx?.close().catch(() => {});
+  nivel = { trilha: null, ctx: null, analisador: null, buf: null, timer: null };
+}
+
 let trilhaDaPrevia = null; // trilha que o <video> do saguão já está mostrando
 function pintarPrevia() {
   const v = $('[data-previa]');
@@ -239,6 +277,7 @@ function pintarPrevia() {
   const msgs = { bloqueado: 'Permita o acesso à câmera no navegador para aparecer aqui.', ausente: 'Nenhuma câmera encontrada.', ocupado: 'Não conseguimos abrir a câmera (outro app pode estar usando).', indisponivel: 'Este navegador não permite usar a câmera aqui. Use o endereço seguro (https).' };
   $('[data-previa-msg]').textContent = midia.erroVideo ? msgs[midia.erroVideo] : midia.video ? '' : 'Câmera desligada';
   botaoRedondo($('[data-lobby-mic]'), 'mic', midia.micLigado, midia.audio, midia.erroAudio);
+  medirNivelDoSaguao();
   botaoRedondo($('[data-lobby-cam]'), 'cam', comVideo, midia.video || midia.camLigada === false, midia.erroVideo);
   const sub = $('[data-lobby-sub]');
   const faltas = [midia.erroAudio && 'o microfone', midia.erroVideo && 'a câmera'].filter(Boolean);
@@ -400,6 +439,8 @@ function tratar(m) {
       S.id = m.id;
       S.papel = m.papel;
       S.iceServers = m.iceServers;
+      S.turn = m.turn !== false;
+      if (!S.turn && S.papel === 'anfitriao') alerta('turn', 'Atenção: esta sala está sem o servidor de retransmissão (TURN). Quem estiver em rede restrita (4G, empresa) pode não ouvir nem ver.', 'Entendi', () => limparAlerta('turn'));
       S.max = m.max;
       S.tentativas = 0;
       $('[data-rede]').hidden = true;
@@ -471,7 +512,66 @@ function adicionarPar(info, ofertar) {
   pintarTile(par);
   atualizarGrade();
   desenharPessoas();
+  par.vigia = setTimeout(() => par.pc?.connectionState !== 'connected' && avisarSemConexao(par), 15_000); // 15 s sem conectar: avisa, em vez de ficar mudo sem explicar
   if (ofertar) ofertarPara(par);
+}
+
+/* ── avisos de problema (som, conexão) ──────────────────────────────────────────────────────────────────── */
+/** Um aviso fixo com botão. Vários podem existir; aparece o primeiro até ser resolvido. */
+function alerta(chave, texto, rotuloBotao, acao) {
+  S.alertas.set(chave, { texto, rotuloBotao, acao });
+  pintarAlerta();
+}
+function limparAlerta(chave) {
+  if (S.alertas.delete(chave)) pintarAlerta();
+}
+function pintarAlerta() {
+  const caixa = $('[data-alerta]');
+  const primeiro = S.alertas.values().next().value;
+  caixa.hidden = !primeiro;
+  if (!primeiro) return;
+  $('[data-alerta-texto]', caixa).textContent = primeiro.texto;
+  const b = $('[data-alerta-acao]', caixa);
+  b.textContent = primeiro.rotuloBotao;
+  b.onclick = primeiro.acao;
+}
+
+/** Toca o áudio/vídeo de quem chegou. Se o navegador bloquear o som (política de autoplay), pede um toque em vez de ficar mudo. */
+function tocar(v) {
+  v.play().then(
+    () => {
+      if ([...document.querySelectorAll('.reu-tile:not(.eu) video')].every((x) => !x.paused)) limparAlerta('som');
+    },
+    (e) => {
+      if (e?.name === 'AbortError') return; // a trilha mudou no meio: o próximo tocar() resolve
+      alerta('som', 'O navegador bloqueou o som da reunião. Toque para ouvir.', 'Ativar o som', () => {
+        ctxAudio?.resume?.();
+        for (const x of document.querySelectorAll('.reu-tile:not(.eu) video')) x.play().catch(() => {});
+        limparAlerta('som');
+      });
+    },
+  );
+}
+
+function avisarSemConexao(par) {
+  if (!S.pares.has(par.id)) return;
+  alerta(`con:${par.id}`, `Não conseguimos conectar o som e a imagem com ${par.nome}. A rede de um de vocês pode estar bloqueando a chamada.`, 'Tentar de novo', () => {
+    limparAlerta(`con:${par.id}`);
+    S.ws?.close(); // sai e entra de novo na sala (reconecta sozinho, com ofertas novas para todos)
+  });
+}
+
+/** O microfone parou de mandar som (outro app tomou o aparelho, fone desconectado, permissão do sistema). */
+function vigiarMicrofone(trilha) {
+  const parou = () => alerta('mic', 'Seu microfone parou de enviar som. Confira se outro programa está usando ou se o fone foi desconectado.', 'Reativar microfone', async () => {
+    limparAlerta('mic');
+    await abrirMidia();
+    aplicarEstado();
+    if (!midia.audio) toast('Sem acesso ao microfone. Permita nas configurações do navegador.');
+  });
+  trilha.addEventListener('mute', parou);
+  trilha.addEventListener('ended', parou);
+  trilha.addEventListener('unmute', () => limparAlerta('mic'));
 }
 
 function criarPc(par) {
@@ -482,13 +582,15 @@ function criarPc(par) {
     par.stream.addTrack(e.track);
     const v = $('video', par.tile);
     if (v.srcObject !== par.stream) v.srcObject = par.stream;
-    v.play().catch(() => {});
+    tocar(v);
     if (e.track.kind === 'audio') medirFala(par.id, par.stream, par.tile);
-    e.track.onunmute = () => v.play().catch(() => {});
+    e.track.onunmute = () => tocar(v);
   };
   pc.onconnectionstatechange = () => {
     const ok = pc.connectionState === 'connected';
     par.tile.classList.toggle('conectando', !ok && pc.connectionState !== 'failed');
+    if (ok) limparAlerta(`con:${par.id}`);
+    else if (pc.connectionState === 'failed') avisarSemConexao(par);
     if (pc.connectionState === 'failed' && par.ofertante && Date.now() - S.reiniciar > 8000) {
       S.reiniciar = Date.now();
       reiniciarIce(par);
@@ -566,6 +668,8 @@ async function tratarSinal(de, dados) {
 function removerPar(id) {
   const par = S.pares.get(id);
   if (!par) return;
+  clearTimeout(par.vigia);
+  limparAlerta(`con:${par.id}`);
   par.pc?.close();
   par.tile.remove();
   pararMedidor(id);

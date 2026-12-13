@@ -477,7 +477,28 @@ describe('ICE entregue na sala', () => {
       const ana = await entrar(s, sala, 'Ana');
       assert.equal(ana.bemvindo.iceServers.length, 2);
       assert.equal(ana.bemvindo.iceServers[1].username, 'temp');
+      assert.equal(ana.bemvindo.turn, true, 'a sala diz que há servidor de retransmissão (a tela só avisa o anfitrião quando NÃO há)');
       ana.ws.terminate();
+    } finally {
+      await s.fechar();
+    }
+  });
+});
+
+describe('sala sem TURN', () => {
+  test('o aviso `turn: false` chega ao navegador e o servidor registra no log (no máximo um aviso a cada 10 min)', async () => {
+    const avisos = [];
+    const s = await subir({ log: { info() {}, error() {}, warn: (m) => avisos.push(m) } });
+    try {
+      const sala = await reservar(s);
+      s.relogio.t = new Date(ABRE);
+      const ana = await entrar(s, sala, 'Ana');
+      assert.equal(ana.bemvindo.turn, false);
+      const beto = await entrar(s, sala, 'Beto');
+      assert.equal(beto.bemvindo.turn, false);
+      assert.equal(avisos.filter((m) => /SEM servidor TURN/.test(m)).length, 1, 'um aviso só, não um por pessoa');
+      ana.ws.terminate();
+      beto.ws.terminate();
     } finally {
       await s.fechar();
     }
