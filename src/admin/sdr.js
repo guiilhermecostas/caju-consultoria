@@ -8,6 +8,7 @@ import { SEGMENTOS_SUGERIDOS, ficaramDeFora, formatarCnpj, formatarSeguidores, p
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, $$, copiar, el, urlSegura } from './dom.js';
 import { ligarParaCliente, motivoSemLigacaoDoCliente } from './ligacao-cliente.js';
+import { baixarCsv, nomeSeguro } from './csv.js';
 import { criarPainelFiltros } from './sdr-filtros.js';
 import './sdr.css';
 import { avisar, comTrava, confirmar, textoDoErro } from './ui.js';
@@ -41,7 +42,7 @@ const formatarTelefoneBr = (d) => {
 };
 
 /** A empresa do cartão → os campos de contato que o servidor aceita (estrito: nada além disto passa). Só manda o que existe. */
-export function empresaParaLead(e) {
+export function empresaParaLead(e, busca = null) {
   const zap = /wa\.me\/(\d{10,15})/.exec(e.whatsapp?.link ?? '')?.[1];
   const reg = e.registro?.status === 'ok' ? e.registro : null;
   const socios = (reg?.socios ?? []).slice(0, 12).map((so) => ({ nome: cortar(so.nome, 120), ...(so.qualificacao ? { qualificacao: cortar(so.qualificacao, 80) } : {}) })).filter((so) => so.nome);
@@ -58,14 +59,20 @@ export function empresaParaLead(e) {
     razaoSocial: cortar(reg?.razaoSocial, 200),
     socios: socios.length ? socios : undefined,
     googleStatus: ['on', 'off', 'desconhecido'].includes(e.google?.status) ? e.google.status : undefined,
+    // Para os KPIs: o nicho e a região que a pessoa explorou nesta busca e o tamanho da empresa no Google.
+    nicho: cortar(busca?.segmento, 80),
+    regiao: cortar(busca?.local, 100),
+    avaliacoes: Number.isInteger(e.avaliacoes) && e.avaliacoes >= 0 ? e.avaliacoes : undefined,
+    nota: typeof e.nota === 'number' && e.nota >= 0 && e.nota <= 5 ? e.nota : undefined,
   };
   return Object.fromEntries(Object.entries(campos).filter(([, v]) => v !== undefined));
 }
 
 export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null, discador = null }) {
-  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
+  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), ocultas: [], cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
   let montado = false;
   const painel = criarPainelFiltros({ aoMudar: () => desenhar() });
+  const leadDe = (e) => empresaParaLead(e, estado.consulta); // leva o nicho e a região desta busca (base dos KPIs)
 
   /* ───────── montagem (uma vez) ───────── */
   function montar() {
@@ -161,7 +168,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     let corpo;
     if (maisPaginas) {
       // O perfil (filtros) orienta a pesquisa; a lista "excluir" evita repetir o que já veio.
-      corpo = { ...estado.consulta, filtros: structuredClone(painel.filtros), excluir: [...estado.empresas.values()].map((e) => e.nome).slice(-60), rodada: estado.rodadas + 1 };
+      corpo = { ...estado.consulta, filtros: structuredClone(painel.filtros), excluir: [...estado.empresas.values()].map((e) => e.nome).concat(estado.ocultas).slice(-60), rodada: estado.rodadas + 1 }; // as que já estão no CRM também não se repetem
     } else {
       const segmento = form.elements.segmento.value.replace(/\s+/g, ' ').trim();
       const local = form.elements.local.value.replace(/\s+/g, ' ').trim();
@@ -184,10 +191,12 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
         estado.geracao += 1; // pesquisas de CNPJ da busca anterior param de mexer na tela
         estado.selecionadas = new Set();
         estado.cnpjAndamento = new Set();
+        estado.ocultas = [];
       }
       estado.rodadas += 1;
       estado.diagnostico = r.diagnostico ?? null;
       for (const e of r.empresas) estado.empresas.set(e.id, e); // repete id entre rodadas? fica uma só
+      estado.ocultas = [...new Set([...estado.ocultas, ...(r.ocultas ?? [])])]; // quem já é cliente do CRM: o servidor tirou da lista
       estado.mais = estado.rodadas < MAX_PAGINAS && r.podeContinuar;
       mostrarUso(r.uso);
       desenhar();
@@ -306,6 +315,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     if (fora.avaliacoes) nota(`${plural(fora.avaliacoes, 'empresa sem avaliações achadas no Google ficou', 'empresas sem avaliações achadas no Google ficaram')} fora da faixa.`, ['Incluir', () => painel.incluirSemNumero('avaliacoes')]);
     if (fora.horario) nota(`${plural(fora.horario, 'empresa sem horário achado ficou', 'empresas sem horário achado ficaram')} fora do filtro de funcionamento.`, ['Incluir', () => painel.incluirSemHorario()]);
     if (parciais) nota(`${plural(parciais, 'empresa com site não verificado', 'empresas com site não verificado')}: Instagram e WhatsApp podem existir dentro dele.`);
+    if (estado.ocultas.length) nota(`${plural(estado.ocultas.length, 'empresa que já está no CRM foi ocultada', 'empresas que já estão no CRM foram ocultadas')}: assim você não contata o mesmo cliente duas vezes.`);
     if (procurando) nota(`Procurando o CNPJ de ${plural(procurando, 'empresa', 'empresas')}…`);
     const caixaNotas = $('[data-sdr-notas]');
     caixaNotas.hidden = !notas.length;
@@ -322,7 +332,9 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     );
 
     const d = estado.diagnostico;
-    $('[data-sdr-vazio]').textContent = !todas.length
+    $('[data-sdr-vazio]').textContent = !todas.length && estado.ocultas.length
+      ? `Achamos ${plural(estado.ocultas.length, 'empresa', 'empresas')}, mas ${estado.ocultas.length === 1 ? 'ela já está' : 'todas já estão'} no CRM e ${estado.ocultas.length === 1 ? 'foi ocultada' : 'foram ocultadas'}. Use “Carregar mais empresas” para procurar em outros bairros ou tente outra região.`
+      : !todas.length
       ? `O Claude pesquisou${d?.ampliada ? ' duas vezes' : ''} e não achou empresas com fonte confiável para essa busca${d?.semFonte ? ` (${plural(d.semFonte, 'descartada por não ter fonte verificável', 'descartadas por não terem fonte verificável')})` : ''}. Tente um bairro ou uma cidade específica, ou um termo mais comum do segmento.`
       : !lista.length
         ? `Achamos ${plural(todas.length, 'empresa', 'empresas')}, mas nenhuma combina com os filtros atuais.`
@@ -346,7 +358,9 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       b.addEventListener('click', aoClicar);
       botoes.push(b);
     };
-    if (!todas.length) {
+    if (!todas.length && estado.ocultas.length) {
+      // todas já estão no CRM: o caminho é "Carregar mais empresas" (logo abaixo), não repetir a mesma busca
+    } else if (!todas.length) {
       botao('Tentar de novo', () => buscar(false), true);
     } else if (!lista.length) {
       botao('Limpar os filtros', () => painel.limpar(), true); // "Carregar mais empresas" já fica logo abaixo da lista
@@ -361,7 +375,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
 
   /* ───────── lista de ligações: selecionar empresas → salvar no CRM (Primeiro contato) → discador ───────── */
   const lerContato = (e) => {
-    const lead = empresaParaLead(e);
+    const lead = leadDe(e);
     return { lead, motivo: motivoSemLigacaoDoCliente(lead) };
   };
 
@@ -417,7 +431,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       const bloco = escolhidas.slice(i, i + 50);
       let r;
       try {
-        r = await chamar('/admin/sdr/salvar-lote', { metodo: 'POST', corpo: { empresas: bloco.map(empresaParaLead) }, tempoMs: 60_000 });
+        r = await chamar('/admin/sdr/salvar-lote', { metodo: 'POST', corpo: { empresas: bloco.map(leadDe) }, tempoMs: 60_000 });
       } catch (err) {
         falhaAcao(err);
         falhas += bloco.length;
@@ -431,7 +445,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
         }
         if (!salvo.jaExistia) novas += 1;
         estado.acoes.set(e.id, { ...estado.acoes.get(e.id), leadId: salvo.leadId });
-        const lead = empresaParaLead(e);
+        const lead = leadDe(e);
         contatos.push({ chave: e.id, leadId: salvo.leadId, nome: e.nome, sub: e.categoria ?? '', whatsapp: lead.whatsapp ?? '', telefone: lead.telefone ?? '' });
       });
     }
@@ -583,7 +597,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     const semana = e.horarios ? el('p', { className: 'adm-emp__semana adm-pequeno', textContent: `Horário: ${resumoDaSemana(e.horarios)}` }) : null;
 
     const acoes = el('div', { className: 'adm-emp__acoes' });
-    const lead = empresaParaLead(e);
+    const lead = leadDe(e);
     const feito = estado.acoes.get(e.id) ?? {};
     const eu = usuario();
     if (e.whatsapp.tem && lead.whatsapp) {
@@ -663,27 +677,13 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   }
 
   /* ───────── exportar CSV (só o que está filtrado na tela) ───────── */
-  // Planilhas executam texto que começa com = + - @ como fórmula: um nome de empresa malicioso viraria ataque. Neutralizamos.
-  const celula = (v) => {
-    let t = String(v ?? '');
-    if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
-    return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
-
   function exportarCsv() {
     const lista = filtradas();
     if (!lista.length) return;
     const agoraCsv = new Date();
     const cab = ['Empresa', 'Categoria', 'Endereço', 'Telefone', 'WhatsApp', 'Tipo de WhatsApp', 'Instagram', 'Seguidores', 'Site próprio', 'Verificação do site', 'Google Meu Negócio', 'Nota no Google', 'Avaliações no Google', 'Funcionamento', 'Horários da semana', 'CNPJ', 'Razão social', 'Situação do CNPJ', 'Sócios', 'Observação', 'Fontes'];
     const linhas = lista.map((e) => [e.nome, e.categoria, e.endereco, e.telefone?.texto, e.whatsapp.tem ? e.whatsapp.link : '', e.whatsapp.tem ? WHATS_ROTULO[e.whatsapp.nivel] : '', e.instagram.tem ? e.instagram.url : '', e.instagram.seguidores, e.site.tipo === 'proprio' ? e.site.url : '', e.verificacao === 'parcial' && e.site.tipo === 'proprio' ? 'parcial' : 'completa', { on: 'ON', off: 'OFF' }[e.google?.status] ?? 'não verificado', e.nota == null ? '' : fNota.format(e.nota), e.avaliacoes, descreverFuncionamento(e.horarios ?? null, agoraCsv).texto, resumoDaSemana(e.horarios), e.registro?.status === 'ok' ? formatarCnpj(e.registro.cnpj) : e.registro ? 'Empresa sem registro' : '', e.registro?.razaoSocial, e.registro?.situacao, (e.registro?.socios ?? []).map((so) => so.nome).join(' | '), e.observacao, (e.evidencias ?? []).join(' ')]);
-    const texto = `﻿${[cab, ...linhas].map((l) => l.map(celula).join(';')).join('\r\n')}\r\n`; // BOM + ";" = abre certo no Excel em português
-    const url = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
-    const slug = `${estado.consulta.segmento}-${estado.consulta.local}`.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
-    const a = el('a', { href: url, download: `sdr-${slug || 'busca'}-${new Date().toISOString().slice(0, 10)}.csv` });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    baixarCsv(`sdr-${nomeSeguro(`${estado.consulta.segmento}-${estado.consulta.local}`) || 'busca'}-${new Date().toISOString().slice(0, 10)}.csv`, cab, linhas);
   }
 
   return {

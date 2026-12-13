@@ -4,7 +4,7 @@ import { esquemaAbordar, esquemaBuscaSdr, esquemaLeadNovo, esquemaProcurarCnpj, 
 import { MIN, limitar } from './middleware.js';
 
 // Todas estas rotas ficam DENTRO do roteador do admin: só chegam aqui com sessão válida e acesso à área "sdr".
-export function rotasSdr({ sdr, abordagem, crm, limites }) {
+export function rotasSdr({ sdr, abordagem, crm, acoes, limites }) {
   const r = Router();
 
   r.get('/estado', (req, res) => res.json(sdr.estado()));
@@ -12,7 +12,11 @@ export function rotasSdr({ sdr, abordagem, crm, limites }) {
   // POST (e não GET): cada busca custa dinheiro; POST exige JSON + Origin conferida (anti-CSRF).
   r.post('/buscar', limitar(MIN, limites.sdr, 'Muitas buscas seguidas. Aguarde um minuto.'), async (req, res) => {
     const dados = validar(esquemaBuscaSdr, req.body);
-    res.json(await sdr.buscar(dados));
+    const noCrm = await crm.indiceDeContatos(); // quem já é cliente do CRM não aparece na lista (nada de contato repetido)
+    const resposta = await sdr.buscar(dados, { conhecida: (e) => noCrm.tem(e) });
+    // KPI: quem buscou, qual nicho e onde (só depois de a busca ter dado certo; o registro nunca atrasa nem derruba a resposta)
+    acoes.registrar(req.admin, 'busca', { nicho: dados.segmento, regiao: dados.local, detalhes: { rodada: dados.rodada, encontradas: resposta.empresas.length } });
+    res.json(resposta);
   });
 
   // Pesquisa dedicada de CNPJ para as empresas que ficaram sem registro (2º pedido à IA; também custa dinheiro: POST + limite por minuto).
@@ -48,6 +52,8 @@ export function rotasSdr({ sdr, abordagem, crm, limites }) {
         leads.push({ erro: erro.message, codigo: erro.codigo });
       }
     }
+    const salvos = leads.filter((l) => l.leadId);
+    if (salvos.length) acoes.registrar(req.admin, 'lista-ligacoes', { nicho: empresas[0]?.nicho, regiao: empresas[0]?.regiao, detalhes: { total: salvos.length, novas: salvos.filter((l) => !l.jaExistia).length } });
     res.json({ leads });
   });
 

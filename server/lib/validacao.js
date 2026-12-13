@@ -13,6 +13,8 @@ import { ErroHttp } from './erros.js';
 import { IDS_TIPOS_META, LIMITES_META } from '../../shared/metas.js';
 import { LIMITES_RETORNO } from '../../shared/retornos.js';
 import { IDS_RESULTADOS, LIMITES_LIGACAO } from '../../shared/ligacao.js';
+import { IDS_PERIODOS_KPI, LIMITES_KPI } from '../../shared/kpi.js';
+import { IDS_TIPOS_CONHECIMENTO, LIMITES_SDRIA } from '../../shared/sdr-ia.js';
 
 // Remove caracteres de controle e os que invertem o sentido do texto (spoofing). `quebras` mantém \n.
 export const limpar = (s, quebras = false) => {
@@ -281,6 +283,11 @@ const camposContato = {
   razaoSocial: opcional(200),
   socios: z.array(z.strictObject({ nome: texto(1, 120, { vazio: 'Sócio inválido.', curto: 'Sócio inválido.', longo: 'Nome de sócio longo demais.' }), qualificacao: opcional(80) })).max(12).optional(),
   googleStatus: z.enum(['on', 'off', 'desconhecido'], { error: 'Valor inválido.' }).nullable().optional(),
+  // Dados da busca do SDR que alimentam os KPIs (nicho explorado, região e o tamanho da empresa no Google).
+  nicho: opcional(LIMITES_KPI.nicho),
+  regiao: opcional(LIMITES_KPI.regiao),
+  avaliacoes: z.number({ error: 'Avaliações inválido.' }).int().min(0).max(AVALIACOES_MAX).nullable().optional(),
+  nota: z.number({ error: 'Nota inválida.' }).min(0).max(5).nullable().optional(),
 };
 
 export const esquemaLeadNovo = z.strictObject({
@@ -391,7 +398,7 @@ export const esquemaProgressoMeta = z
 
 
 // ───────── atividade da equipe no painel ─────────
-const SECOES_RASTREADAS = [...IDS_SECOES, 'equipe', 'metas', 'atividade'];
+const SECOES_RASTREADAS = [...IDS_SECOES, 'equipe', 'metas', 'kpi', 'sdria', 'atividade'];
 // "entrada" e "saída" não vêm do navegador: o servidor as registra no login e no logout.
 export const esquemaAtividade = z.strictObject({
   eventos: z
@@ -414,6 +421,32 @@ export const esquemaPeriodoAtividade = z
   .refine((p) => p.ate >= p.de, { error: 'A data final não pode ser antes da inicial.', path: ['ate'] })
   .refine((p) => somarDias(p.de, LIMITES_ATIVIDADE.diasPorConsulta - 1) >= p.ate, { error: `Escolha no máximo ${LIMITES_ATIVIDADE.diasPorConsulta} dias.`, path: ['ate'] });
 export const esquemaDiaAtividade = z.strictObject({ email, dia: dataConsulta });
+
+// ───────── SDR IA (só dono e acesso total) ─────────
+export const esquemaSdrIaMensagem = z.strictObject({
+  texto: z.string({ error: 'Escreva a mensagem.' }).transform((s) => limpar(s, true)).pipe(z.string().min(1, { error: 'Escreva a mensagem.' }).max(LIMITES_SDRIA.mensagem, { error: `Mensagem longa demais (até ${LIMITES_SDRIA.mensagem} letras).` })),
+});
+const tipoConhecimento = z.enum(IDS_TIPOS_CONHECIMENTO, { error: 'Tipo inválido.' });
+const tituloConhecimento = texto(3, LIMITES_SDRIA.titulo, { vazio: 'Dê um título.', curto: 'O título precisa ter ao menos 3 letras.', longo: `Título longo demais (até ${LIMITES_SDRIA.titulo} letras).` });
+const textoConhecimento = z.string({ error: 'Escreva o conteúdo.' }).transform((s) => limpar(s, true)).pipe(z.string().min(10, { error: 'Escreva ao menos 10 letras.' }).max(LIMITES_SDRIA.texto, { error: `Texto longo demais (até ${LIMITES_SDRIA.texto} letras).` }));
+export const esquemaConhecimentoNovo = z.strictObject({ tipo: tipoConhecimento.default('nota'), titulo: tituloConhecimento, texto: textoConhecimento });
+export const esquemaConhecimentoEditar = z
+  .strictObject({ tipo: tipoConhecimento.optional(), titulo: tituloConhecimento.optional(), texto: textoConhecimento.optional(), ativo: z.boolean({ error: 'Valor inválido.' }).optional() })
+  .refine((o) => Object.keys(o).length > 0, { error: 'Nada para alterar.' });
+
+// ───────── KPI do SDR (só leitura; só dono e acesso total) ─────────
+export const esquemaKpi = z
+  .strictObject({
+    periodo: z.enum(IDS_PERIODOS_KPI, { error: 'Período inválido.' }).default('30d'),
+    de: dataConsulta.optional(),
+    ate: dataConsulta.optional(),
+    sdr: email.optional(),
+    nicho: z.string({ error: 'Nicho inválido.' }).transform((s) => limpar(s).slice(0, LIMITES_KPI.nicho)).pipe(z.string().min(1, { error: 'Nicho inválido.' })).optional(),
+  })
+  .refine((p) => p.periodo === 'custom' || (!p.de && !p.ate), { error: 'As datas só valem em "Escolher datas".', path: ['periodo'] })
+  .refine((p) => p.periodo !== 'custom' || (p.de && p.ate), { error: 'Escolha a data inicial e a final.', path: ['ate'] })
+  .refine((p) => !p.de || !p.ate || p.ate >= p.de, { error: 'A data final não pode ser antes da inicial.', path: ['ate'] })
+  .refine((p) => !p.de || !p.ate || somarDias(p.de, LIMITES_KPI.diasPorConsulta - 1) >= p.ate, { error: `Escolha no máximo ${LIMITES_KPI.diasPorConsulta} dias.`, path: ['ate'] });
 
 // ───────── ligações pelo painel (Twilio): o número vem da conversa no servidor, nunca do navegador ─────────
 export const esquemaLigar = z.strictObject({ conversa: esquemaChatId });

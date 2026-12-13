@@ -6,6 +6,10 @@ import { AVISO_MONITORAMENTO } from '../../shared/atividade.js';
 import { EQUIPES, FATURAMENTOS, rotuloDe } from '../../shared/opcoes.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { criarAtividade } from './atividade.js';
+import { criarKpi } from './kpi.js';
+import { criarSdrIa } from './sdria.js';
+import { semEmailReal } from '../../shared/crm.js';
+import { GRUPOS_NAV, IDS_AREAS, ROTULO_SECAO, grupoDaSecao } from '../../shared/navegacao.js';
 import { criarCrm } from './crm.js';
 import { $, $$, copiar, el } from './dom.js';
 import { criarEncaixe } from './encaixe.js';
@@ -146,7 +150,7 @@ let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servi
 const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte, CRM e SDR); sobrevive à troca de aba
 const discador = criarDiscador({ ligacao }); // lista de ligações automática (a partir do SDR ou do CRM)
 const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a), ligacao, discador });
-let areas = {}; // crm, suporte, metas, equipe, atividade: criadas a cada login (dependem de quem entrou)
+let areas = {}; // crm, suporte, metas, kpi, sdria, equipe, atividade: criadas a cada login (dependem de quem entrou)
 let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
 let avisoRetornos = null; // aviso fixo "hora de ligar" (retornos do CRM), visível em todas as áreas para quem tem CRM
 const rastro = criarRastro({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')) }); // contador de atividade: só liga para quem não é o dono
@@ -156,8 +160,8 @@ let mesVisto = { ano: Number(hojeChave.slice(0, 4)), mes: Number(hojeChave.slice
 let diaSel = hojeChave;
 
 const expirou = (err) => sessaoExpirou(err);
-const SECOES = { reunioes: 'Reuniões', meet: 'Meet', sdr: 'SDR', crm: 'CRM', suporte: 'Suporte', metas: 'Metas', equipe: 'Equipe', atividade: 'Atividade' };
-const liberada = (id) => !!usuario && (id === 'metas' ? true : id === 'atividade' ? usuario.papel === 'dono' : id === 'equipe' ? podeGerirEquipe(usuario) : podeAcessar(usuario, id)); // Atividade: só o dono
+const SECOES = Object.fromEntries(IDS_AREAS.map((id) => [id, ROTULO_SECAO[id]])); // na ordem do menu (a primeira liberada abre ao entrar)
+const liberada = (id) => !!usuario && (id === 'metas' ? true : id === 'atividade' ? usuario.papel === 'dono' : id === 'equipe' || id === 'kpi' || id === 'sdria' ? podeGerirEquipe(usuario) : podeAcessar(usuario, id)); // Atividade: só o dono
 const primeiraLiberada = () => Object.keys(SECOES).find(liberada) ?? 'reunioes';
 const secaoDoHash = () => {
   const h = location.hash.slice(1);
@@ -174,7 +178,7 @@ function pararAreas() {
 
 function montarAreas() {
   pararAreas();
-  for (const id of ['crm', 'suporte', 'metas', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
+  for (const id of ['crm', 'suporte', 'metas', 'kpi', 'sdria', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
   const base = { usuario, aoSessaoExpirar: expirou };
   faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
   avisoRetornos = criarAvisoRetornos({ ...base, ligacao, raiz: $('[data-aviso-retornos]'), irPara: (...a) => trocarSecao(...a) });
@@ -182,6 +186,8 @@ function montarAreas() {
     crm: criarCrm({ ...base, ligacao, discador, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
     suporte: criarSuporte({ ...base, ligacao, raiz: $('[data-conteudo=suporte]') }),
     metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),
+    kpi: criarKpi({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=kpi]') }),
+    sdria: criarSdrIa({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=sdria]') }),
     equipe: criarEquipe({ ...base, raiz: $('[data-conteudo=equipe]') }),
     atividade: criarAtividade({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=atividade]') }),
   };
@@ -190,7 +196,7 @@ function montarAreas() {
 async function abrirPainel() {
   usuario = await chamar('/admin/sessao');
   $('[data-email-admin]').textContent = usuario.nome && usuario.nome !== usuario.email ? `${usuario.nome} · ${usuario.email}` : usuario.email;
-  $$('[data-secao]').forEach((b) => (b.hidden = !liberada(b.dataset.secao)));
+  atualizarMenu();
   $('[data-so-reunioes]').hidden = !liberada('reunioes');
   montarAreas();
   const medido = usuario.papel !== 'dono'; // quem é medido vê um aviso fixo em todas as áreas
@@ -215,10 +221,13 @@ function trocarSecao(nova, params = {}) {
     if (b.dataset.secao === nova) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
-  $('[data-secao][aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // barra de baixo rolável no celular: mantém a área atual à vista
+  ultimaDoGrupo.set(grupoDaSecao(nova), nova); // tocar no grupo (celular) volta para a última área dele que a pessoa estava usando
+  $(`[data-grupo=${grupoDaSecao(nova)}]`)?.classList.remove('adm-grupo-nav--recolhido'); // abrir uma área sempre abre o grupo dela
+  pintarGrupos();
+  $('[data-secao][aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // sub-abas roláveis no celular: mantém a área atual à vista
   $$('[data-conteudo]').forEach((c) => (c.hidden = c.dataset.conteudo !== nova));
   rastro.navegou(nova);
-  document.body.classList.toggle('secao-larga', nova === 'crm' || nova === 'suporte'); // o quadro do CRM e as conversas pedem mais largura
+  document.body.classList.toggle('secao-larga', nova === 'crm' || nova === 'suporte' || nova === 'kpi' || nova === 'sdria'); // o quadro do CRM e as conversas pedem mais largura
   $('[data-titulo-secao]').textContent = SECOES[nova];
   $('[data-atualizar]').hidden = nova !== 'reunioes';
   history.replaceState(null, '', nova === primeiraLiberada() ? location.pathname + location.search : `#${nova}`);
@@ -401,7 +410,7 @@ function cartao(a) {
   const encaixada = a.origem === 'encaixe'; // incluída pelo painel: sem o questionário do site
   const chips = [a.equipe && `Equipe: ${rotuloDe(EQUIPES, a.equipe)}`, a.faturamento && `Faturamento: ${rotuloDe(FATURAMENTOS, a.faturamento)}`].filter(Boolean);
   const insta = !a.instagram ? null : a.instagram === 'N/A' ? el('span', { className: 'adm-chip', textContent: 'Sem Instagram' }) : el('a', { className: 'adm-chip', href: `https://www.instagram.com/${encodeURIComponent(a.instagram)}/`, target: '_blank', rel: 'noopener noreferrer', textContent: `@${a.instagram}` });
-  const contatos = el('div', { className: 'adm-contatos' }, el('a', { href: `mailto:${a.email}`, textContent: a.email }));
+  const contatos = el('div', { className: 'adm-contatos' }, semEmailReal(a.email) ? el('span', { className: 'adm-pequeno', textContent: 'Sem e-mail (combinado pelo WhatsApp)' }) : el('a', { href: `mailto:${a.email}`, textContent: a.email }));
   if (a.whatsapp) contatos.append(el('a', { href: `https://wa.me/${a.whatsapp.replace(/\D/g, '')}`, target: '_blank', rel: 'noopener noreferrer', textContent: `WhatsApp ${a.whatsapp.replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3')}` }));
 
   const topo = el('div', { className: 'adm-item__topo' }, el('p', { className: 'adm-quando' }, `${dia} · `, el('span', { textContent: fHora.format(new Date(a.inicio)) })));
@@ -462,6 +471,68 @@ $('[data-atualizar]').addEventListener('click', carregarTudo);
 $('[data-encaixe-abrir]').addEventListener('click', () => encaixe.abrir());
 $('[data-encaixe-dia]').addEventListener('click', () => encaixe.abrir(diaSel));
 $$('[data-secao]').forEach((b) => b.addEventListener('click', () => trocarSecao(b.dataset.secao)));
+
+/* ───────── menu em grupos (Agendamento · Clientes · Time) ───────── */
+const CHAVE_GRUPOS = 'caju_nav_recolhidos'; // só a preferência de quais grupos ficam fechados neste navegador (nada de dados)
+const celular = matchMedia('(max-width: 860px)');
+const ultimaDoGrupo = new Map();
+const lerRecolhidos = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem(CHAVE_GRUPOS) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((id) => GRUPOS_NAV.some((g) => g.id === id)) : []);
+  } catch {
+    return new Set(); // armazenamento bloqueado ou texto estragado: tudo aberto
+  }
+};
+const guardarRecolhidos = () => {
+  try {
+    localStorage.setItem(CHAVE_GRUPOS, JSON.stringify(GRUPOS_NAV.filter((g) => $(`[data-grupo=${g.id}]`).classList.contains('adm-grupo-nav--recolhido')).map((g) => g.id)));
+  } catch {
+    /* sem armazenamento: vale só nesta sessão */
+  }
+};
+
+/** Mostra só o que a pessoa pode usar (o servidor recusa o resto de qualquer jeito) e esconde grupos que ficaram vazios. */
+function atualizarMenu() {
+  $$('[data-secao]').forEach((b) => (b.hidden = !liberada(b.dataset.secao)));
+  const recolhidos = lerRecolhidos();
+  let visiveis = 0;
+  for (const g of GRUPOS_NAV) {
+    const caixa = $(`[data-grupo=${g.id}]`);
+    const algum = g.secoes.some(liberada);
+    caixa.hidden = !algum;
+    if (algum) visiveis += 1;
+    caixa.classList.toggle('adm-grupo-nav--recolhido', recolhidos.has(g.id));
+  }
+  $('.adm-lateral').style.setProperty('--n-grupos', String(Math.max(visiveis, 1)));
+  pintarGrupos();
+}
+
+/** O grupo da área aberta fica marcado. `aria-expanded` diz a verdade em cada tamanho de tela (celular: só o grupo ativo mostra as sub-abas). */
+function pintarGrupos() {
+  for (const g of GRUPOS_NAV) {
+    const caixa = $(`[data-grupo=${g.id}]`);
+    const ativo = g.secoes.includes(secao);
+    caixa.toggleAttribute('data-ativo', ativo);
+    $('[data-grupo-botao]', caixa).setAttribute('aria-expanded', String(celular.matches ? ativo : !caixa.classList.contains('adm-grupo-nav--recolhido')));
+  }
+}
+
+$$('[data-grupo-botao]').forEach((b) =>
+  b.addEventListener('click', () => {
+    const grupo = GRUPOS_NAV.find((g) => g.id === b.dataset.grupoBotao);
+    if (celular.matches) {
+      // celular: o grupo é uma aba; abre a última área dele (ou a primeira liberada)
+      const alvo = ultimaDoGrupo.get(grupo.id);
+      trocarSecao(alvo && liberada(alvo) ? alvo : grupo.secoes.find(liberada));
+      return;
+    }
+    $(`[data-grupo=${grupo.id}]`).classList.toggle('adm-grupo-nav--recolhido');
+    guardarRecolhidos();
+    pintarGrupos();
+  }),
+);
+celular.addEventListener('change', pintarGrupos);
 addEventListener('hashchange', () => !$('[data-tela=painel]').hidden && trocarSecao(secaoDoHash()));
 
 /* ───────── Meet: criar sala na hora ou entrar em uma existente ───────── */

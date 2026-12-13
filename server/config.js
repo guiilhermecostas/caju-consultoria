@@ -110,7 +110,17 @@ export function carregarConfig(env = process.env) {
     },
     // Prospecção automática por WhatsApp depois de ligação não atendida (SDR automático). PROSPECCAO_AUTO=0 desliga tudo.
     // A conversa usa o Claude (mesma ANTHROPIC_API_KEY do SDR); sem chave, ou com PROSPECCAO_IA_POR_DIA=0, usa frases prontas.
+    // Retornos do CRM: mensagem automática ao cliente 30 min antes do horário combinado. RETORNO_AVISO_CLIENTE=0 desliga.
+    retornos: { avisoCliente: !['0', 'off', 'false', 'nao'].includes(String(ler('RETORNO_AVISO_CLIENTE') || '1').toLowerCase()) },
+    // SDR IA (o chat da equipe com a IA). A chave é a mesma ANTHROPIC_API_KEY. Modelo mais barato: SDRIA_MODELO=claude-sonnet-5-5.
+    sdrIa: {
+      modelo: ler('SDRIA_MODELO') || 'claude-opus-5-5',
+      esforco: ['low', 'medium', 'high'].includes(ler('SDRIA_ESFORCO')) ? ler('SDRIA_ESFORCO') : 'medium',
+      mensagensPorDia: Math.max(1, Number.parseInt(ler('SDRIA_MENSAGENS_POR_DIA') || '150', 10) || 150),
+    },
     prospeccao: {
+      // O que a IA do SDR tenta marcar: 'reuniao' (videochamada rápida de até 20 min na sala própria, o padrão) ou 'retorno' (uma ligação para quem ligou).
+      alvo: String(ler('PROSPECCAO_ALVO') || 'reuniao').toLowerCase() === 'retorno' ? 'retorno' : 'reuniao',
       ativo: !['0', 'off', 'false', 'nao'].includes(String(ler('PROSPECCAO_AUTO') || '1').toLowerCase()),
       iaModelo: ler('PROSPECCAO_IA_MODELO') || 'claude-opus-5-5',
       iaEsforco: ['low', 'medium', 'high'].includes(ler('PROSPECCAO_IA_ESFORCO')) ? ler('PROSPECCAO_IA_ESFORCO') : 'low',

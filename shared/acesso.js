@@ -5,7 +5,7 @@
 export const SECOES = Object.freeze([
   { id: 'reunioes', rotulo: 'Reuniões', ajuda: 'Ver a agenda e cancelar reuniões' },
   { id: 'meet', rotulo: 'Meet', ajuda: 'Criar e entrar em salas de vídeo como anfitrião' },
-  { id: 'sdr', rotulo: 'SDR', ajuda: 'Buscar empresas e abordar pelo WhatsApp' },
+  { id: 'sdr', rotulo: 'Novos clientes', ajuda: 'Buscar empresas e abordar pelo WhatsApp' },
   { id: 'crm', rotulo: 'CRM', ajuda: 'Quadro de leads por etapa' },
   { id: 'suporte', rotulo: 'Suporte', ajuda: 'Atender clientes no WhatsApp conectado' },
 ]);

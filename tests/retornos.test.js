@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { atalhosRetorno, partesSP, rotuloQuando, situacaoRetorno } from '../shared/retornos.js';
+import { atalhosRetorno, partesSP, rotuloQuando, situacaoRetorno, tentativaDoRetorno } from '../shared/retornos.js';
 import { criarRepoMemoria } from '../server/repo/memoria.js';
 import { criarRepoPostgres } from '../server/repo/postgres.js';
 import { ADMIN, cliente, entrarComo, subir } from './ajuda.js';
@@ -20,13 +20,39 @@ describe('regras de tempo compartilhadas (relógio de São Paulo)', () => {
     assert.deepEqual(partesSP('2026-12-10T18:30:00Z'), { data: '2026-12-10', hora: '15:30' });
     assert.deepEqual(partesSP('2026-12-11T02:30:00Z'), { data: '2026-12-10', hora: '23:30' }, 'depois das 21h UTC ainda é o mesmo dia em SP');
   });
-  test('situação: feito, atrasado, hoje e próximo', () => {
-    assert.equal(situacaoRetorno('2026-12-10T18:30:00Z', agora), 'hoje');
+  test('situação: feito, atrasado, hoje (roxo), em breve (amarelo, até 1 hora) e próximo', () => {
+    assert.equal(situacaoRetorno('2026-12-10T18:30:00Z', agora), 'hoje', '3h30 pela frente: roxo');
+    assert.equal(situacaoRetorno('2026-12-10T16:01:00Z', agora), 'hoje', '1h01 pela frente ainda é roxo');
+    assert.equal(situacaoRetorno('2026-12-10T16:00:00Z', agora), 'em-breve', 'exatamente 1 hora: já é amarelo');
+    assert.equal(situacaoRetorno('2026-12-10T15:20:00Z', agora), 'em-breve');
     assert.equal(situacaoRetorno('2026-12-10T14:59:00Z', agora), 'atrasado');
     assert.equal(situacaoRetorno('2026-12-10T15:00:00Z', agora), 'atrasado', 'na hora marcada já conta como atrasado');
     assert.equal(situacaoRetorno('2026-12-11T12:00:00Z', agora), 'proximo');
     assert.equal(situacaoRetorno('2026-12-09T12:00:00Z', agora, '2026-12-09T13:00:00Z'), 'feito');
     assert.equal(situacaoRetorno('2026-12-11T02:30:00Z', agora), 'hoje', '23:30 de SP ainda é hoje');
+  });
+  test('depois do horário: ninguém mexeu há mais de 30 min = perdido; ligaram sem resposta = cliente sumiu; falaram com ele = atrasado até concluir', () => {
+    const quando = '2026-12-10T14:00:00Z'; // 11:00 em SP; agora são 12:00 (1 hora depois)
+    assert.equal(situacaoRetorno(quando, agora), 'perdido');
+    assert.equal(situacaoRetorno('2026-12-10T14:31:00Z', agora), 'atrasado', 'passou há 29 min: ainda dentro da tolerância');
+    assert.equal(situacaoRetorno('2026-12-10T14:30:00Z', agora), 'atrasado', '30 min exatos ainda é tolerância');
+    assert.equal(situacaoRetorno('2026-12-10T14:29:00Z', agora), 'perdido');
+    assert.equal(situacaoRetorno(quando, agora, null, 'sem-resposta'), 'sumiu', 'tentaram e o cliente não atendeu');
+    assert.equal(situacaoRetorno('2026-12-10T14:59:00Z', agora, null, 'sem-resposta'), 'sumiu', 'vale mesmo logo depois do horário');
+    assert.equal(situacaoRetorno(quando, agora, null, 'atendida'), 'atrasado', 'já falaram com ele: só falta concluir');
+    assert.equal(situacaoRetorno(quando, agora, '2026-12-10T14:10:00Z', 'sem-resposta'), 'feito', 'concluído vence tudo');
+    assert.equal(situacaoRetorno('2026-12-10T18:30:00Z', agora, null, 'sem-resposta'), 'hoje', 'tentativa antes da hora não muda o que ainda está por vir');
+  });
+  test('tentativaDoRetorno: só valem ligações a partir de 30 min antes do horário; atendida vence sem resposta', () => {
+    const quando = '2026-12-10T14:00:00Z';
+    const lig = (status, criado_em) => ({ status, criado_em });
+    assert.equal(tentativaDoRetorno(quando, []), null);
+    assert.equal(tentativaDoRetorno(quando, [lig('nao-atendida', '2026-12-10T13:20:00Z')]), null, 'ligação de antes da janela é de outro assunto');
+    assert.equal(tentativaDoRetorno(quando, [lig('nao-atendida', '2026-12-10T13:31:00Z')]), 'sem-resposta', 'ligou 29 min antes e não atendeu');
+    assert.equal(tentativaDoRetorno(quando, [lig('ocupado', '2026-12-10T14:05:00Z')]), 'sem-resposta');
+    assert.equal(tentativaDoRetorno(quando, [lig('cancelada', '2026-12-10T14:05:00Z')]), 'sem-resposta');
+    assert.equal(tentativaDoRetorno(quando, [lig('nao-atendida', '2026-12-10T14:05:00Z'), lig('atendida', '2026-12-10T14:10:00Z')]), 'atendida');
+    assert.equal(tentativaDoRetorno(quando, [lig('falhou', '2026-12-10T14:05:00Z'), lig('preparada', '2026-12-10T14:06:00Z')]), null, 'falha técnica não é contato');
   });
   test('rótulo: hoje, amanhã, ontem e data com dia da semana', () => {
     assert.equal(rotuloQuando('2026-12-10T18:30:00Z', agora), 'hoje às 15:30');
@@ -156,7 +182,7 @@ describe('retornos: API', () => {
     assert.deepEqual(meus.map((x) => x.nota), ['hoje cedo', 'amanhã']);
     assert.equal(meus[0].cliente.nome, b.nome);
     assert.equal(meus[0].cliente.whatsapp, b.whatsapp);
-    assert.deepEqual(meus.map((x) => x.situacao), ['hoje', 'proximo']);
+    assert.deepEqual(meus.map((x) => x.situacao), ['em-breve', 'proximo'], '13:00 com o relógio em 12:00: falta 1 hora → amarelo');
     const horarios = r.retornos.map((x) => x.quando);
     assert.deepEqual(horarios, [...horarios].sort(), 'ordem por horário');
     assert.equal((await dono.get('/api/admin/crm/retornos?situacao=talvez')).status, 422);
@@ -259,7 +285,7 @@ describe('retornos: o tempo passa (atrasado), vira o dia e a pessoa certa é avi
   test('depois do horário o retorno fica "atrasado" e entra no resumo; ao concluir, sai', async () => {
     const l = (await dono.post('/api/admin/crm/leads', novoLead())).json.lead;
     const r = (await marcar(dono, l.id, { hora: '13:00' })).json.retorno;
-    assert.equal(r.situacao, 'hoje');
+    assert.equal(r.situacao, 'em-breve');
     s.avancar(61 * 60_000); // 13:01 em SP
     const lista = (await dono.get('/api/admin/crm/retornos')).json.retornos;
     assert.equal(lista.find((x) => x.id === r.id).situacao, 'atrasado');
@@ -270,14 +296,14 @@ describe('retornos: o tempo passa (atrasado), vira o dia e a pessoa certa é avi
     assert.equal((await dono.get('/api/admin/crm/painel')).json.retornos.meusAtrasados, 0);
   });
 
-  test('na virada do dia (meia-noite em SP) o que era "hoje" passa a "atrasado" e "amanhã" vira "hoje"', async () => {
+  test('na virada do dia (meia-noite em SP) o que era "hoje" e ninguém tocou passa a "perdido" e "amanhã" vira "hoje"', async () => {
     const l = (await dono.post('/api/admin/crm/leads', novoLead({ nome: 'Virada', whatsapp: '5511977776666' }))).json.lead;
     const hoje = (await marcar(dono, l.id, { hora: '22:00' })).json.retorno;
     const amanha = (await marcar(dono, l.id, { data: '2026-12-11', hora: '09:00' })).json.retorno;
     s.avancar(12 * 3_600_000); // já passou das 01:00 de 11/12 em SP (a sessão de 12 h venceu: entra de novo)
     dono = await entrarComo(s);
     const por = Object.fromEntries((await dono.get('/api/admin/crm/retornos')).json.retornos.map((x) => [x.id, x.situacao]));
-    assert.equal(por[hoje.id], 'atrasado');
+    assert.equal(por[hoje.id], 'perdido');
     assert.equal(por[amanha.id], 'hoje');
   });
 });

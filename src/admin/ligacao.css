@@ -35,7 +35,7 @@ body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--top
 }
 
 @media (max-width: 860px) {
-  .adm-lig { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; bottom: calc(86px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 270px - env(safe-area-inset-bottom)); min-height: 0; } /* deixa a faixa dos avisos (topo) livre; o que passar disso rola dentro do painel */
+  .adm-lig { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); width: auto; bottom: calc(var(--barra-h, 86px) + env(safe-area-inset-bottom)); max-height: calc(100dvh - 270px - env(safe-area-inset-bottom)); min-height: 0; } /* deixa a faixa dos avisos (topo) livre; o que passar disso rola dentro do painel */
 }
 
 /* Microfone e som: escolha dos aparelhos durante a ligação (fica recolhida depois da primeira vez). */

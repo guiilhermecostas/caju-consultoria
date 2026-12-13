@@ -7,10 +7,12 @@ import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
 
 const iso = (d) => new Date(d).toISOString();
 // Colunas que o servidor pode gravar num retorno (lista fechada, igual à do repositório em memória).
-const COLUNAS_RETORNO = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por', 'avisado_em'];
-const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? iso(r.feito_em) : null, avisado_em: r.avisado_em ? iso(r.avisado_em) : null, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) });
+const COLUNAS_RETORNO = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por', 'avisado_em', 'cliente_avisado_em'];
+const retorno = (r) => ({ ...r, quando: iso(r.quando), feito_em: r.feito_em ? iso(r.feito_em) : null, avisado_em: r.avisado_em ? iso(r.avisado_em) : null, cliente_avisado_em: r.cliente_avisado_em ? iso(r.cliente_avisado_em) : null, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) });
 // Colunas que o servidor pode gravar numa ligação (lista fechada).
 const COLUNAS_LIGACAO = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
+const itemSdrIa = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: r.atualizado_em ? iso(r.atualizado_em) : undefined } : null);
+const acaoSdr = (r) => (r ? { ...r, criado_em: iso(r.criado_em) } : null);
 const ligacao = (r) => (r ? { ...r, duracao_s: Number(r.duracao_s), criado_em: iso(r.criado_em), iniciada_em: r.iniciada_em ? iso(r.iniciada_em) : null, encerrada_em: r.encerrada_em ? iso(r.encerrada_em) : null } : null);
 // Colunas que o servidor pode gravar numa prospecção (lista fechada: nome de coluna nunca vem do cliente).
 const COLUNAS_PROSPECCAO = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'remarcacoes', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em', 'retorno_id'];
@@ -29,11 +31,11 @@ const SELECT_PARCELA = `id, venda_id, numero, valor_centavos, vencimento::text a
 const SELECT_META = `id, titulo, descricao, responsavel_email, responsavel_nome, tipo, alvo, nicho, regiao, inicio::text as inicio, prazo::text as prazo, progresso_manual, cancelada_em, criado_por, criado_em, atualizado_em`;
 const COLUNAS_META = ['titulo', 'descricao', 'responsavel_email', 'responsavel_nome', 'tipo', 'alvo', 'nicho', 'regiao', 'inicio', 'prazo', 'progresso_manual', 'cancelada_em']; // lista fixa: nome de coluna nunca vem do cliente
 const meta = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), cancelada_em: r.cancelada_em ? iso(r.cancelada_em) : null } : null);
-const lead = (r) => (r ? { ...r, ordem: Number(r.ordem), criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), abordado_em: tempo(r.abordado_em) } : null);
+const lead = (r) => (r ? { ...r, nota: r.nota == null ? null : Number(r.nota), ordem: Number(r.ordem), criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), abordado_em: tempo(r.abordado_em) } : null);
 
 // Colunas que o servidor pode gravar (lista fechada: o texto do SQL nunca contém nome de coluna vindo do cliente).
 const COLUNAS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
-const COLUNAS_LEAD = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
+const COLUNAS_LEAD = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'nicho', 'regiao', 'avaliacoes', 'nota', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
 const JSONB = new Set(['socios', 'historico']);
 const valorLead = (coluna, v) => (JSONB.has(coluna) ? JSON.stringify(v ?? []) : v ?? null);
 const LIMITE_LEADS = 5000;
@@ -586,13 +588,13 @@ export function criarRepoPostgres(db) {
       return r ? retorno(r) : null;
     },
 
-    async listarRetornos({ feito = false, leadId = null, limite = 500, responsavel = null, ate = null, desde = null, semAviso = false } = {}) {
+    async listarRetornos({ feito = false, leadId = null, limite = 500, responsavel = null, ate = null, desde = null, semAviso = false, semAvisoCliente = false } = {}) {
       const ordem = feito ? 'feito_em desc' : 'quando asc';
       const ouNulo = (d) => (d ? iso(d) : null);
       const r = await q(
         'listarRetornos',
-        `select * from public.caju_crm_retornos where (feito_em is not null) = $1 and ($2::uuid is null or lead_id = $2) and ($4::text is null or responsavel_email = $4) and ($5::timestamptz is null or quando <= $5) and ($6::timestamptz is null or quando >= $6) and (not $7 or avisado_em is null) order by ${ordem} limit $3`,
-        [feito, leadId, Math.min(limite, 2000), responsavel, ouNulo(ate), ouNulo(desde), semAviso],
+        `select * from public.caju_crm_retornos where (feito_em is not null) = $1 and ($2::uuid is null or lead_id = $2) and ($4::text is null or responsavel_email = $4) and ($5::timestamptz is null or quando <= $5) and ($6::timestamptz is null or quando >= $6) and (not $7 or avisado_em is null) and (not $8 or cliente_avisado_em is null) order by ${ordem} limit $3`,
+        [feito, leadId, Math.min(limite, 2000), responsavel, ouNulo(ate), ouNulo(desde), semAviso, semAvisoCliente],
       );
       return r.rows.map(retorno);
     },
@@ -605,13 +607,19 @@ export function criarRepoPostgres(db) {
       const chaves = COLUNAS_RETORNO.filter((c) => c in campos);
       if (!chaves.length) return this.obterRetorno(id);
       const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
-      const r = await q('atualizarRetorno', `update public.caju_crm_retornos set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => (c === 'quando' || c === 'feito_em' || c === 'avisado_em') && campos[c] ? new Date(campos[c]).toISOString() : campos[c])]);
+      const r = await q('atualizarRetorno', `update public.caju_crm_retornos set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => (c === 'quando' || c === 'feito_em' || c === 'avisado_em' || c === 'cliente_avisado_em') && campos[c] ? new Date(campos[c]).toISOString() : campos[c])]);
       return r.rows[0] ? retorno(r.rows[0]) : null;
     },
 
     /** Marca "avisado" UMA vez só (atômico no banco): devolve o retorno se esta chamada reservou o aviso; null se já foi avisado, concluído ou sumiu. */
     async reservarAvisoRetorno(id, em) {
       const r = (await q('reservarAvisoRetorno', 'update public.caju_crm_retornos set avisado_em = $2 where id = $1 and avisado_em is null and feito_em is null returning *', [id, new Date(em).toISOString()])).rows[0];
+      return r ? retorno(r) : null;
+    },
+
+    /** Marca "cliente avisado" UMA vez só (atômico): devolve o retorno se esta chamada reservou; null se já avisado, concluído ou apagado. */
+    async reservarAvisoClienteRetorno(id, em) {
+      const r = (await q('reservarAvisoClienteRetorno', 'update public.caju_crm_retornos set cliente_avisado_em = $2 where id = $1 and cliente_avisado_em is null and feito_em is null returning *', [id, new Date(em).toISOString()])).rows[0];
       return r ? retorno(r) : null;
     },
 
@@ -650,6 +658,98 @@ export function criarRepoPostgres(db) {
 
     async contarLigacoesDesde(desdeIso) {
       return (await q('contarLigacoesDesde', 'select count(*)::int as n from public.caju_ligacoes where criado_em >= $1', [new Date(desdeIso).toISOString()])).rows[0].n;
+    },
+
+    /** Ligações a clientes do CRM desde um instante (só o que decide o desfecho de um retorno: cliente, estado e hora). */
+    async ligacoesDosClientes({ leadIds, desde }) {
+      if (!leadIds.length) return [];
+      const r = await q('ligacoesDosClientes', `select lead_id, status, criado_em from public.caju_ligacoes where lead_id = any($1::uuid[]) and criado_em >= $2 and status in ('atendida', 'nao-atendida', 'ocupado', 'cancelada')`, [leadIds, new Date(desde).toISOString()]);
+      return r.rows.map((l) => ({ ...l, criado_em: iso(l.criado_em) }));
+    },
+
+    // ───────── SDR IA: conversa e conhecimento ─────────
+    /** Guarda uma mensagem do chat (só inclusão: o usuário do app não tem update nem delete nesta tabela). */
+    async registrarMensagemSdrIa({ autorEmail, autorNome = '', papel, texto, em = null }) {
+      const r = await q('registrarMensagemSdrIa', 'insert into public.caju_sdria_mensagens (autor_email, autor_nome, papel, texto, criado_em) values ($1, $2, $3, $4, coalesce($5::timestamptz, now())) returning *', [autorEmail, autorNome, papel, texto, em ? new Date(em).toISOString() : null]);
+      return itemSdrIa(r.rows[0]);
+    },
+
+    async listarMensagensSdrIa({ limite = 200 } = {}) {
+      const r = await q('listarMensagensSdrIa', 'select * from public.caju_sdria_mensagens order by criado_em desc, id desc limit $1', [Math.min(limite, 1000)]);
+      return r.rows.map(itemSdrIa).reverse();
+    },
+
+    async contarMensagensSdrIaDesde(desdeIso) {
+      return (await q('contarMensagensSdrIaDesde', `select count(*)::int as n from public.caju_sdria_mensagens where papel = 'equipe' and criado_em >= $1`, [new Date(desdeIso).toISOString()])).rows[0].n;
+    },
+
+    async listarConhecimento({ apenasAtivos = false, limite = 400 } = {}) {
+      const r = await q('listarConhecimento', 'select * from public.caju_sdria_conhecimento where (not $1 or ativo) order by atualizado_em desc limit $2', [apenasAtivos, Math.min(limite, 1000)]);
+      return r.rows.map(itemSdrIa);
+    },
+
+    async obterConhecimento(id) {
+      return itemSdrIa((await q('obterConhecimento', 'select * from public.caju_sdria_conhecimento where id = $1', [id])).rows[0]);
+    },
+
+    async contarConhecimento() {
+      return (await q('contarConhecimento', 'select count(*)::int as n from public.caju_sdria_conhecimento')).rows[0].n;
+    },
+
+    async criarConhecimento({ tipo, titulo, texto, fonteUrl = null, origem = 'equipe', ativo = true, criadoPor }) {
+      const r = await q('criarConhecimento', 'insert into public.caju_sdria_conhecimento (tipo, titulo, texto, fonte_url, origem, ativo, criado_por) values ($1, $2, $3, $4, $5, $6, $7) returning *', [tipo, titulo, texto, fonteUrl, origem, ativo, criadoPor]);
+      return itemSdrIa(r.rows[0]);
+    },
+
+    async atualizarConhecimento(id, campos) {
+      const chaves = ['tipo', 'titulo', 'texto', 'ativo'].filter((c) => c in campos); // lista fixa: nome de coluna nunca vem do cliente
+      if (!chaves.length) return this.obterConhecimento(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const r = await q('atualizarConhecimento', `update public.caju_sdria_conhecimento set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => campos[c])]);
+      return itemSdrIa(r.rows[0]);
+    },
+
+    async removerConhecimento(id) {
+      return (await q('removerConhecimento', 'delete from public.caju_sdria_conhecimento where id = $1', [id])).rowCount > 0;
+    },
+
+    // ───────── KPI: ações da equipe e leitura dos números ─────────
+    /** Guarda uma ação (só inclusão: o usuário do app não tem update nem delete nesta tabela). */
+    async registrarAcaoSdr({ membroEmail, membroNome = '', tipo, leadId = null, nicho = null, regiao = null, detalhes = {}, em = null }) {
+      const r = await q(
+        'registrarAcaoSdr',
+        `insert into public.caju_sdr_acoes (membro_email, membro_nome, tipo, lead_id, nicho, regiao, detalhes, criado_em) values ($1, $2, $3, $4, $5, $6, $7::jsonb, coalesce($8::timestamptz, now())) returning *`,
+        [membroEmail, membroNome, tipo, leadId, nicho, regiao, JSON.stringify(detalhes ?? {}), em ? new Date(em).toISOString() : null],
+      );
+      return acaoSdr(r.rows[0]);
+    },
+
+    /** Ações até `ate` (exclusivo), das mais antigas para as mais novas; no teto devolve as mais NOVAS e `cortado: true`. */
+    async listarAcoesSdr({ ate = null, limite = 100_000 } = {}) {
+      const r = await q('listarAcoesSdr', 'select * from public.caju_sdr_acoes where ($1::timestamptz is null or criado_em < $1) order by criado_em desc limit $2', [ate ? new Date(ate).toISOString() : null, limite + 1]);
+      const cortado = r.rows.length > limite;
+      return { linhas: r.rows.slice(0, limite).map(acaoSdr).reverse(), cortado };
+    },
+
+    /** Só o que identifica o contato (para saber se uma empresa da busca já está no CRM). */
+    async listarContatosLeads() {
+      return (await q('listarContatosLeads', 'select chave, whatsapp, telefone, instagram from public.caju_crm_leads limit $1', [LIMITE_LEADS * 4])).rows;
+    },
+
+    /** Só as colunas que os KPIs usam (nada de histórico, notas nem sócios). */
+    async kpiLeads() {
+      const r = await q('kpiLeads', 'select id, nome, nicho, categoria, regiao, seguidores, instagram, avaliacoes, nota, site, whatsapp, google_status, etapa, sdr_email, origem, criado_em, abordado_em from public.caju_crm_leads limit $1', [LIMITE_LEADS * 4]);
+      return r.rows.map((l) => ({ ...l, nota: l.nota == null ? null : Number(l.nota), criado_em: iso(l.criado_em), abordado_em: tempo(l.abordado_em) }));
+    },
+
+    async kpiLigacoes({ ate = null, limite = 100_000 } = {}) {
+      const r = await q('kpiLigacoes', 'select id, lead_id, membro_email, membro_nome, status, duracao_s, resultado, criado_em from public.caju_ligacoes where ($1::timestamptz is null or criado_em < $1) order by criado_em desc limit $2', [ate ? new Date(ate).toISOString() : null, limite]);
+      return r.rows.map((l) => ({ ...l, duracao_s: Number(l.duracao_s), criado_em: iso(l.criado_em) })).reverse();
+    },
+
+    async kpiVendas({ ate = null } = {}) {
+      const r = await q('kpiVendas', 'select lead_id, valor_centavos, criado_em from public.caju_crm_vendas where ($1::timestamptz is null or criado_em < $1) limit 50000', [ate ? new Date(ate).toISOString() : null]);
+      return r.rows.map((v) => ({ lead_id: v.lead_id, valor_centavos: Number(v.valor_centavos), criado_em: iso(v.criado_em) }));
     },
 
     // ───────── prospecção automática (SDR por WhatsApp) ─────────

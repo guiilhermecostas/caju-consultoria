@@ -143,7 +143,7 @@ export function criarEquipe({ raiz, usuario, aoSessaoExpirar }) {
       el('fieldset', { className: 'adm-filtros' }, el('legend', { textContent: 'Tipo de acesso' }), papeis),
       areas,
       ...extras,
-      el('p', { className: 'adm-form-nota', textContent: `Transparência: ${AVISO_MONITORAMENTO} Só o administrador principal vê o relatório.` }),
+      el('p', { className: 'adm-form-nota', textContent: `Transparência: ${AVISO_MONITORAMENTO} O relatório de atividade só o administrador principal vê; os indicadores de desempenho (aba KPI), quem tem acesso total.` }),
       erro,
       el('div', { className: 'adm-dialogo__acoes' }, fechar, salvar),
     );

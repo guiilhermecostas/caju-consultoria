@@ -143,44 +143,47 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
 .adm-nav[aria-current='page'] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .adm-nav[aria-current='page'] svg { stroke: var(--amarelo); }
 
+/* ── menu em grupos (Agendamento · Clientes · Time): no computador, grupos que abrem e fecham na barra lateral ── */
+.adm-grupo-nav { display: grid; gap: 2px; align-content: start; }
+.adm-grupo-nav + .adm-grupo-nav { margin-top: 12px; }
+.adm-grupo-nav__cab { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: 800 12.5px var(--sans); letter-spacing: 0.07em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.adm-grupo-nav__cab:hover { background: rgba(11, 26, 51, 0.06); color: var(--ink); }
+.adm-grupo-nav__icone { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.adm-grupo-nav__seta { width: 18px; height: 18px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
+.adm-grupo-nav--recolhido .adm-grupo-nav__seta { transform: rotate(-90deg); }
+.adm-grupo-nav[data-ativo] .adm-grupo-nav__cab { color: var(--ink); }
+.adm-grupo-nav__itens { display: grid; gap: 2px; }
+.adm-grupo-nav__itens .adm-nav { margin-left: 8px; width: calc(100% - 8px); }
+@media (min-width: 861px) { .adm-grupo-nav--recolhido .adm-grupo-nav__itens { display: none; } }
+@media (prefers-reduced-motion: reduce) { .adm-grupo-nav__seta { transition: none; } }
+
+/* celular: barra fixa de 2 linhas. Em cima, as sub-abas do grupo aberto; embaixo, os grupos (abas principais). */
 @media (max-width: 860px) {
+  :root { --barra-h: 132px; } /* altura da barra: o que fica fixo na tela (avisos, ligação) sobe por cima dela */
   .adm-painel { display: block; }
-  .adm-lateral { position: fixed; inset: auto 0 0 0; top: auto; z-index: 20; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -10px 30px -20px rgba(11, 26, 51, 0.5); }
-  .adm-nav { flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 4px 6px; font-size: 12.5px; }
-  .adm-nav span { line-height: 1.1; }
-  body.no-painel .adm-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-}
-
-/* ── componentes que outras telas também usam (passos, grupos de filtro, caixas de marcar, pílulas) ── */
-.adm-passos { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
-.adm-passos code { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 13.5px; overflow-wrap: anywhere; }
-.adm-filtros { margin: 0; padding: 0; border: 0; min-width: 0; }
-.adm-filtros legend { padding: 0; font-weight: 700; font-size: 14px; margin-bottom: 10px; }
-.adm-filtros legend small { font-weight: 400; color: var(--muted); margin-left: 6px; }
-.adm-check { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; font-weight: 600; font-size: 14.5px; cursor: pointer; }
-.adm-check input { width: 22px; height: 22px; flex: none; margin: 1px 0 0; accent-color: var(--brand); }
-.adm-check small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
-.adm-pilulas { display: flex; flex-wrap: wrap; gap: 8px; }
-.adm-pilula { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; font-weight: 600; font-size: 14px; }
-.adm-pilula:hover:not(:disabled) { background: rgba(11, 26, 51, 0.06); }
-.adm-pilula[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
-.adm-pilula:disabled { opacity: 0.45; cursor: default; }
-.adm-check--off { opacity: 0.5; }
-
-/* ── áreas largas (CRM e Suporte) e barra inferior com até 6 itens ── */
-body.no-painel.secao-larga .adm-main { width: min(100%, 1680px); }
-@media (max-width: 860px) {
-  /* até 8 itens: a barra rola de lado (cada item tem ao menos 66 px, o rótulo nunca é cortado) */
-  .adm-lateral { gap: 2px; grid-auto-columns: minmax(66px, 1fr); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; }
-  .adm-lateral::-webkit-scrollbar { display: none; }
-  .adm-nav { padding: 4px 2px; min-width: 0; scroll-snap-align: center; }
-  .adm-nav span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .adm-lateral { position: fixed; inset: auto 0 0 0; top: auto; z-index: 20; display: grid; grid-template-columns: repeat(var(--n-grupos, 3), minmax(0, 1fr)); gap: 6px; padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -10px 30px -20px rgba(11, 26, 51, 0.5); }
+  .adm-grupo-nav { display: contents; }
+  .adm-grupo-nav + .adm-grupo-nav { margin-top: 0; }
+  .adm-grupo-nav__cab { order: 2; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; padding: 4px 6px; border-radius: 14px; font: 700 12.5px / 1.1 var(--sans); letter-spacing: 0; text-transform: none; text-align: center; }
+  .adm-grupo-nav__icone { display: block; }
+  .adm-grupo-nav__seta { display: none; }
+  .adm-grupo-nav[data-ativo] .adm-grupo-nav__cab { background: var(--ink); color: #fff; }
+  .adm-grupo-nav[data-ativo] .adm-grupo-nav__cab .adm-grupo-nav__icone { stroke: var(--amarelo); }
+  .adm-grupo-nav__itens { order: 1; grid-column: 1 / -1; display: none; }
+  .adm-grupo-nav[data-ativo] .adm-grupo-nav__itens { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 2px; }
+  .adm-grupo-nav__itens::-webkit-scrollbar { display: none; }
+  .adm-grupo-nav__itens .adm-nav { flex: 1 0 auto; justify-content: center; width: auto; margin: 0; min-height: 44px; padding: 0 16px; border: 1.5px solid var(--line); border-radius: 999px; font-size: 14px; white-space: nowrap; }
+  .adm-grupo-nav__itens .adm-nav svg { display: none; }
+  .adm-grupo-nav__itens .adm-nav[aria-current='page'] { border-color: var(--ink); }
+  body.no-painel .adm-main { padding-bottom: calc(var(--barra-h) + 12px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 420px) {
-  .adm-nav { font-size: 11px; letter-spacing: -0.01em; }
-  .adm-nav svg { width: 20px; height: 20px; }
+  .adm-grupo-nav__cab { font-size: 11.5px; }
+  .adm-grupo-nav__itens .adm-nav { padding: 0 12px; font-size: 13.5px; }
 }
 
+/* ── áreas largas (CRM, Suporte e KPI) ── */
+body.no-painel.secao-larga .adm-main { width: min(100%, 1680px); }
 /* ── barra lateral fixa no canto esquerdo (telas largas); no celular ela é a barra fixa de baixo ── */
 @media (min-width: 861px) {
   body.no-painel .adm-lateral { position: fixed; left: 0; top: var(--topo-h, 73px); bottom: 0; width: 220px; align-content: start; padding: 18px 12px calc(18px + env(safe-area-inset-bottom)); background: #fff; border-right: 1px solid var(--line); overflow-y: auto; z-index: 4; }

@@ -48,7 +48,7 @@
 .adm-sup__texto-envio { min-height: 48px; max-height: 140px; }
 
 @media (max-width: 860px) {
-  .adm-sup__painel { grid-template-columns: 1fr; height: calc(100dvh - 250px); min-height: 380px; }
+  .adm-sup__painel { grid-template-columns: 1fr; height: calc(100dvh - 164px - var(--barra-h, 86px)); min-height: 380px; }
   .adm-sup__painel[data-aberta='sim'] .adm-sup__lista { display: none; }
   .adm-sup__painel:not([data-aberta='sim']) .adm-sup__conversa { display: none; }
   .adm-sup__lista { border-right: 0; }

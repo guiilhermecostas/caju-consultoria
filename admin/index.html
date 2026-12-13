@@ -55,14 +55,31 @@
     <!-- 3 · painel -->
     <section class="adm-painel" data-tela="painel" hidden aria-labelledby="t-painel">
       <nav class="adm-lateral" aria-label="Seções do painel">
-        <button type="button" class="adm-nav" data-secao="reunioes" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Reuniões</span></button>
-        <button type="button" class="adm-nav" data-secao="meet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3z"/></svg><span>Meet</span></button>
-        <button type="button" class="adm-nav" data-secao="sdr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5V6M12 18v2.5M3.5 12H6M18 12h2.5"/></svg><span>SDR</span></button>
-        <button type="button" class="adm-nav" data-secao="crm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1.8"/><rect x="10" y="4.5" width="5" height="10" rx="1.8"/><rect x="16.5" y="4.5" width="4" height="6.5" rx="1.6"/></svg><span>CRM</span></button>
-        <button type="button" class="adm-nav" data-secao="suporte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10.5H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/></svg><span>Suporte</span></button>
-        <button type="button" class="adm-nav" data-secao="metas"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.8"/></svg><span>Metas</span></button>
-        <button type="button" class="adm-nav" data-secao="equipe" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Equipe</span></button>
-        <button type="button" class="adm-nav" data-secao="atividade" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></svg><span>Atividade</span></button>
+        <div class="adm-grupo-nav" data-grupo="agendamento">
+          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="agendamento" aria-expanded="true" aria-controls="grupo-agendamento"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Agendamento</span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="adm-grupo-nav__itens" id="grupo-agendamento" role="group" aria-label="Agendamento">
+            <button type="button" class="adm-nav" data-secao="reunioes" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg><span>Reuniões</span></button>
+            <button type="button" class="adm-nav" data-secao="meet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3z"/></svg><span>Meet</span></button>
+          </div>
+        </div>
+        <div class="adm-grupo-nav" data-grupo="clientes">
+          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="clientes" aria-expanded="true" aria-controls="grupo-clientes"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5c.5-3.4 3-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16.5 9.5l2 2 3.5-4"/></svg><span>Clientes</span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="adm-grupo-nav__itens" id="grupo-clientes" role="group" aria-label="Clientes">
+            <button type="button" class="adm-nav" data-secao="sdr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5V6M12 18v2.5M3.5 12H6M18 12h2.5"/></svg><span>Novos clientes</span></button>
+            <button type="button" class="adm-nav" data-secao="crm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1.8"/><rect x="10" y="4.5" width="5" height="10" rx="1.8"/><rect x="16.5" y="4.5" width="4" height="6.5" rx="1.6"/></svg><span>CRM</span></button>
+            <button type="button" class="adm-nav" data-secao="suporte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10.5H10l-5 4v-4H4z"/><path d="M8 10h8M8 13h5"/></svg><span>Suporte</span></button>
+            <button type="button" class="adm-nav" data-secao="sdria" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.3 4.3 1.7-4.3 1.7L12 15.5l-1.7-4.3L6 9.5l4.3-1.7z"/><path d="M18 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span>SDR IA</span></button>
+          </div>
+        </div>
+        <div class="adm-grupo-nav" data-grupo="time">
+          <button type="button" class="adm-grupo-nav__cab" data-grupo-botao="time" aria-expanded="true" aria-controls="grupo-time"><svg class="adm-grupo-nav__icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Time</span><svg class="adm-grupo-nav__seta" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="adm-grupo-nav__itens" id="grupo-time" role="group" aria-label="Time">
+            <button type="button" class="adm-nav" data-secao="equipe" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.5-3.4 3.2-5.5 6.5-5.5s6 2.1 6.5 5.5"/><path d="M16 5.2a3.2 3.2 0 010 6.1M18 14.4c1.9.7 3.2 2.4 3.5 5.1"/></svg><span>Equipe</span></button>
+            <button type="button" class="adm-nav" data-secao="metas"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.8"/></svg><span>Metas</span></button>
+            <button type="button" class="adm-nav" data-secao="atividade" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/></svg><span>Atividade</span></button>
+            <button type="button" class="adm-nav" data-secao="kpi" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>KPI</span></button>
+          </div>
+        </div>
       </nav>
 
       <div class="adm-conteudo">
@@ -146,7 +163,7 @@
         </div>
       </div>
 
-      <!-- seção: SDR (prospecção de empresas por região, busca inteligente com o Claude) -->
+      <!-- seção: Novos clientes (SDR: prospecção de empresas por região, busca inteligente com o Claude) -->
       <div data-conteudo="sdr" id="sec-sdr" hidden>
         <p class="adm-sub adm-sdr__intro">O Claude pesquisa na web as empresas de uma região e confere as fontes. Use os filtros para achar quem tem (ou não) Instagram, site próprio e WhatsApp, e também por seguidores, avaliações no Google e horário de funcionamento.</p>
 
@@ -237,6 +254,8 @@
       <div data-conteudo="crm" id="sec-crm" hidden></div>
       <div data-conteudo="suporte" id="sec-suporte" hidden></div>
       <div data-conteudo="metas" id="sec-metas" hidden></div>
+      <div data-conteudo="kpi" id="sec-kpi" hidden></div>
+      <div data-conteudo="sdria" id="sec-sdria" hidden></div>
       <div data-conteudo="equipe" id="sec-equipe" hidden></div>
       <div data-conteudo="atividade" id="sec-atividade" hidden></div>
       </div>

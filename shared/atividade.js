@@ -19,7 +19,7 @@ export const LIMITES_ATIVIDADE = Object.freeze({
   diasPorConsulta: 62,
 });
 
-export const AVISO_MONITORAMENTO = 'A Caju registra o seu uso deste painel (horário de entrada, áreas visitadas, cliques e tempo ativo) para medir tempo e produtividade da equipe. O que você digita não é gravado.';
+export const AVISO_MONITORAMENTO = 'A Caju registra o seu uso deste painel (horário de entrada, áreas visitadas, cliques e tempo ativo) e o resultado do seu trabalho de prospecção (buscas, ligações, abordagens, reuniões e vendas) para medir tempo, produtividade e desempenho da equipe. O que você digita não é gravado.';
 
 export const ROTULO_TIPO = Object.freeze({ entrada: 'Entrou no painel', saida: 'Saiu do painel', navegacao: 'Abriu a área', clique: 'Clicou em', ativo: 'Ativo' });
 

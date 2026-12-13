@@ -40,7 +40,7 @@ export function criarAvisoRetornos({ raiz, usuario, aoSessaoExpirar, ligacao, ir
     if (ass === assinatura) return; // nada mudou: não refaz a tela (o foco e o clique do usuário ficam onde estão)
     assinatura = ass;
     const r = lista[0];
-    const atrasado = r.situacao === 'atrasado';
+    const atrasado = ['atrasado', 'perdido', 'sumiu'].includes(r.situacao);
     const botao = (rotulo, classe, rastro, acao) => {
       const b = el('button', { className: `adm-btn adm-btn--mini adm-btn--ligar ${classe}`.trim(), type: 'button', textContent: rotulo, 'data-rastro': rastro });
       b.addEventListener('click', () => comTrava(b, acao));

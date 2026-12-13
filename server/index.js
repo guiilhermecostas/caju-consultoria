@@ -27,6 +27,7 @@ const servidor = app.listen(config.porta, config.producao ? '0.0.0.0' : '127.0.0
 const salas = ligarWebSocket({ servidor, config, ...app.locals.servicos });
 app.locals.servicos.lembretes.iniciar(); // lembretes de reunião (3 h, 1 h e 20 min antes)
 app.locals.servicos.prospeccao.iniciar(); // WhatsApp para quem não atendeu a ligação: abertura, lembretes e leitura do "visto"
+app.locals.servicos.avisoClienteRetornos.iniciar(); // WhatsApp ao cliente 30 min antes do retorno combinado
 app.locals.servicos.avisoRetornos.iniciar(); // e-mail "hora de ligar" 5 min antes de cada retorno do CRM
 app.locals.servicos.whatsapp.retomar().catch((e) => console.error('[whatsapp] não consegui retomar a sessão:', e.message)); // reconecta sozinho se já houver aparelho pareado
 
@@ -35,6 +36,7 @@ const encerrar = () => {
   app.locals.servicos.lembretes.parar();
   app.locals.servicos.prospeccao.parar();
   app.locals.servicos.avisoRetornos.parar();
+  app.locals.servicos.avisoClienteRetornos.parar();
   // termina as gravações de conversas pendentes ANTES de fechar o banco
   app.locals.servicos.whatsapp.encerrar().catch(() => {}).finally(() => servidor.close(() => (pool ? pool.end() : Promise.resolve()).finally(() => process.exit(0))));
 };

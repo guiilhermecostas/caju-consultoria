@@ -6,13 +6,15 @@
 //  · retornos (ligar de novo ao cliente no dia e horário combinados): qualquer pessoa com acesso ao CRM marca, reagenda, conclui ou cancela.
 import { podeAcessar, podeGerirEquipe } from '../../shared/acesso.js';
 import { ETAPA_INICIAL, LIMITES_ETIQUETAS, chaveLead, rotuloEtapa } from '../../shared/crm.js';
-import { AVISO_RETORNO, LIMITES_RETORNO, rotuloQuando, situacaoRetorno } from '../../shared/retornos.js';
+import { AVISO_RETORNO, FASES_DE_HOJE, FASES_RETORNO, FASES_URGENTES, LIMITES_RETORNO, rotuloQuando, situacaoRetorno, tentativaDoRetorno } from '../../shared/retornos.js';
 import { LIMITES_VENDA, formatarReais, resumirVendas } from '../../shared/vendas.js';
 import { LIMITE_ARQUIVOS_POR_LEAD, LIMITE_TOTAL_POR_LEAD, inspecionarArquivo } from '../lib/anexos.js';
 import { ErroHttp } from '../lib/erros.js';
 import { esquemaEncaixe, validar } from '../lib/validacao.js';
 import { hojeSP, localParaUtc, somarDias } from '../lib/tempo.js';
 import { chaveZap } from '../../shared/zap.js';
+import { criarIndiceDeContatos } from '../lib/contatos-crm.js';
+import { acoesVazio } from './acoes.js';
 
 const LIMITE_RETORNOS_PENDENTES = LIMITES_RETORNO.pendentes;
 export const LIMITES_CRM = Object.freeze({ leads: 5000, comentariosPorLead: 500, checklistsPorLead: 10, tarefasPorChecklist: 50, historico: 100 });
@@ -69,7 +71,7 @@ const comoEtiquetas = (todas, ids = []) => {
 };
 const nomeDaPessoa = (nomes, email) => nomes.get(email) ?? String(email ?? '').split('@')[0];
 /** Retorno como a API entrega. `situacao` é calculada pelo servidor (atrasado / hoje / próximo / feito) com o relógio dele. */
-export const retornoApi = (r, { agora, nomes, lead = null }) => ({
+export const retornoApi = (r, { agora, nomes, lead = null, tentativa = null }) => ({
   id: r.id,
   leadId: r.lead_id,
   quando: r.quando,
@@ -78,12 +80,13 @@ export const retornoApi = (r, { agora, nomes, lead = null }) => ({
   criadoPor: nomeDaPessoa(nomes, r.criado_por),
   feitoEm: r.feito_em,
   feitoPor: r.feito_por ? nomeDaPessoa(nomes, r.feito_por) : null,
-  situacao: situacaoRetorno(r.quando, agora, r.feito_em),
+  situacao: situacaoRetorno(r.quando, agora, r.feito_em, tentativa),
+  tentativa,
   ...(lead ? { cliente: { id: lead.id, nome: lead.nome, whatsapp: lead.whatsapp, telefone: lead.telefone, etapa: lead.etapa } } : {}),
 });
 export const checklistApi = (c) => ({ id: c.id, titulo: c.titulo, itens: c.itens.map((t) => ({ id: t.id, texto: t.texto, feito: t.feito, feitoPor: t.feito_por, feitoEm: t.feito_em })) });
 
-export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => new Date(), log = console }) {
+export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazio, relogio = () => new Date(), log = console }) {
   const agoraIso = () => relogio().toISOString();
 
   // Etiquetas por número de WhatsApp (a aba Suporte consulta a cada 3 s): guarda por poucos segundos e some a cada alteração do CRM.
@@ -167,6 +170,21 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     return porLead;
   }
 
+  /**
+   * Para cada retorno JÁ VENCIDO e pendente: o que as ligações dizem ('atendida' | 'sem-resposta' | null). Uma leitura só (as ligações
+   * dos clientes envolvidos desde 30 min antes do retorno mais antigo). Quem decide "perdido" ou "cliente sumiu" é o servidor.
+   */
+  async function tentativasDosRetornos(lista) {
+    const agoraMs = relogio().getTime();
+    const vencidos = lista.filter((r) => !r.feito_em && new Date(r.quando).getTime() <= agoraMs);
+    const mapa = new Map();
+    if (!vencidos.length) return mapa;
+    const desde = new Date(Math.min(...vencidos.map((r) => new Date(r.quando).getTime())) - FASES_RETORNO.janelaTentativaMin * 60_000);
+    const ligs = await repo.ligacoesDosClientes({ leadIds: [...new Set(vencidos.map((r) => r.lead_id))], desde });
+    for (const r of vencidos) mapa.set(r.id, tentativaDoRetorno(r.quando, ligs.filter((l) => l.lead_id === r.lead_id)));
+    return mapa;
+  }
+
   // ───────── quadro ─────────
   /** Tudo que o quadro precisa numa chamada só. */
   async function painel(ator) {
@@ -176,13 +194,15 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     // O retorno mais próximo de cada cliente aparece no cartão; o resumo conta o que é da pessoa logada (e o que é de todos).
     const proximoPorLead = new Map();
     const resumoRetornos = { meusAtrasados: 0, meusHoje: 0, atrasados: 0, hoje: 0 };
+    const tentativas = await tentativasDosRetornos(pendentes);
     for (const r of pendentes) {
-      const situacao = situacaoRetorno(r.quando, agora);
-      if (!proximoPorLead.has(r.lead_id)) proximoPorLead.set(r.lead_id, { id: r.id, quando: r.quando, situacao, responsavel: r.responsavel_email });
-      if (situacao === 'atrasado' || situacao === 'hoje') {
-        const chave = situacao === 'atrasado' ? 'atrasados' : 'hoje';
-        resumoRetornos[chave] += 1;
-        if (r.responsavel_email === ator.email) resumoRetornos[situacao === 'atrasado' ? 'meusAtrasados' : 'meusHoje'] += 1;
+      const tentativa = tentativas.get(r.id) ?? null;
+      const situacao = situacaoRetorno(r.quando, agora, null, tentativa);
+      if (!proximoPorLead.has(r.lead_id)) proximoPorLead.set(r.lead_id, { id: r.id, quando: r.quando, situacao, tentativa, responsavel: r.responsavel_email });
+      const urgente = FASES_URGENTES.includes(situacao);
+      if (urgente || FASES_DE_HOJE.includes(situacao)) {
+        resumoRetornos[urgente ? 'atrasados' : 'hoje'] += 1;
+        if (r.responsavel_email === ator.email) resumoRetornos[urgente ? 'meusAtrasados' : 'meusHoje'] += 1;
       }
     }
     return {
@@ -199,9 +219,10 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     const [porLead, todas, comentarios, arquivos, checklists, vendas, pendentes, feitos, pessoas] = await Promise.all([repo.etiquetasPorLead(), repo.listarEtiquetas(), repo.listarComentarios(id), repo.listarArquivos(id), repo.listarChecklists(id), repo.listarVendas(id), repo.listarRetornos({ feito: false, leadId: id }), repo.listarRetornos({ feito: true, leadId: id, limite: 10 }), equipe.pessoas()]);
     const nomes = new Map(pessoas.map((p) => [p.email, p.nome]));
     const agora = agoraIso();
+    const tentativas = await tentativasDosRetornos(pendentes);
     return {
       agora,
-      retornos: [...pendentes, ...feitos].map((r) => retornoApi(r, { agora, nomes })),
+      retornos: [...pendentes, ...feitos].map((r) => retornoApi(r, { agora, nomes, tentativa: tentativas.get(r.id) ?? null })),
       lead: paraApi(l, { completo: true, etiquetas: comoEtiquetas(todas, porLead[id]) }),
       comentarios: comentarios.map(comentarioApi),
       arquivos: arquivos.map(arquivoApi),
@@ -214,7 +235,10 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     await checarPessoas({ sdr: d.sdr, closer: d.closer });
     const chave = chaveLead({ whatsapp: d.whatsapp, instagram: d.instagram, nome: d.nome, endereco: d.endereco });
     const existente = await repo.obterLeadPorChave(chave);
-    if (existente) return { lead: paraApi(existente), jaExistia: true };
+    if (existente) {
+      await completarDadosDaBusca(existente, d);
+      return { lead: paraApi(existente), jaExistia: true };
+    }
     if ((await repo.contarLeads()) >= LIMITES_CRM.leads) throw new ErroHttp(422, 'LIMITE_CRM', `O CRM chegou ao limite de ${LIMITES_CRM.leads} clientes.`);
     const etapa = d.etapa ?? ETAPA_INICIAL;
     const criado = await repo.criarLead({
@@ -234,13 +258,35 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
       razao_social: d.razaoSocial ?? null,
       socios: d.socios ?? [],
       google_status: d.googleStatus ?? null,
+      nicho: d.nicho ?? null,
+      regiao: d.regiao ?? null,
+      avaliacoes: d.avaliacoes ?? null,
+      nota: arredondarNota(d.nota),
       notas: d.notas ?? '',
       sdr_email: d.sdr === undefined ? (d.origem === 'sdr' && podeAcessar(ator, 'sdr') ? ator.email : null) : d.sdr, // contato vindo da aba SDR: quem buscou é o SDR dele (a menos que escolha outro)
       closer_email: d.closer ?? null,
       historico: [{ em: agoraIso(), por: ator.nome, texto: d.origem === 'manual' ? 'Adicionou o cliente manualmente' : 'Salvou o cliente vindo da busca do SDR' }],
     });
     if (!criado) return { lead: paraApi(await repo.obterLeadPorChave(chave)), jaExistia: true }; // outra aba criou no mesmo instante
+    await acoes.registrar(ator, 'lead-salvo', { leadId: criado.id, nicho: d.nicho ?? d.categoria, regiao: d.regiao, detalhes: { origem: d.origem } });
     return { lead: paraApi(criado), jaExistia: false };
+  }
+
+  const arredondarNota = (n) => (typeof n === 'number' ? Math.round(n * 10) / 10 : null);
+
+  /** Cliente que já estava no CRM (salvo antes dos KPIs) ganha nicho, região e dados do Google da nova busca, só onde ainda estava vazio. */
+  async function completarDadosDaBusca(existente, d) {
+    const novos = {};
+    if (existente.nicho == null && d.nicho) novos.nicho = d.nicho;
+    if (existente.regiao == null && d.regiao) novos.regiao = d.regiao;
+    if (existente.avaliacoes == null && Number.isInteger(d.avaliacoes)) novos.avaliacoes = d.avaliacoes;
+    if (existente.nota == null && typeof d.nota === 'number') novos.nota = arredondarNota(d.nota);
+    if (!Object.keys(novos).length) return;
+    try {
+      Object.assign(existente, (await repo.atualizarLead(existente.id, novos)) ?? {});
+    } catch (erro) {
+      log.error('[crm] dados da busca não completados:', erro.message); // detalhe a mais: nunca atrapalha salvar/abordar
+    }
   }
 
   const CAMPOS_EDITAVEIS = { nome: 'nome', categoria: 'categoria', endereco: 'endereco', whatsapp: 'whatsapp', telefone: 'telefone', instagram: 'instagram', site: 'site', notas: 'notas', sdr: 'sdr_email', closer: 'closer_email' };
@@ -291,6 +337,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     if (lead.etapa !== etapa) {
       await anotar(lead, ator, `Moveu de "${rotuloEtapa(lead.etapa)}" para "${rotuloEtapa(etapa)}"`);
       await repo.atualizarLead(id, { etapa });
+      await acoes.registrar(ator, 'etapa-alterada', { leadId: id, nicho: lead.nicho ?? lead.categoria, regiao: lead.regiao, detalhes: { de: lead.etapa, para: etapa } });
     }
     return { lead: paraApi(await repo.obterLead(id)) };
   }
@@ -317,6 +364,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
       ...(dados.observacao ? { observacao: dados.observacao } : {}),
     });
     const r = await agenda.encaixar(completo);
+    await acoes.registrar(ator, 'reuniao-marcada', { leadId: id, nicho: lead.nicho ?? lead.categoria, regiao: lead.regiao, detalhes: { agendamento: r.agendamento.id } });
     // A reunião já existe: falha ao anotar/mover nunca desfaz (e não vira erro para quem já marcou).
     let etapa = lead.etapa;
     try {
@@ -330,6 +378,11 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
       etapa = lead.etapa;
     }
     return { ok: true, emailEnviado: r.emailEnviado, link: r.link, quando: r.quando, inicio: r.agendamento.inicio, etapa };
+  }
+
+  /** Quem já está no CRM, para a busca do SDR esconder essas empresas (uma leitura enxuta por busca). */
+  async function indiceDeContatos() {
+    return criarIndiceDeContatos(await repo.listarContatosLeads());
   }
 
   async function removerLead(ator, id) {
@@ -489,6 +542,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
       await anotar(lead, ator, `Moveu de "${rotuloEtapa(lead.etapa)}" para "Vendido"`);
       movido = true;
     }
+    await acoes.registrar(ator, 'venda-registrada', { leadId, nicho: lead.nicho ?? lead.categoria, regiao: lead.regiao, detalhes: { parcelas: d.parcelas.length } });
     return { venda: vendaApi(v), movidoParaVendido: movido };
   }
 
@@ -545,6 +599,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     const nomes = await nomesDaEquipe();
     const agora = agoraIso();
     await anotar(lead, ator, `Marcou retorno para ${rotuloQuando(quando, agora)}${responsavel !== ator.email ? ` (com ${nomeDaPessoa(nomes, responsavel)})` : ''}`);
+    await acoes.registrar({ email: responsavel, nome: nomeDaPessoa(nomes, responsavel) }, 'retorno-marcado', { leadId, nicho: lead.nicho ?? lead.categoria, regiao: lead.regiao, detalhes: { automatico: ator.automatico === true } }); // o retorno é de quem vai ligar
     return { retorno: retornoApi(r, { agora, nomes }) };
   }
 
@@ -557,6 +612,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     if (d.nota !== undefined) mudar.nota = d.nota;
     if (d.responsavel !== undefined) mudar.responsavel_email = d.responsavel;
     if ((mudar.quando && mudar.quando !== atual.quando) || (mudar.responsavel_email && mudar.responsavel_email !== atual.responsavel_email)) mudar.avisado_em = null; // novo horário ou nova pessoa: o aviso automático vale de novo
+    if (mudar.quando && mudar.quando !== atual.quando) mudar.cliente_avisado_em = null; // e o aviso ao cliente também (o horário combinado mudou)
     const r = await repo.atualizarRetorno(id, mudar);
     if (!r) throw naoEncontrado('Retorno');
     const nomes = await nomesDaEquipe();
@@ -593,7 +649,8 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     const [lista, leads, nomes] = await Promise.all([repo.listarRetornos({ feito, limite: feito ? LIMITES_RETORNO.feitosMostrados : LIMITES_RETORNO.pendentes }), repo.listarLeads(), nomesDaEquipe()]);
     const porId = new Map(leads.map((l) => [l.id, l]));
     const agora = agoraIso();
-    return { agora, retornos: lista.filter((r) => porId.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: porId.get(r.lead_id) })) };
+    const tentativas = await tentativasDosRetornos(lista);
+    return { agora, retornos: lista.filter((r) => porId.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: porId.get(r.lead_id), tentativa: tentativas.get(r.id) ?? null })) };
   }
 
   /**
@@ -605,7 +662,8 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
     const ate = new Date(relogio().getTime() + AVISO_RETORNO.antesMin * 60_000);
     const [lista, nomes] = await Promise.all([repo.listarRetornos({ feito: false, responsavel: ator.email, ate, limite: 20 }), nomesDaEquipe()]);
     const leads = new Map((await Promise.all([...new Set(lista.map((r) => r.lead_id))].map((id) => repo.obterLead(id)))).filter(Boolean).map((l) => [l.id, l]));
-    return { agora, retornos: lista.filter((r) => leads.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: leads.get(r.lead_id) })) };
+    const tentativas = await tentativasDosRetornos(lista);
+    return { agora, retornos: lista.filter((r) => leads.has(r.lead_id)).map((r) => retornoApi(r, { agora, nomes, lead: leads.get(r.lead_id), tentativa: tentativas.get(r.id) ?? null })) };
   }
 
   /** Números acumulados para a visão geral (hoje e, depois, os relatórios com os sócios). */
@@ -617,7 +675,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, relogio = () => n
   }
 
   return {
-    painel, detalhe, moverLead, agendarReuniao,
+    painel, detalhe, moverLead, agendarReuniao, indiceDeContatos,
     criarLead: apagaCacheZap(criarLead), editarLead: apagaCacheZap(editarLead), removerLead: apagaCacheZap(removerLead),
     etiquetas, criarEtiqueta, editarEtiqueta: apagaCacheZap(editarEtiqueta), removerEtiqueta: apagaCacheZap(removerEtiqueta), definirEtiquetas: apagaCacheZap(definirEtiquetas),
     etiquetasPorWhatsapp, leadPorTelefone, contatoDoLead, anotarPara,

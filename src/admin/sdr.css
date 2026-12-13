@@ -172,7 +172,7 @@ a.adm-bloco__valor { text-decoration: underline; text-underline-offset: 3px; }
 .adm-sdr__filtros .adm-btn--mini, .adm-sdr__ferramentas .adm-btn--mini, .adm-emp__acoes .adm-btn--mini { min-height: 44px; } /* alvo de toque */
 
 @media (max-width: 860px) {
-  .adm-sdr__filtros-rodape { bottom: calc(84px + env(safe-area-inset-bottom)); } /* acima da barra fixa de baixo */
+  .adm-sdr__filtros-rodape { bottom: calc(var(--barra-h, 86px) + env(safe-area-inset-bottom)); } /* acima da barra fixa de baixo */
   .adm-reg__copiar { min-height: 44px; min-width: 44px; }
   .adm-sdr__campos, .adm-sdr__grupos, .adm-sdr__lista { grid-template-columns: 1fr; }
   .adm-emp--linha { grid-template-columns: 1fr; }

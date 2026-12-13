@@ -181,8 +181,8 @@ describe('retornos devidos (aviso na tela)', () => {
     assert.deepEqual(r.retornos.map((x) => x.cliente.nome), ['Atrasado', 'Daqui a pouco']);
     assert.equal(r.agora, relogio.t.toISOString());
     const [atrasado, logo] = r.retornos;
-    assert.equal(atrasado.situacao, 'atrasado');
-    assert.equal(logo.situacao, 'hoje', 'ainda não passou do horário');
+    assert.equal(atrasado.situacao, 'perdido', 'passou há 90 min e ninguém mexeu: perdido (o aviso continua aparecendo para a pessoa agir)');
+    assert.equal(logo.situacao, 'em-breve', 'ainda não passou do horário (falta menos de 1 hora: amarelo)');
     assert.equal(atrasado.cliente.whatsapp, '5511944443333');
     assert.equal(atrasado.nota, 'ligar!');
     assert.equal(atrasado.avisado_em, undefined, 'campo interno não sai');

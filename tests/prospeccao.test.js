@@ -31,7 +31,7 @@ function iaFalsa(respostas = []) {
 async function montar({ sorteio = 0, ia = null, configExtra, agora, ligar = true } = {}) {
   const f = whatsappFalso();
   const agendados = [];
-  const s = await subir({ agora, whatsappDeps: f.deps, configExtra, atendimentoDeps: { agendar: () => 0 }, prospeccaoDeps: { ia, agendar: (fn, ms) => agendados.push({ fn, ms }), sortear: () => sorteio } });
+  const s = await subir({ agora, whatsappDeps: f.deps, configExtra: { PROSPECCAO_ALVO: 'retorno', ...configExtra }, atendimentoDeps: { agendar: () => 0 }, prospeccaoDeps: { ia, agendar: (fn, ms) => agendados.push({ fn, ms }), sortear: () => sorteio } });
   const dono = await entrarComo(s);
   await dono.post('/api/admin/suporte/conectar', {});
   await esperar(() => f.atual());

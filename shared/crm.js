@@ -35,3 +35,11 @@ export function chaveLead({ whatsapp, instagram, nome, endereco }) {
   if (/^[a-z0-9._]{1,30}$/.test(ig)) return `ig:${ig}`;
   return `nm:${semAcento(nome)}|${semAcento(endereco)}`.slice(0, 200);
 }
+
+/**
+ * Quem combina a videochamada só pelo WhatsApp não tem e-mail no cadastro. A agenda exige um e-mail, então usamos um endereço
+ * que NUNCA existe (.invalid é reservado para isso): o servidor reconhece e não tenta enviar e-mail para ele (o link vai pelo WhatsApp).
+ */
+export const DOMINIO_SEM_EMAIL = 'whatsapp.invalid';
+export const emailDoWhatsapp = (numero) => `${String(numero ?? '').replace(/\D/g, '').slice(0, 15)}@${DOMINIO_SEM_EMAIL}`;
+export const semEmailReal = (email) => String(email ?? '').toLowerCase().endsWith(`@${DOMINIO_SEM_EMAIL}`);

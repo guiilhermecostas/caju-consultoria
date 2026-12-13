@@ -442,7 +442,7 @@ describe('SDR inteligente · lista nunca vazia à toa (diagnóstico, nova tentat
     assert.equal(status, 200);
     assert.equal(ia.pedidos.length, antes + 1, 'achou empresa: não precisa de segunda tentativa');
     assert.equal(ia.pedidos.at(-1).rodada, 2);
-    assert.deepEqual(json.diagnostico, { encontradas: 2, malformadas: 3, semFonte: 1, repetidas: 0, tentativas: 1, ampliada: false });
+    assert.deepEqual(json.diagnostico, { encontradas: 2, malformadas: 3, semFonte: 1, repetidas: 0, jaNoCrm: 0, tentativas: 1, ampliada: false });
     assert.equal(json.podeContinuar, true);
   });
 

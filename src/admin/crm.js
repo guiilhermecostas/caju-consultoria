@@ -194,8 +194,9 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     li.append(botao);
     if (l.proximoRetorno) {
       const agora = ctx.agora();
-      const sit = situacaoRetorno(l.proximoRetorno.quando, agora);
-      const texto = `Retorno ${rotuloQuando(l.proximoRetorno.quando, agora)}`;
+      const sit = situacaoRetorno(l.proximoRetorno.quando, agora, null, l.proximoRetorno.tentativa); // o relógio vira roxo → amarelo → vermelho sozinho; "perdido" e "sumiu" o servidor decide
+      const quando = rotuloQuando(l.proximoRetorno.quando, agora);
+      const texto = sit === 'perdido' ? `Retorno perdido · ${quando}` : sit === 'sumiu' ? `Cliente sumiu · ${quando}` : `Retorno ${quando}`;
       li.append(el('span', { className: `crm-card__retorno crm-card__retorno--${sit}`, title: texto }, icone(ICONES.retorno), texto));
     }
     if (l.etiquetas.length) li.append(etqs);
@@ -518,7 +519,7 @@ export function criarCrm({ raiz, usuario, aoSessaoExpirar, irPara, ligacao = nul
     refs.selecao = el('div', { className: 'crm-selecao', hidden: true }, refs.selecaoTxt, el('div', { className: 'crm-selecao__acoes' }, refs.limparLista, sairLista, refs.criarLista));
     refs.resumo = el('dl', { className: 'crm-resumo' });
     refs.aviso = el('p', { className: 'adm-aviso', role: 'status' });
-    refs.vazio = el('p', { className: 'adm-vazio', hidden: true, textContent: 'O CRM está vazio. Adicione um cliente ou salve empresas na aba SDR.' });
+    refs.vazio = el('p', { className: 'adm-vazio', hidden: true, textContent: 'O CRM está vazio. Adicione um cliente ou salve empresas na aba Novos clientes.' });
     refs.quadro = el('div', { className: 'crm-quadro', role: 'group', 'aria-label': 'Quadro de clientes por etapa' });
     refs.colunas = {};
     for (const e of ETAPAS) {

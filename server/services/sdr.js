@@ -213,13 +213,13 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
    *  3) o site próprio é aberto (com defesa SSRF) para confirmar/achar Instagram, WhatsApp e telefone lá dentro.
    * Se a primeira tentativa não rende nenhuma empresa, tenta uma vez mais com o pedido mais aberto (sem perfil desejado).
    */
-  async function buscarIa({ segmento, local, filtros, excluir = [], rodada = 1, verificarSites: verificar }) {
+  async function buscarIa({ segmento, local, filtros, excluir = [], rodada = 1, verificarSites: verificar }, { conhecida = null } = {}) {
     if (!ia) throw new ErroHttp(503, 'IA_NAO_CONFIGURADA', 'A busca inteligente ainda não está ativa: falta a chave do Claude (ANTHROPIC_API_KEY) no servidor.');
     usoIa(); // vira o dia, se for o caso
     if (contagemIa.n >= iaBuscasPorDia) throw new ErroHttp(429, 'SDR_LIMITE_DIARIO', `Você chegou ao limite de ${iaBuscasPorDia} buscas inteligentes de hoje (protege o custo). Volte amanhã ou aumente SDR_IA_BUSCAS_POR_DIA.`);
     if (iaEmAndamento >= IA_SIMULTANEAS) throw new ErroHttp(429, 'IA_OCUPADA', 'Já há buscas inteligentes em andamento. Aguarde terminarem e tente de novo.');
 
-    const diag = { encontradas: 0, malformadas: 0, semFonte: 0, repetidas: 0, tentativas: 1, ampliada: false };
+    const diag = { encontradas: 0, malformadas: 0, semFonte: 0, repetidas: 0, jaNoCrm: 0, tentativas: 1, ampliada: false };
     const empresas = [];
     const candidatos = new Map(); // id → Map<cnpj, Set<origem>>: CNPJs a conferir na Receita
     const uso = { entrada: 0, saida: 0, pesquisas: 0 };
@@ -227,17 +227,34 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
       for (const k of Object.keys(uso)) uso[k] += u?.[k] ?? 0;
     };
 
+    // `conhecida(empresa)`: já é cliente do CRM? Essas ficam FORA da lista (ninguém é contatado duas vezes) e, por sair aqui, nem gastam
+    // abertura de site nem consulta de CNPJ. A lista delas (só os nomes) volta para a tela não pedir as mesmas na próxima rodada.
+    const ocultas = [];
+    const tirarConhecidas = () => {
+      if (!conhecida) return;
+      for (let i = empresas.length - 1; i >= 0; i -= 1) {
+        if (!conhecida(empresas[i])) continue;
+        ocultas.unshift(empresas[i].nome);
+        candidatos.delete(empresas[i].id);
+        empresas.splice(i, 1);
+      }
+      diag.jaNoCrm = ocultas.length;
+    };
+
     const r = await chamarIa({ segmento, local, filtros, excluir, rodada });
     somarUso(r.uso);
     aceitar(r, excluir, diag, empresas, candidatos);
+    const aceitasNaPrimeira = empresas.length;
+    tirarConhecidas();
 
-    if (!empresas.length && contagemIa.n < iaBuscasPorDia) {
+    if (!aceitasNaPrimeira && contagemIa.n < iaBuscasPorDia) { // só repete a pesquisa se a IA não trouxe NADA (empresa já no CRM não é "nada")
       // Nada aproveitável: tenta de novo, sem preferência de perfil, avisando que a lista não pode vir vazia.
       diag.tentativas = 2;
       diag.ampliada = true;
       const r2 = await chamarIa({ segmento, local, filtros: {}, excluir, rodada, ampliar: true });
       somarUso(r2.uso);
       aceitar(r2, excluir, diag, empresas, candidatos);
+      tirarConhecidas();
     }
 
     const cnpjsDosSites = new Map();
@@ -246,7 +263,7 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
     for (const [id, c] of cnpjsDosSites) juntarCandidato(candidatos, id, c, 'site');
     await enriquecerRegistros(empresas, candidatos, local);
     log.info?.(`[sdr] busca inteligente: ${empresas.length}/${diag.encontradas} empresas aceitas (${diag.semFonte} sem fonte, ${diag.malformadas} malformadas, ${diag.tentativas} tentativa(s)) · ${uso.entrada}+${uso.saida} tokens · ${uso.pesquisas} pesquisas`);
-    return { fonte: 'ia', empresas, proximaPagina: null, podeContinuar: empresas.length > 0, diagnostico: diag, uso: usoIa() };
+    return { fonte: 'ia', empresas, ocultas: ocultas.slice(0, 60), proximaPagina: null, podeContinuar: empresas.length + ocultas.length > 0, diagnostico: diag, uso: usoIa() };
   }
 
   /**

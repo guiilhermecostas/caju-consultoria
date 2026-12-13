@@ -10,6 +10,7 @@ import { LIMITES_LIGACAO, STATUS_DA_TWILIO, STATUS_LIGACAO, formatarDuracao, for
 import { ErroHttp } from '../lib/erros.js';
 import { hojeSP, localParaUtc } from '../lib/tempo.js';
 import { criarTokenVoz, identidadeDe, twimlDiscar, twimlEncerrar, twimlVazio } from '../lib/twilio.js';
+import { acoesVazio } from './acoes.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -26,7 +27,7 @@ export const ligacaoApi = (l) => ({
   criadaEm: l.criado_em,
 });
 
-export function criarServicoLigacoes({ repo, crm, prospeccao = null, config, relogio = () => new Date(), log = console }) {
+export function criarServicoLigacoes({ repo, crm, prospeccao = null, acoes = acoesVazio, config, relogio = () => new Date(), log = console }) {
   const tw = config.twilio;
   const indisponivel = () => new ErroHttp(503, 'LIGACAO_INDISPONIVEL', 'As ligações ainda não foram ativadas neste sistema. Falta cadastrar a conta da Twilio no servidor.');
 
@@ -94,6 +95,7 @@ export function criarServicoLigacoes({ repo, crm, prospeccao = null, config, rel
       const segundos = status === 'atendida' ? Math.min(Math.max(parseInt(duracao, 10) || 0, 0), LIMITES_LIGACAO.maxSegundos + 60) : 0;
       const atual = await repo.atualizarLigacao(id, { status, duracao_s: segundos, encerrada_em: relogio().toISOString() });
       if (atual) await crm.anotarPara(atual.lead_id, atual.membro_nome || atual.membro_email, `Ligou pelo painel para ${formatarTelefone(atual.numero.slice(1))}: ${STATUS_LIGACAO[status].toLowerCase()}${segundos ? ` (${formatarDuracao(segundos)})` : ''}`);
+      if (atual) await acoes.registrar({ email: atual.membro_email, nome: atual.membro_nome }, 'ligacao', { leadId: atual.lead_id, detalhes: { status, duracaoSeg: segundos } }); // KPI: a ligação é de quem discou, não de quem está logado agora
       if (atual && prospeccao) await prospeccao.aoLigacaoPerdida(atual); // não atendida: o WhatsApp combina o melhor horário de retorno (nunca lança)
     } catch (erro) {
       log.error('[ligacoes] aoTerminar:', erro.message);
@@ -108,6 +110,7 @@ export function criarServicoLigacoes({ repo, crm, prospeccao = null, config, rel
     if (l.membro_email !== ator.email && !podeGerirEquipe(ator)) throw new ErroHttp(403, 'SEM_PERMISSAO', 'Só quem fez a ligação pode registrar o resultado.');
     if (l.status === 'preparada') throw new ErroHttp(409, 'LIGACAO_NAO_ACONTECEU', 'Esta ligação não chegou a ser feita.');
     const atual = await repo.atualizarLigacao(id, { resultado, nota });
+    await acoes.registrar({ email: atual.membro_email, nome: atual.membro_nome }, 'resultado-ligacao', { leadId: atual.lead_id, detalhes: { resultado } });
     await crm.anotarPara(atual.lead_id, ator.nome, `Resultado da ligação para ${formatarTelefone(atual.numero.slice(1))}: ${rotuloResultado(resultado).toLowerCase()}${nota ? ` — ${nota.replace(/\s+/g, ' ')}` : ''}`); // no histórico do cliente a nota vai numa linha só
     return { ligacao: ligacaoApi(atual) };
   }

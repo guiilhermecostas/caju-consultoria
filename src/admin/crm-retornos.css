@@ -11,7 +11,10 @@
 .crm-ret__lista { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .crm-ret__item { display: grid; gap: 8px; background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 14px; padding: 12px 14px; min-width: 0; }
 .crm-ret__item--atrasado { border-left-color: var(--perigo); background: #fff8f7; }
-.crm-ret__item--hoje { border-left-color: var(--amarelo); }
+.crm-ret__item--hoje { border-left-color: #7c4ddb; }
+.crm-ret__item--em-breve { border-left-color: var(--amarelo); }
+.crm-ret__item--perdido { border-left-color: #8a1a10; background: #fff1ef; }
+.crm-ret__item--sumiu { border-left-color: #e0701a; background: #fff6ee; }
 .crm-ret__item--feito { border-left-color: #1c9a55; opacity: 0.85; }
 .crm-ret__quem { display: grid; gap: 2px; min-width: 0; }
 .crm-ret__cliente { text-align: left; border: 0; background: none; padding: 0; min-height: 44px; font: 800 16px var(--display); letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: rgba(11, 26, 51, 0.25); text-underline-offset: 3px; }
@@ -35,7 +38,10 @@
 /* selo no cartão do quadro e aviso no topo */
 .crm-card__retorno { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: rgba(11, 26, 51, 0.07); color: var(--ink); justify-self: start; max-width: 100%; }
 .crm-card__retorno--atrasado { background: #fde4e1; color: var(--perigo); }
-.crm-card__retorno--hoje { background: #fff2c2; color: #6b5200; }
+.crm-card__retorno--hoje { background: #ece3ff; color: #4b2a9c; } /* hoje, faltando mais de 1 hora: roxo */
+.crm-card__retorno--em-breve { background: #fff2c2; color: #6b5200; } /* faltando 1 hora ou menos: amarelo */
+.crm-card__retorno--perdido { background: #8a1a10; color: #fff; } /* ninguém mexeu no retorno: perdido */
+.crm-card__retorno--sumiu { background: #ffe3cf; color: #8a3b00; } /* tentaram falar e o cliente não atendeu */
 .crm-alerta-retornos { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; background: #fff2c2; border: 1.5px solid var(--amarelo); font-weight: 600; font-size: 15px; }
 .crm-alerta-retornos--atrasado { background: #fde4e1; border-color: var(--perigo); }
 .crm-alerta-retornos .adm-btn { min-height: 44px; margin-left: auto; }

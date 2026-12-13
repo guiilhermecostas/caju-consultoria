@@ -18,7 +18,7 @@ const somarDias = (d, n) => {
   return new Date(Date.UTC(a, m - 1, di + n)).toISOString().slice(0, 10);
 };
 const horaDe = (iso) => (iso ? fHora.format(new Date(iso)) : '—');
-const NOME_SECAO = { reunioes: 'Reuniões', meet: 'Meet', sdr: 'SDR', crm: 'CRM', suporte: 'Suporte', equipe: 'Equipe', metas: 'Metas', atividade: 'Atividade' };
+const NOME_SECAO = { reunioes: 'Reuniões', meet: 'Meet', sdr: 'Novos clientes', crm: 'CRM', suporte: 'Suporte', equipe: 'Equipe', metas: 'Metas', kpi: 'KPI', sdria: 'SDR IA', atividade: 'Atividade' };
 
 const PERIODOS = [
   ['hoje', 'Hoje', () => [hojeSP(), hojeSP()]],

@@ -9,11 +9,11 @@ import { MAX_TENTATIVAS_LEMBRETE } from '../../shared/lembretes.js';
 const CAMPOS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
 // Colunas que o servidor pode gravar num lead (lista fechada: o Postgres usa a mesma, nunca nomes vindos do cliente).
 export const CAMPOS_META_EDITAVEIS = ['titulo', 'descricao', 'responsavel_email', 'responsavel_nome', 'tipo', 'alvo', 'nicho', 'regiao', 'inicio', 'prazo', 'progresso_manual', 'cancelada_em'];
-export const CAMPOS_RETORNO_EDITAVEIS = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por', 'avisado_em'];
+export const CAMPOS_RETORNO_EDITAVEIS = ['quando', 'nota', 'responsavel_email', 'feito_em', 'feito_por', 'avisado_em', 'cliente_avisado_em'];
 export const CAMPOS_LIGACAO_EDITAVEIS = ['status', 'duracao_s', 'resultado', 'nota', 'encerrada_em'];
-export const CAMPOS_LEAD_EDITAVEIS = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
+export const CAMPOS_LEAD_EDITAVEIS = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'nicho', 'regiao', 'avaliacoes', 'nota', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
 const CAMPOS_LEAD_NOVO = ['chave', 'origem', ...CAMPOS_LEAD_EDITAVEIS];
-const LEAD_VAZIO = { categoria: null, endereco: null, whatsapp: null, telefone: null, instagram: null, seguidores: null, site: null, cnpj: null, razao_social: null, socios: [], google_status: null, origem: 'sdr', etapa: 'primeiro-contato', ordem: 0, sdr_email: null, closer_email: null, notas: '', abordado_em: null, historico: [] };
+const LEAD_VAZIO = { categoria: null, endereco: null, whatsapp: null, telefone: null, instagram: null, seguidores: null, site: null, cnpj: null, razao_social: null, socios: [], google_status: null, nicho: null, regiao: null, avaliacoes: null, nota: null, origem: 'sdr', etapa: 'primeiro-contato', ordem: 0, sdr_email: null, closer_email: null, notas: '', abordado_em: null, historico: [] };
 // Colunas que o servidor pode gravar numa prospecção (lista fechada, igual à do Postgres).
 const CAMPOS_PROSPECCAO = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'remarcacoes', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em', 'retorno_id'];
 const TEMPOS_PROSPECCAO = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em', 'lida_em'];
@@ -29,6 +29,9 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const comentarios = new Map(); // id → linha
   const retornos = new Map(); // id → linha
   const ligacoes = new Map(); // id → linha (ligações pelo painel)
+  const acoesSdr = []; // ações da equipe (KPI), só inclusão, na ordem de chegada
+  const mensagensSdrIa = []; // conversa da equipe com a SDR IA, só inclusão
+  const conhecimentoSdrIa = new Map(); // id → item de conhecimento
   const prospeccoes = new Map(); // id → linha (prospecção automática por WhatsApp depois de ligação perdida)
   const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
@@ -537,7 +540,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     async criarRetorno({ leadId, quando, nota, responsavel, criadoPor }) {
       if (!leads.has(leadId)) return null;
       const agoraIso = new Date(agora()).toISOString();
-      const linha = { id: randomUUID(), lead_id: leadId, quando: new Date(quando).toISOString(), nota, responsavel_email: responsavel, criado_por: criadoPor, feito_em: null, feito_por: null, avisado_em: null, criado_em: agoraIso, atualizado_em: agoraIso };
+      const linha = { id: randomUUID(), lead_id: leadId, quando: new Date(quando).toISOString(), nota, responsavel_email: responsavel, criado_por: criadoPor, feito_em: null, feito_por: null, avisado_em: null, cliente_avisado_em: null, criado_em: agoraIso, atualizado_em: agoraIso };
       retornos.set(linha.id, linha);
       return structuredClone(linha);
     },
@@ -548,8 +551,8 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     },
 
     /** `feito: false` → pendentes (mais próximos primeiro); `true` → concluídos (mais recentes primeiro). */
-    async listarRetornos({ feito = false, leadId = null, limite = 500, responsavel = null, ate = null, desde = null, semAviso = false } = {}) {
-      const lista = [...retornos.values()].filter((r) => !!r.feito_em === feito && (!leadId || r.lead_id === leadId) && (!responsavel || r.responsavel_email === responsavel) && (!ate || r.quando <= new Date(ate).toISOString()) && (!desde || r.quando >= new Date(desde).toISOString()) && (!semAviso || !r.avisado_em));
+    async listarRetornos({ feito = false, leadId = null, limite = 500, responsavel = null, ate = null, desde = null, semAviso = false, semAvisoCliente = false } = {}) {
+      const lista = [...retornos.values()].filter((r) => !!r.feito_em === feito && (!leadId || r.lead_id === leadId) && (!responsavel || r.responsavel_email === responsavel) && (!ate || r.quando <= new Date(ate).toISOString()) && (!desde || r.quando >= new Date(desde).toISOString()) && (!semAviso || !r.avisado_em) && (!semAvisoCliente || !r.cliente_avisado_em));
       lista.sort(feito ? (a, b) => b.feito_em.localeCompare(a.feito_em) : (a, b) => a.quando.localeCompare(b.quando));
       return structuredClone(lista.slice(0, limite));
     },
@@ -564,7 +567,16 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       const novos = structuredClone(pegar(campos, CAMPOS_RETORNO_EDITAVEIS));
       if (novos.quando) novos.quando = new Date(novos.quando).toISOString();
       if (novos.feito_em) novos.feito_em = new Date(novos.feito_em).toISOString();
+      if (novos.cliente_avisado_em) novos.cliente_avisado_em = new Date(novos.cliente_avisado_em).toISOString();
       Object.assign(r, novos, { atualizado_em: new Date(agora()).toISOString() });
+      return structuredClone(r);
+    },
+
+    /** Marca "cliente avisado" UMA vez só (atômico): devolve o retorno se esta chamada reservou; null se já avisado, concluído ou apagado. */
+    async reservarAvisoClienteRetorno(id, em) {
+      const r = retornos.get(id);
+      if (!r || r.cliente_avisado_em || r.feito_em) return null;
+      r.cliente_avisado_em = new Date(em).toISOString();
       return structuredClone(r);
     },
 
@@ -618,6 +630,102 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     async contarLigacoesDesde(desdeIso) {
       const desde = new Date(desdeIso).toISOString();
       return [...ligacoes.values()].filter((l) => l.criado_em >= desde).length;
+    },
+
+    /** Ligações a clientes do CRM desde um instante (só o que decide o desfecho de um retorno: cliente, estado e hora). */
+    async ligacoesDosClientes({ leadIds, desde }) {
+      const ids = new Set(leadIds);
+      const inicio = new Date(desde).toISOString();
+      return [...ligacoes.values()].filter((l) => ids.has(l.lead_id) && l.criado_em >= inicio && ['atendida', 'nao-atendida', 'ocupado', 'cancelada'].includes(l.status)).map((l) => ({ lead_id: l.lead_id, status: l.status, criado_em: l.criado_em }));
+    },
+
+    // ───────── SDR IA: conversa e conhecimento ─────────
+    /** Guarda uma mensagem do chat (só inclusão: o histórico não se reescreve). */
+    async registrarMensagemSdrIa({ autorEmail, autorNome = '', papel, texto, em = null }) {
+      const linha = { id: randomUUID(), autor_email: autorEmail, autor_nome: autorNome, papel, texto, criado_em: new Date(em ?? agora()).toISOString() };
+      mensagensSdrIa.push(linha);
+      return structuredClone(linha);
+    },
+
+    /** As últimas `limite` mensagens, da mais antiga para a mais nova. */
+    async listarMensagensSdrIa({ limite = 200 } = {}) {
+      return structuredClone(mensagensSdrIa.slice(Math.max(0, mensagensSdrIa.length - limite)));
+    },
+
+    async contarMensagensSdrIaDesde(desdeIso) {
+      const desde = new Date(desdeIso).toISOString();
+      return mensagensSdrIa.filter((x) => x.papel === 'equipe' && x.criado_em >= desde).length;
+    },
+
+    async listarConhecimento({ apenasAtivos = false, limite = 400 } = {}) {
+      const lista = [...conhecimentoSdrIa.values()].filter((c) => !apenasAtivos || c.ativo).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em));
+      return structuredClone(lista.slice(0, limite));
+    },
+
+    async obterConhecimento(id) {
+      const c = conhecimentoSdrIa.get(id);
+      return c ? structuredClone(c) : null;
+    },
+
+    async contarConhecimento() {
+      return conhecimentoSdrIa.size;
+    },
+
+    async criarConhecimento({ tipo, titulo, texto, fonteUrl = null, origem = 'equipe', ativo = true, criadoPor }) {
+      const t = new Date(agora()).toISOString();
+      const linha = { id: randomUUID(), tipo, titulo, texto, fonte_url: fonteUrl, origem, ativo, criado_por: criadoPor, criado_em: t, atualizado_em: t };
+      conhecimentoSdrIa.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async atualizarConhecimento(id, campos) {
+      const c = conhecimentoSdrIa.get(id);
+      if (!c) return null;
+      Object.assign(c, structuredClone(pegar(campos, ['tipo', 'titulo', 'texto', 'ativo'])), { atualizado_em: new Date(agora()).toISOString() });
+      return structuredClone(c);
+    },
+
+    async removerConhecimento(id) {
+      return conhecimentoSdrIa.delete(id);
+    },
+
+    // ───────── KPI: ações da equipe e leitura dos números ─────────
+    /** Guarda uma ação (só inclusão). O servidor já validou o tipo e cortou os textos. */
+    async registrarAcaoSdr({ membroEmail, membroNome = '', tipo, leadId = null, nicho = null, regiao = null, detalhes = {}, em = null }) {
+      const linha = { id: randomUUID(), membro_email: membroEmail, membro_nome: membroNome, tipo, lead_id: leadId && leads.has(leadId) ? leadId : null, nicho, regiao, detalhes: structuredClone(detalhes), criado_em: new Date(em ?? agora()).toISOString() };
+      acoesSdr.push(linha);
+      return structuredClone(linha);
+    },
+
+    /** Ações até `ate` (exclusivo), das mais antigas para as mais novas; no teto devolve as mais NOVAS e `cortado: true`. */
+    async listarAcoesSdr({ ate = null, limite = 100_000 } = {}) {
+      const fim = ate ? new Date(ate).toISOString() : null;
+      const todas = acoesSdr.filter((a) => !fim || a.criado_em < fim).sort((a, b) => a.criado_em.localeCompare(b.criado_em));
+      const cortado = todas.length > limite;
+      return { linhas: structuredClone(cortado ? todas.slice(todas.length - limite) : todas), cortado };
+    },
+
+    /** Só o que identifica o contato (para saber se uma empresa da busca já está no CRM). */
+    async listarContatosLeads() {
+      return [...leads.values()].map((l) => ({ chave: l.chave, whatsapp: l.whatsapp, telefone: l.telefone, instagram: l.instagram }));
+    },
+
+    /** Só as colunas que os KPIs usam (nada de histórico, notas nem sócios). */
+    async kpiLeads() {
+      const campos = ['id', 'nome', 'nicho', 'categoria', 'regiao', 'seguidores', 'instagram', 'avaliacoes', 'nota', 'site', 'whatsapp', 'google_status', 'etapa', 'sdr_email', 'origem', 'criado_em', 'abordado_em'];
+      return [...leads.values()].map((l) => structuredClone(pegar(l, campos)));
+    },
+
+    async kpiLigacoes({ ate = null, limite = 100_000 } = {}) {
+      const fim = ate ? new Date(ate).toISOString() : null;
+      const campos = ['id', 'lead_id', 'membro_email', 'membro_nome', 'status', 'duracao_s', 'resultado', 'criado_em'];
+      const lista = [...ligacoes.values()].filter((l) => !fim || l.criado_em < fim).sort((a, b) => a.criado_em.localeCompare(b.criado_em));
+      return structuredClone(lista.slice(Math.max(0, lista.length - limite)).map((l) => pegar(l, campos)));
+    },
+
+    async kpiVendas({ ate = null } = {}) {
+      const fim = ate ? new Date(ate).toISOString() : null;
+      return [...vendas.values()].filter((v) => !fim || v.criado_em < fim).map((v) => ({ lead_id: v.lead_id, valor_centavos: Number(v.valor_centavos), criado_em: v.criado_em }));
     },
 
     // ───────── prospecção automática (SDR por WhatsApp) ─────────

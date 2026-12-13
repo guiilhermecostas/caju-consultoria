@@ -13,16 +13,21 @@ import { avisar, comTrava, confirmar, formatarZap, textoDoErro } from './ui.js';
 import './crm-retornos.css';
 
 const SITUACOES = {
+  perdido: ['Retorno perdido', 'adm-chip--perigo'],
+  sumiu: ['Cliente sumiu', 'adm-chip--marca'],
   atrasado: ['Atrasado', 'adm-chip--perigo'],
-  hoje: ['Hoje', 'adm-chip--alerta'],
+  'em-breve': ['Em até 1 hora', 'adm-chip--alerta'],
+  hoje: ['Hoje', 'adm-chip--roxo'],
   proximo: ['Agendado', ''],
   feito: ['Feito', 'adm-chip--ok'],
 };
 const GRUPOS = [
-  ['atrasado', 'Atrasados', 'O horário já passou: ligue o quanto antes.'],
-  ['hoje', 'Hoje', 'Ainda dá tempo de ligar hoje.'],
+  ['atrasado', 'Atrasados', 'O horário já passou. "Cliente sumiu": tentaram ligar e ele não atendeu (a IA do SDR chama pelo WhatsApp para marcar uma videochamada rápida). "Perdido": ninguém tentou.'],
+  ['hoje', 'Hoje', 'Ainda dá tempo de ligar hoje (amarelo: falta 1 hora ou menos).'],
   ['proximo', 'Próximos dias', ''],
 ];
+/** Cada fase vai para um dos 3 grupos da tela (as fases urgentes ficam juntas em "Atrasados"). */
+const grupoDe = (sit) => (['perdido', 'sumiu', 'atrasado'].includes(sit) ? 'atrasado' : ['hoje', 'em-breve'].includes(sit) ? 'hoje' : sit);
 
 const agoraDe = (ctx) => (ctx.agora ? ctx.agora() : new Date().toISOString());
 const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -112,7 +117,7 @@ export function abrirReagendar(ctx, retorno, aoSalvar) {
  */
 function itemRetorno(r, { ctx, aoMudar, abrirCliente = null }) {
   const agora = agoraDe(ctx);
-  const sit = situacaoRetorno(r.quando, agora, r.feitoEm);
+  const sit = situacaoRetorno(r.quando, agora, r.feitoEm, r.tentativa);
   const [textoSit, classeSit] = SITUACOES[sit];
   const li = el('li', { className: `crm-ret__item crm-ret__item--${sit}` });
 
@@ -289,7 +294,7 @@ export function criarVisaoRetornos({ ctx, abrirCliente, aoMudar }) {
       return;
     }
     const por = { atrasado: [], hoje: [], proximo: [] };
-    for (const r of lista) por[situacaoRetorno(r.quando, agora, r.feitoEm)]?.push(r);
+    for (const r of lista) por[grupoDe(situacaoRetorno(r.quando, agora, r.feitoEm, r.tentativa))]?.push(r);
     const partes = [];
     if (por.atrasado.length) partes.push(`${por.atrasado.length} atrasado${por.atrasado.length === 1 ? '' : 's'}`);
     if (por.hoje.length) partes.push(`${por.hoje.length} para hoje`);

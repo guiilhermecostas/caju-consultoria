@@ -4,10 +4,11 @@
 import { chaveLead } from '../../shared/crm.js';
 import { ErroHttp } from '../lib/erros.js';
 import { hojeSP, localParaUtc, saudacaoSP } from '../lib/tempo.js';
+import { acoesVazio } from './acoes.js';
 
 export const mensagemDeAbertura = (agora) => `Olá ${saudacaoSP(agora)}! Tudo bem?`;
 
-export function criarServicoAbordagem({ repo, whatsapp, crm, config, relogio = () => new Date(), log = console }) {
+export function criarServicoAbordagem({ repo, whatsapp, crm, acoes = acoesVazio, config, relogio = () => new Date(), log = console }) {
   const emAndamento = new Set(); // chaves sendo abordadas agora: dois cliques seguidos não mandam duas mensagens
 
   async function abordar(ator, empresa) {
@@ -35,6 +36,7 @@ export function criarServicoAbordagem({ repo, whatsapp, crm, config, relogio = (
       } catch (erro) {
         log.error('[abordagem] mensagem enviada, mas não consegui registrar no CRM:', erro.message);
       }
+      await acoes.registrar(ator, 'abordagem-whatsapp', { leadId: lead.id, nicho: empresa.nicho ?? existente?.nicho ?? empresa.categoria, regiao: empresa.regiao ?? existente?.regiao });
       return { enviada: true, jaAbordado: false, texto, leadId: lead.id, chatId: whatsapp.idPorNumero(empresa.whatsapp) };
     } finally {
       emAndamento.delete(chave);

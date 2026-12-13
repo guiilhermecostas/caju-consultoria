@@ -1,3 +1,4 @@
+import { semEmailReal } from '../../shared/crm.js';
 // Três implementações da mesma interface: enviar({ para, assunto, html, texto, anexos, chaveIdempotencia }).
 //  · resend   → produção (API do Resend)
 //  · memoria  → testes (guarda o que seria enviado)
@@ -54,4 +55,17 @@ export function criarMailerConsole(log = console) {
       log.info(`\n[e-mail de desenvolvimento] para: ${para}\nassunto: ${assunto}\n${texto}\n`);
     },
   };
+}
+
+/**
+ * Envolve o mailer: e-mail para um endereço "sem e-mail" (cliente que combinou só pelo WhatsApp, ver shared/crm.js) é dispensado
+ * sem erro. Todos os serviços (agenda, lembretes, remarcação) usam este mailer e não precisam saber disso.
+ */
+export function semEnderecoFalso(mailer) {
+  return new Proxy(mailer, {
+    get(alvo, nome) {
+      if (nome !== 'enviar') return Reflect.get(alvo, nome);
+      return async (mensagem) => (semEmailReal(mensagem?.para) ? { ignorado: true } : alvo.enviar(mensagem));
+    },
+  });
 }
