@@ -14,7 +14,7 @@ import { rotasSdr } from './rotas-sdr.js';
 import { rotasSuporte } from './rotas-suporte.js';
 import { rotasMetas } from './rotas-metas.js';
 
-export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, acoes, config, limites, log = console }) {
+export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites, log = console }) {
   const r = Router();
   const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
   const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
@@ -51,7 +51,7 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe
   r.use('/ligacoes', rotasLigacoes({ ligacoes, limites })); // serve Suporte, CRM e SDR: a regra de cada uma está dentro
   r.use('/equipe', rotasEquipe({ equipe }));
   r.use('/atividade', rotasAtividade({ atividade, limites }));
-  r.use('/sdria', rotasSdrIa({ sdria, limites })); // conversas públicas para toda a equipe logada; mudar o que a IA aprendeu é só de dono e acesso total (dentro do roteador)
+  r.use('/sdria', rotasSdrIa({ sdria, sdrAuto, limites })); // conversas públicas para toda a equipe logada; mudar o que a IA aprendeu é só de dono e acesso total (dentro do roteador)
   r.use('/kpi', exigirGestor, rotasKpi({ kpi, limites })); // desempenho da equipe: só dono e quem tem acesso total
   r.use('/', rotasDesempenho({ desempenho, limites })); // /overview: toda pessoa logada · /desempenho: só dono e acesso total (dentro do roteador)
   r.use('/metas', rotasMetas({ metas, limites })); // sem permissão de área: toda pessoa logada tem as suas metas

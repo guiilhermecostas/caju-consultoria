@@ -25,6 +25,10 @@ import { criarServicoLembretes } from './services/lembretes.js';
 import { criarAtendimentoRemarcar } from './services/atendimento-remarcar.js';
 import { criarConversaIa } from './services/prospeccao-ia.js';
 import { criarProspeccao } from './services/prospeccao.js';
+import { criarServicoSdrAuto } from './services/sdr-auto.js';
+import { criarServicoLinks } from './services/links.js';
+import { criarClienteSites } from './lib/parceiro-sites.js';
+import { rotasLinks } from './http/rotas-links.js';
 import { criarFollowup } from './services/followup.js';
 import { criarServicoResultados } from './services/resultados.js';
 import { criarServicoAvisoRetornos } from './services/retornos-aviso.js';
@@ -42,7 +46,7 @@ const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, pain
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
 
-export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {}, sdrIaDeps = {}, followupDeps = {} }) {
+export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {}, sdrIaDeps = {}, followupDeps = {}, sdrAutoDeps = {} }) {
   const lim = { ...LIMITES_PADRAO, ...limites };
   const mailer = semEnderecoFalso(mailerBruto); // cliente que combinou só pelo WhatsApp tem um e-mail "falso": nada é enviado para ele
   const agenda = criarServicoAgenda({ repo, mailer, config, relogio, log });
@@ -61,13 +65,19 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   const abordagem = criarServicoAbordagem({ repo, whatsapp, crm, acoes, config, relogio, log });
   // Prospecção por WhatsApp depois de ligação não atendida. A IA só existe com a chave da Anthropic; prospeccaoDeps: os testes trocam a IA, a espera e o sorteio.
   const iaProspeccao = config.sdr.anthropicKey && config.prospeccao.iaPorDia > 0 ? criarConversaIa({ chave: config.sdr.anthropicKey, modelo: config.prospeccao.iaModelo, esforco: config.prospeccao.iaEsforco, objetivo: config.prospeccao.alvo }) : null;
-  const prospeccao = criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, relogio, log, ia: iaProspeccao, conhecimento: sdria, ...prospeccaoDeps }); // a IA que atende os clientes usa o que a equipe ensinou
+  const prospeccao = criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, acoes, relogio, log, ia: iaProspeccao, conhecimento: sdria, ...prospeccaoDeps }); // a IA que atende os clientes usa o que a equipe ensinou
   prospeccao.ligar();
   // Resultado da reunião (vendeu / não vendeu / venda agendada) e o follow-up da SDR IA para quem não fechou. Um precisa do outro: ligados depois de criados.
   const resultados = criarServicoResultados({ repo, crm, mailer, whatsapp, acoes, config, relogio, log });
   const followup = criarFollowup({ repo, whatsapp, crm, mailer, config, relogio, log, ia: iaProspeccao, conhecimento: sdria, resultados, ...followupDeps });
   resultados.ligarFollowup(followup);
   followup.ligar();
+  // Modo SDR da SDR IA: busca sozinho, cria um site pré-pronto a partir do Instagram (gerador do parceiro), encurta o link e abre a conversa de prospecção.
+  // sdrAutoDeps: os testes trocam o gerador de sites, a espera, o sorteio e a conferência do site por versões falsas.
+  const links = criarServicoLinks({ repo, config });
+  const { cliente: depsCliente = {}, sites: sitesFalso = null, ...depsModoSdr } = sdrAutoDeps;
+  const sitesParceiro = sitesFalso ?? criarClienteSites({ baseUrl: config.sdrAuto.sitesUrl, chave: config.sdrAuto.sitesChave, dominios: config.sdrAuto.sitesDominios, ...depsCliente });
+  const sdrAuto = criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites: sitesParceiro, whatsapp, equipe, acoes, config, relogio, log, ...depsModoSdr });
   const ligacoes = criarServicoLigacoes({ repo, crm, prospeccao, acoes, config, relogio, log });
   const lembretes = criarServicoLembretes({ repo, mailer, whatsapp, config, relogio, log });
   const atendimento = criarAtendimentoRemarcar({ whatsapp, agenda, repo, crm, mailer, config, relogio, log, ...atendimentoDeps }); // atendimentoDeps: os testes controlam a espera e o sorteio
@@ -137,10 +147,13 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, acoes, config, limites: lim, log }));
+  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites: lim, log }));
   api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);
+
+  // ── link curto do site pré-pronto: /l/<código> só redireciona (GET público, sem login) ──
+  app.use('/l', rotasLinks({ links, limites: lim }));
 
   // ── site estático (produção): dist/ + painel em /admin ──
   if (pastaSite) {
@@ -175,6 +188,6 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, acoes };
+  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, sdrAuto, links, acoes };
   return app;
 }

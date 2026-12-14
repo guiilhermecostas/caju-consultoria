@@ -15,7 +15,7 @@ const mudo = { info() {}, warn() {}, error() {} };
 /** Quinta-feira 10/12/2026, 12:00 em São Paulo. Os dias agendáveis são 11 a 17 de dezembro. */
 export const AGORA_PADRAO = '2026-12-10T15:00:00Z';
 
-export async function subir({ limites, agora = AGORA_PADRAO, pastaSite = null, log = mudo, mailerExtra, limitesWs, iceFalso, configExtra, sdrDeps, whatsappDeps, atendimentoDeps, prospeccaoDeps, sdrIaDeps, followupDeps } = {}) {
+export async function subir({ limites, agora = AGORA_PADRAO, pastaSite = null, log = mudo, mailerExtra, limitesWs, iceFalso, configExtra, sdrDeps, whatsappDeps, atendimentoDeps, prospeccaoDeps, sdrIaDeps, followupDeps, sdrAutoDeps } = {}) {
   const relogio = { t: new Date(agora) };
   const hora = () => new Date(relogio.t);
   const repo = criarRepoMemoria({ relogio: hora });
@@ -35,6 +35,7 @@ export async function subir({ limites, agora = AGORA_PADRAO, pastaSite = null, l
     prospeccaoDeps,
     sdrIaDeps,
     followupDeps,
+    sdrAutoDeps,
   });
   const servidor = await new Promise((ok) => {
     const s = app.listen(0, '127.0.0.1', () => ok(s));

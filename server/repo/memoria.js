@@ -20,6 +20,9 @@ const TEMPOS_PROSPECCAO = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em',
 const CAMPOS_FOLLOWUP = ['lead_id', 'nome', 'responsavel_email', 'estado', 'motivo_fim', 'contexto', 'toques', 'msgs_bot', 'tentativas_envio', 'proximo_em', 'ultima_nossa_msg', 'ultima_nossa_em', 'ultima_cliente_em'];
 const TEMPOS_FOLLOWUP = ['proximo_em', 'ultima_nossa_em', 'ultima_cliente_em'];
 const CAMPOS_RESULTADO = ['lead_id', 'resultado', 'servico', 'valor_centavos', 'forma', 'parcelas', 'motivo', 'fechamento_em', 'venda_id', 'motivo_cliente', 'followup_auto', 'registrado_por'];
+// Modo SDR (fila de empresas, configuração e links curtos). Listas fechadas, iguais às do Postgres.
+const CAMPOS_FILA_SDRAUTO = ['estado', 'motivo', 'tentativas', 'site_slug', 'site_url', 'link_codigo', 'prospeccao_id'];
+const CAMPOS_CONFIG_SDRAUTO = ['ligado', 'segmento', 'regiao', 'filtros', 'responsavel_email', 'proximo_em'];
 const pegar = (obj, chaves) => Object.fromEntries(chaves.filter((k) => k in obj).map((k) => [k, obj[k]]));
 const snake = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), v]));
 
@@ -40,6 +43,9 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const prospeccoes = new Map(); // id → linha (prospecção automática por WhatsApp depois de ligação perdida)
   const resultados = new Map(); // agendamento_id → linha (resultado da reunião: vendeu / não vendeu / venda agendada)
   const followups = new Map(); // id → linha (follow-up automático da SDR IA depois de "não vendeu")
+  const sdrAutoFila = new Map(); // id → linha (empresas candidatas do modo SDR)
+  const sdrAutoConfig = { id: 1, ligado: false, segmento: '', regiao: '', filtros: {}, responsavel_email: null, proximo_em: null, atualizado_em: null }; // linha única do modo SDR
+  const linksCurtos = new Map(); // código → { codigo, destino, cliques, ultimo_clique, criado_em }
   const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
   const etiquetas = new Map(); // id → linha
@@ -771,6 +777,95 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     async desempenhoAgendamentos({ desde }) {
       const d = new Date(desde).toISOString();
       return agendamentos.filter((a) => a.criado_em >= d || new Date(a.inicio).toISOString() >= d).map((a) => ({ id: a.id, status: a.status, origem: a.origem ?? 'site', inicio: new Date(a.inicio).toISOString(), criado_em: new Date(a.criado_em).toISOString() }));
+    },
+
+
+    // ───────── modo SDR (prospecção automática com site pré-pronto) ─────────
+    async obterSdrAuto() {
+      return structuredClone(sdrAutoConfig);
+    },
+
+    /** Muda só os campos da lista fechada; devolve a configuração nova. */
+    async salvarSdrAuto(campos) {
+      const novos = structuredClone(pegar(campos, CAMPOS_CONFIG_SDRAUTO));
+      if (novos.proximo_em) novos.proximo_em = new Date(novos.proximo_em).toISOString();
+      Object.assign(sdrAutoConfig, novos, { atualizado_em: agoraIso() });
+      return structuredClone(sdrAutoConfig);
+    },
+
+    /** Põe a empresa na fila. Devolve null se ela já está na fila (ou já foi enviada): nunca duas vezes. */
+    async criarItemSdrAuto({ chave, nome, empresa, nicho = null, regiao = null }) {
+      if ([...sdrAutoFila.values()].some((i) => i.chave === chave && i.estado !== 'descartada')) return null;
+      const t = agoraIso();
+      const linha = { id: randomUUID(), chave, nome, empresa: structuredClone(empresa), nicho, regiao, estado: 'espera', motivo: null, tentativas: 0, site_slug: null, site_url: null, link_codigo: null, prospeccao_id: null, criado_em: t, atualizado_em: t };
+      sdrAutoFila.set(linha.id, linha);
+      return structuredClone(linha);
+    },
+
+    async obterItemSdrAuto(id) {
+      const i = sdrAutoFila.get(id);
+      return i ? structuredClone(i) : null;
+    },
+
+    async atualizarItemSdrAuto(id, campos) {
+      const i = sdrAutoFila.get(id);
+      if (!i) return null;
+      Object.assign(i, structuredClone(pegar(campos, CAMPOS_FILA_SDRAUTO)), { atualizado_em: agoraIso() });
+      return structuredClone(i);
+    },
+
+    /** Passa de um dos estados `de` para `para` UMA vez só (atômico). */
+    async reservarItemSdrAuto(id, de, para) {
+      const i = sdrAutoFila.get(id);
+      if (!i || !de.includes(i.estado)) return null;
+      Object.assign(i, { estado: para, atualizado_em: agoraIso() });
+      return structuredClone(i);
+    },
+
+    /** Itens nos estados pedidos, do mais antigo ao mais novo. */
+    async listarFilaSdrAuto({ estados, limite = 100 }) {
+      return structuredClone([...sdrAutoFila.values()].filter((i) => estados.includes(i.estado)).sort((a, b) => a.criado_em.localeCompare(b.criado_em)).slice(0, limite));
+    },
+
+    /** Os mais recentes de qualquer estado (para o painel). */
+    async listarRecentesSdrAuto({ limite = 20 }) {
+      return structuredClone([...sdrAutoFila.values()].sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)).slice(0, limite));
+    },
+
+    /** Quantos itens passaram para `estado` desde `desdeIso` (usa a última mudança). */
+    async contarFilaSdrAutoDesde(desdeIso, estado) {
+      const desde = new Date(desdeIso).toISOString();
+      return [...sdrAutoFila.values()].filter((i) => i.estado === estado && i.atualizado_em >= desde).length;
+    },
+
+    /** Dentre estas chaves (WhatsApp), quais já têm registro na fila em qualquer estado (inclusive descartada)? */
+    async chavesJaNaFilaSdrAuto(chaves) {
+      const lista = new Set(chaves);
+      return [...new Set([...sdrAutoFila.values()].filter((i) => lista.has(i.chave)).map((i) => i.chave))];
+    },
+
+    async nomesRecentesSdrAuto({ limite = 60 }) {
+      return [...sdrAutoFila.values()].sort((a, b) => b.criado_em.localeCompare(a.criado_em)).slice(0, limite).map((i) => i.nome);
+    },
+
+    // ───────── links curtos (/l/<código>) ─────────
+    /** Devolve false se o código já existe (quem chama sorteia outro). */
+    async criarLinkCurto({ codigo, destino }) {
+      if (linksCurtos.has(codigo)) return false;
+      linksCurtos.set(codigo, { codigo, destino, cliques: 0, ultimo_clique: null, criado_em: agoraIso() });
+      return true;
+    },
+
+    /** Destino do link (ou null). `contar` soma um clique. */
+    async abrirLinkCurto(codigo, { contar = false } = {}) {
+      const l = linksCurtos.get(codigo);
+      if (!l) return null;
+      if (contar) Object.assign(l, { cliques: l.cliques + 1, ultimo_clique: agoraIso() });
+      return l.destino;
+    },
+
+    async linksCurtos(codigos) {
+      return structuredClone(codigos.map((c) => linksCurtos.get(c)).filter(Boolean));
     },
 
     // ───────── prospecção automática (SDR por WhatsApp) ─────────

@@ -164,6 +164,33 @@ export const esquemaBuscaSdr = z.strictObject({
   rodada: z.number({ error: 'Rodada inválida.' }).int({ error: 'Rodada inválida.' }).min(1, { error: 'Rodada inválida.' }).max(5, { error: 'Rodada inválida.' }).default(1),
 });
 
+// Modo SDR da SDR IA: liga/desliga e o que buscar. Só os filtros EXTRAS vêm do navegador: Instagram, WhatsApp e "aberta agora" são sempre
+// obrigatórios e decididos no servidor (por isso o schema é estrito: um campo `instagram` ou `whatsapp` aqui é recusado).
+const faixaModo = (nome, maximo) =>
+  z
+    .strictObject({
+      min: z.number({ error: `${nome} inválido.` }).int({ error: `${nome} inválido.` }).min(0).max(maximo).nullable().default(null),
+      max: z.number({ error: `${nome} inválido.` }).int({ error: `${nome} inválido.` }).min(0).max(maximo).nullable().default(null),
+      semNumero: z.boolean().default(true),
+    })
+    .refine((f) => f.min == null || f.max == null || f.min <= f.max, { error: `O mínimo de ${nome.toLowerCase()} não pode ser maior que o máximo.` });
+const textoModo = (max, msg) => z.string({ error: msg }).transform((s) => limpar(s)).pipe(z.string().max(max, { error: msg }));
+export const esquemaModoSdr = z
+  .strictObject({
+    ligado: z.boolean({ error: 'Valor inválido.' }),
+    segmento: textoModo(LIMITES_SDR.segmento.max, 'Descreva o nicho em até 80 letras.'),
+    local: textoModo(LIMITES_SDR.local.max, 'Região longa demais (até 100 letras).'),
+    filtros: z
+      .strictObject({
+        site: z.enum(ESTADOS_FILTRO, { error: 'Filtro inválido.' }).default('qualquer'),
+        seguidores: faixaModo('Seguidores', SEGUIDORES_MAX).optional(),
+        avaliacoes: faixaModo('Avaliações', AVALIACOES_MAX).optional(),
+      })
+      .optional(),
+  })
+  .refine((d) => !d.ligado || d.segmento.length >= LIMITES_SDR.segmento.min, { path: ['segmento'], error: 'Diga o nicho (mínimo de 2 letras).' })
+  .refine((d) => !d.ligado || d.local.length >= LIMITES_SDR.local.min, { path: ['local'], error: 'Diga a região (bairro, cidade ou estado).' });
+
 // SDR · procurar o CNPJ de empresas já listadas (segunda etapa, cada pedido custa uma pesquisa na web). Só o que identifica a empresa;
 // o servidor refaz toda a higienização (nada daqui vira link ou comando). `id` é o que o próprio servidor gerou na busca.
 const textoOpcional = (max) =>

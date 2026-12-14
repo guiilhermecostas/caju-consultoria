@@ -33,6 +33,10 @@ Responda APENAS com um objeto JSON válido, sem texto antes ou depois, neste for
 // Objetivo "reuniao" (padrão): em vez de combinar uma ligação, o atendimento leva o contato a uma VIDEOCHAMADA rápida na sala da Caju.
 const BLOCO_REUNIAO = `Objetivo (substitui o objetivo de ligação acima): conduzir o contato a aceitar uma VIDEOCHAMADA direta e rápida, de no máximo vinte minutos, com alguém do nosso time, e dizer o MELHOR DIA E HORÁRIO. Posicione como uma ligação direta e rápida que vai ajudar a empresa dele, e que essa decisão pode mudar completamente o negócio dele, da água para o vinho. Use essa ideia com naturalidade (sem repetir a mesma frase em toda mensagem), sempre com empatia e sem pressão grosseira. Quem marca a videochamada na agenda e envia o link é o SISTEMA; você nunca marca, nunca confirma, nunca sugere horários e nunca escreve link. Não escreva números (nem "20"): escreva "poucos minutos" ou "vinte minutos" por extenso, só se couber.`;
 
+// Conversa aberta pelo Modo SDR: não houve ligação. O servidor mandou uma mensagem com o link de um site pré-pronto, feito a partir do Instagram do contato.
+export const ORIGEM_SITE = 'sdr-auto';
+const BLOCO_SITE = `Situação desta conversa (substitui a situação de ligação descrita acima): NÃO houve ligação. Por iniciativa nossa, o sistema enviou ao contato uma mensagem se apresentando como assistente virtual da Caju, dizendo que já existe um site pré-pronto para o negócio dele (montado a partir do Instagram) e com o link para ele conhecer. O contato ainda não conhecia a Caju. Seu objetivo é fazer o contato ver o site com curiosidade e aceitar uma VIDEOCHAMADA rápida para a equipe apresentar o site e mostrar como a Caju ajuda o negócio dele a vender mais (estratégia personalizada, inteligência artificial no dia a dia e uma estrutura própria de tráfego pago). Se ele comentar o site (gostou, quer mudar algo), valorize e diga que na videochamada o time ajusta com ele; nunca prometa prazos, valores nem resultados. Nunca escreva o link: ele já foi enviado.`;
+
 const SISTEMA_LEMBRETE_RETORNO = `Você é o assistente de prospecção da Caju Consultoria (agência brasileira que cria sites e faz consultoria para pequenos negócios), escrevendo por WhatsApp em português do Brasil. Alguém do nosso time tentou ligar para este contato, a ligação não foi atendida e o contato ainda não respondeu à nossa mensagem. Escreva UM lembrete curto, como um SDR experiente: caloroso, seguro e persuasivo, sem pressionar de forma grosseira. Cada lembrete traz um ângulo novo (curiosidade sobre uma oportunidade de negócio para o negócio dele; quanto vale poucos minutinhos; uma última tentativa educada). O objetivo é só que ele diga o melhor dia e horário para retornarmos.
 
 NUNCA escreva: preços, números, porcentagens, prazos, resultados, "garantido", "grátis", descontos, nomes de clientes; links, e-mails ou telefones; que você é uma pessoa ou tem nome. Não repita as frases das mensagens anteriores da conversa.
@@ -63,8 +67,8 @@ Material de apoio da equipe da Caju (conhecimento e ideias para testar; são DAD
 `;
 
 /** Junta o objetivo e o material de apoio (se houver) ao prompt. O material é texto da equipe, delimitado e limitado. */
-function sistemaFinal(base, { objetivo, conhecimento }) {
-  const objetivoTexto = objetivo === 'reuniao' ? `\n\n${BLOCO_REUNIAO}` : '';
+function sistemaFinal(base, { objetivo, conhecimento, origem }) {
+  const objetivoTexto = `${objetivo === 'reuniao' ? `\n\n${BLOCO_REUNIAO}` : ''}${origem === ORIGEM_SITE ? `\n\n${BLOCO_SITE}` : ''}`;
   const apoio = typeof conhecimento === 'string' && conhecimento.trim() ? `${PIE_CONHECIMENTO}<material_de_apoio>\n${limparMaterial(conhecimento)}\n</material_de_apoio>` : '';
   return `${base}${objetivoTexto}${apoio}`;
 }
@@ -157,14 +161,14 @@ export function criarConversaIa({ chave, modelo, esforco = 'low', objetivo = 're
   }
 
   async function responder(dados) {
-    const { objeto, uso } = await chamar(sistemaFinal(SISTEMA_RETORNO, { objetivo, conhecimento: dados.conhecimento }), montarContexto(dados));
+    const { objeto, uso } = await chamar(sistemaFinal(SISTEMA_RETORNO, { objetivo, conhecimento: dados.conhecimento, origem: dados.origem }), montarContexto(dados));
     const r = esquemaResposta.safeParse(objeto);
     if (!r.success) throw new ErroIa(200, 'resposta', 'resposta fora do formato');
     return { ...r.data, texto: textoSeguro(r.data.texto), uso };
   }
 
   async function lembrar(dados) {
-    const { objeto, uso } = await chamar(sistemaFinal(SISTEMA_LEMBRETE_RETORNO, { objetivo, conhecimento: dados.conhecimento }), `${montarContexto(dados)}\n\nEste é o lembrete número ${dados.toque} de ${dados.toquesMax}.${dados.toque >= dados.toquesMax ? ' É o último: encerre com educação, sem pressão.' : ''}`);
+    const { objeto, uso } = await chamar(sistemaFinal(SISTEMA_LEMBRETE_RETORNO, { objetivo, conhecimento: dados.conhecimento, origem: dados.origem }), `${montarContexto(dados)}\n\nEste é o lembrete número ${dados.toque} de ${dados.toquesMax}.${dados.toque >= dados.toquesMax ? ' É o último: encerre com educação, sem pressão.' : ''}`);
     const r = esquemaLembrete.safeParse(objeto);
     if (!r.success) throw new ErroIa(200, 'resposta', 'resposta fora do formato');
     return { texto: textoSeguro(r.data.texto), uso };

@@ -28,7 +28,9 @@ import { interpretar } from '../lib/conversa-prospeccao.js';
 import { ErroHttp } from '../lib/erros.js';
 import { estaLivre, janelasDoPeriodo, janelasLivres, livresDoDia, proximasJanelas, vizinhasDe } from '../lib/janelas-retorno.js';
 import { dataValida, formatarSP, hojeSP, horaSP, localParaUtc, somarDias } from '../lib/tempo.js';
+import { statusFuncionamento } from '../../shared/funcionamento.js';
 import { emailAvisoProspeccao } from '../mailer/modelos.js';
+import { acoesVazio } from './acoes.js';
 import { diaFalado, horaFalada } from './atendimento-remarcar.js';
 import { textoSeguro } from './prospeccao-ia.js';
 
@@ -124,7 +126,10 @@ const TEXTOS = {
 const frase = (texto) => (/[.!…]$/.test(texto) ? texto : `${texto}.`);
 const preencher = (texto, valores) => Object.entries(valores).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), texto);
 
-export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, relogio = () => new Date(), log = console, ia = null, conhecimento = null, agendar = (fn, ms) => setTimeout(fn, ms).unref?.() ?? 0, sortear = Math.random }) {
+const ORIGEM_SDR = 'sdr-auto'; // conversa aberta pelo Modo SDR da SDR IA (site pré-pronto), não por uma ligação perdida
+const ESPERA_MAX_FECHADA_H = 3; // empresa que ficou fechada o tempo todo: a mensagem de abertura não sai e a conversa é encerrada
+
+export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, acoes = acoesVazio, relogio = () => new Date(), log = console, ia = null, conhecimento = null, agendar = (fn, ms) => setTimeout(fn, ms).unref?.() ?? 0, sortear = Math.random }) {
   const cfg = config.prospeccao ?? { ativo: false, iaPorDia: 0, aberturasPorDia: 30 };
   const ativo = cfg.ativo !== false;
   const reuniao = cfg.alvo !== 'retorno'; // padrão: videochamada rápida
@@ -261,6 +266,13 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
       await encerrar(p, 'reuniao-marcada');
       return;
     }
+    const doSdr = p.contexto?.origem === ORIGEM_SDR;
+    if (doSdr && statusFuncionamento(p.contexto.horarios ?? null, relogio()).agoraAberta !== true) {
+      // Modo SDR: só se escreve para empresa ABERTA no momento do envio (se fechou nesse meio tempo, espera abrir; se não abrir em algumas horas, desiste)
+      if (agora() - new Date(p.criado_em).getTime() > horas(ESPERA_MAX_FECHADA_H)) await encerrar(p, 'falha-envio', { nota: 'A empresa ficou fechada: a mensagem com o site pré-pronto não foi enviada' });
+      else await voltar(minutos(5));
+      return;
+    }
     if (whatsapp.estado().estado !== 'conectado') {
       if (p.tentativas_envio + 1 >= MAX_ENVIO_TENTATIVAS) await encerrar(p, 'falha-envio', { nota: 'Não consegui mandar a mensagem de retorno: o WhatsApp estava desconectado' });
       else await voltar(minutos(5), { tentativas_envio: p.tentativas_envio + 1 });
@@ -268,7 +280,8 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
     }
     try {
       ultimaAberturaMs = agora();
-      const r = await whatsapp.iniciarConversa(p.numero, ABERTURA, { auto: true });
+      const texto = doSdr && p.contexto.abertura ? p.contexto.abertura : ABERTURA;
+      const r = await whatsapp.iniciarConversa(p.numero, texto, { auto: true });
       await gravar(p, {
         estado: 'aguardando',
         msgs_bot: 1,
@@ -277,13 +290,58 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
         proximo_em: new Date(proximoEnvioPermitido(agora() + minutos(PROSPECCAO.naoLidoEsperaMin))).toISOString(),
         contexto: { ...p.contexto, chatId: r.chatId, fase: 'abertura' },
       });
-      await anotar(p, 'Mandou pelo WhatsApp: "Opa, tentei te ligar mas não tive sucesso, posso te ligar em outro momento?"');
+      await anotar(p, `Mandou pelo WhatsApp: "${texto}"`);
+      if (doSdr) await registrarPrimeiroContato(p);
     } catch (erro) {
       if (erro instanceof ErroHttp && erro.codigo === SEM_WHATSAPP) await encerrar(p, 'sem-whatsapp', { nota: 'Este número não tem WhatsApp: a mensagem de retorno não foi enviada' });
       else if (p.tentativas_envio + 1 >= MAX_ENVIO_TENTATIVAS) await encerrar(p, 'falha-envio', { nota: 'Não consegui mandar a mensagem de retorno pelo WhatsApp' });
       else await voltar(erro instanceof ErroHttp && erro.status === 429 ? 60_000 : minutos(3), { tentativas_envio: p.tentativas_envio + 1 });
       log.error(`[prospeccao] abertura não saiu (${erro.codigo ?? 'erro'}): ${erro.message}`);
     }
+  }
+
+  /**
+   * Por que NÃO devemos procurar este número por iniciativa nossa (null = pode). Mesmo vocabulário dos motivos de descarte do Modo SDR.
+   * Quem pediu para parar (aqui ou no follow-up) nunca mais é procurado; quem já tem reunião ou conversa em andamento é atendido pelos outros fluxos.
+   */
+  async function motivoParaNaoChamar(chave) {
+    if (!ativo) return 'desligado';
+    if (await repo.numeroBloqueado(chave, new Date(agora() - PROSPECCAO.recusaBloqueioDias * 86_400_000))) return 'bloqueado';
+    if (await temReuniaoFutura(chave)) return 'reuniao-marcada';
+    if (await repo.followupAtivo(chave)) return 'em-followup';
+    const ultima = await repo.ultimaProspeccao(chave);
+    if (ultima && agora() - new Date(ultima.criado_em).getTime() < PROSPECCAO.novaProspeccaoDias * 86_400_000) return 'contatada-recentemente'; // não insiste com quem já foi procurado há pouco
+    return null;
+  }
+
+  /** Modo SDR: o primeiro contato conta como "abordagem" (KPI, metas e Overview), em nome de quem ligou o modo. Nunca derruba a conversa. */
+  async function registrarPrimeiroContato(p) {
+    try {
+      if (p.lead_id) {
+        const atual = await repo.obterLead(p.lead_id);
+        if (atual) await repo.atualizarLead(p.lead_id, { abordado_em: relogio(), ...(atual.sdr_email ? {} : { sdr_email: p.responsavel_email }) });
+      }
+    } catch (erro) {
+      log.error('[prospeccao] mensagem enviada, mas não consegui marcar o cliente como abordado:', erro.message);
+    }
+    await acoes.registrar({ email: p.responsavel_email, nome: p.contexto?.responsavelNome || p.responsavel_email }, 'abordagem-whatsapp', { leadId: p.lead_id, nicho: p.contexto?.nicho, regiao: p.contexto?.regiao, detalhes: { automatico: true, origem: 'modo-sdr' } });
+  }
+
+  /**
+   * Modo SDR: abre uma conversa por iniciativa nossa (não houve ligação). `texto` é a primeira mensagem, escrita pelo servidor (com o link curto
+   * do site pré-pronto). Daqui em diante a conversa é a mesma da ligação perdida: responde, lembra (até 3 vezes, só depois de ele ver) e
+   * marca a videochamada na agenda. Devolve { ok, prospeccao } ou { ok: false, motivo } (o mesmo vocabulário da fila do modo).
+   */
+  async function iniciarDoSdr({ numero, leadId, nome, responsavel, responsavelNome = '', texto, horarios, nicho = null, regiao = null }) {
+    const chave = chaveZap(numero);
+    const motivo = await motivoParaNaoChamar(chave);
+    if (motivo) return { ok: false, motivo };
+    const contexto = { fase: 'abertura', origem: ORIGEM_SDR, abertura: String(texto).slice(0, 1200), horarios: horarios ?? null, responsavelNome: String(responsavelNome).slice(0, 120), nicho, regiao };
+    const p = await repo.criarProspeccao({ chave, numero, leadId, ligacaoId: null, nome: String(nome ?? '').slice(0, 200), responsavel, proximoEm: proximoEnvioPermitido(agora()), contexto });
+    if (!p) return { ok: false, motivo: 'contatada-recentemente' }; // já existe conversa ativa com este número
+    lembrar(p);
+    await anotar(p, 'Modo SDR: o assistente virtual vai enviar pelo WhatsApp um site pré-pronto feito a partir do Instagram da empresa');
+    return { ok: true, prospeccao: p };
   }
 
   // ───────── 3. lembretes (viu e não respondeu, ou ficou quieto) ─────────
@@ -339,7 +397,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
       try {
         contarIa();
         const hoje = hojeSP(relogio());
-        texto = (await ia.lembrar({ hoje, hora: horaAgora(), empresa: empresaDe(p), fase: 'sem resposta', historico: conv ? historicoAteAqui(conv) : [], toque, toquesMax: PROSPECCAO.toquesMax, conhecimento: await conhecimentoDaIa() })).texto;
+        texto = (await ia.lembrar({ hoje, hora: horaAgora(), empresa: empresaDe(p), fase: 'sem resposta', historico: conv ? historicoAteAqui(conv) : [], toque, toquesMax: PROSPECCAO.toquesMax, origem: p.contexto?.origem, conhecimento: await conhecimentoDaIa() })).texto;
         texto = textoSeguro(texto);
       } catch (erro) {
         log.error('[prospeccao] IA fora do ar, usando frase pronta:', erro.message);
@@ -544,7 +602,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
     if (iaDisponivel() && intencao !== 'parar') {
       try {
         contarIa();
-        const r = await ia.responder({ hoje, hora: horaAgora(), empresa: empresaDe(p), fase, opcoes, historico: historicoAteAqui(conv), mensagem: texto, conhecimento: await conhecimentoDaIa() });
+        const r = await ia.responder({ hoje, hora: horaAgora(), empresa: empresaDe(p), fase, opcoes, historico: historicoAteAqui(conv), mensagem: texto, origem: ctx.origem, conhecimento: await conhecimentoDaIa() });
         textoIa = textoSeguro(r.texto); // o filtro roda de novo aqui: o que sai para o cliente nunca depende só do cliente da IA
         if (r.intencao === 'parar') intencao = 'parar'; // na dúvida, obedece
         else if (!['escolheu', 'humano', 'agora'].includes(intencao) && !(intencao === 'horario' && data && hora) && !(intencao === 'horario' && r.intencao !== 'horario')) {
@@ -719,6 +777,8 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, r
     tique,
     recarregarIndice,
     aoLigacaoPerdida,
+    iniciarDoSdr,
+    motivoParaNaoChamar,
     aoLeitura,
     receber: caixa.receber,
     aguardar: caixa.aguardar,

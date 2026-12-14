@@ -25,6 +25,12 @@ const followup = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em:
 // date do Postgres sai como texto 'AAAA-MM-DD' (o driver o transformaria em Date no fuso do servidor).
 const SELECT_RESULTADO = `r.id, r.agendamento_id, r.lead_id, r.resultado, r.servico, r.valor_centavos, r.forma, r.parcelas, r.motivo, r.fechamento_em::text as fechamento_em, r.venda_id, r.motivo_cliente, r.followup_auto, r.fechamento_avisado_em, r.registrado_por, r.registrado_em, r.atualizado_em`;
 const resultado = (r) => (r ? { ...r, valor_centavos: r.valor_centavos === null ? null : Number(r.valor_centavos), fechamento_avisado_em: r.fechamento_avisado_em ? iso(r.fechamento_avisado_em) : null, registrado_em: iso(r.registrado_em), atualizado_em: iso(r.atualizado_em) } : null);
+// Modo SDR (fila de empresas, configuração e links curtos): listas fechadas, nome de coluna nunca vem do cliente.
+const COLUNAS_FILA_SDRAUTO = ['estado', 'motivo', 'tentativas', 'site_slug', 'site_url', 'link_codigo', 'prospeccao_id'];
+const COLUNAS_CONFIG_SDRAUTO = ['ligado', 'segmento', 'regiao', 'filtros', 'responsavel_email', 'proximo_em'];
+const configSdrAuto = (r) => ({ id: 1, ligado: false, segmento: '', regiao: '', filtros: {}, responsavel_email: null, proximo_em: null, atualizado_em: null, ...(r ?? {}), ...(r ? { proximo_em: r.proximo_em ? iso(r.proximo_em) : null, atualizado_em: iso(r.atualizado_em) } : {}) });
+const itemSdrAuto = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) } : null);
+const linkCurto = (r) => (r ? { ...r, cliques: Number(r.cliques), ultimo_clique: r.ultimo_clique ? iso(r.ultimo_clique) : null, criado_em: iso(r.criado_em) } : null);
 const prospeccao = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em), proximo_em: r.proximo_em ? iso(r.proximo_em) : null, ultima_nossa_em: r.ultima_nossa_em ? iso(r.ultima_nossa_em) : null, ultima_cliente_em: r.ultima_cliente_em ? iso(r.ultima_cliente_em) : null, lida_em: r.lida_em ? iso(r.lida_em) : null } : null);
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
@@ -789,6 +795,84 @@ export function criarRepoPostgres(db) {
     async desempenhoAgendamentos({ desde }) {
       const r = await q('desempenhoAgendamentos', 'select id, status, origem, inicio, criado_em from public.caju_agendamentos where criado_em >= $1 or inicio >= $1 limit 50000', [new Date(desde).toISOString()]);
       return r.rows.map((a) => ({ id: a.id, status: a.status, origem: a.origem ?? 'site', inicio: iso(a.inicio), criado_em: iso(a.criado_em) }));
+    },
+
+    // ───────── modo SDR (prospecção automática com site pré-pronto) ─────────
+    async obterSdrAuto() {
+      return configSdrAuto((await q('obterSdrAuto', 'select * from public.caju_sdrauto_config where id = 1')).rows[0]);
+    },
+
+    /** Muda só os campos da lista fechada (cria a linha única se ainda não existe); devolve a configuração nova. */
+    async salvarSdrAuto(campos) {
+      const chaves = COLUNAS_CONFIG_SDRAUTO.filter((c) => c in campos);
+      await q('salvarSdrAuto', 'insert into public.caju_sdrauto_config (id) values (1) on conflict (id) do nothing');
+      if (chaves.length) {
+        const sets = chaves.map((c, i) => `${c} = $${i + 1}${c === 'filtros' ? '::jsonb' : ''}`).join(', ');
+        const valores = chaves.map((c) => (c === 'filtros' ? JSON.stringify(campos[c] ?? {}) : c === 'proximo_em' && campos[c] ? iso(campos[c]) : campos[c] ?? null));
+        await q('salvarSdrAuto', `update public.caju_sdrauto_config set ${sets}, atualizado_em = now() where id = 1`, valores);
+      }
+      return this.obterSdrAuto();
+    },
+
+    /** Põe a empresa na fila. Devolve null se ela já está na fila (ou já foi enviada): índice único parcial. */
+    async criarItemSdrAuto({ chave, nome, empresa, nicho = null, regiao = null }) {
+      const r = await q('criarItemSdrAuto', 'insert into public.caju_sdrauto_fila (chave, nome, empresa, nicho, regiao) values ($1, $2, $3::jsonb, $4, $5) on conflict do nothing returning *', [chave, nome, JSON.stringify(empresa), nicho, regiao]);
+      return itemSdrAuto(r.rows[0]);
+    },
+
+    async obterItemSdrAuto(id) {
+      return itemSdrAuto((await q('obterItemSdrAuto', 'select * from public.caju_sdrauto_fila where id = $1', [id])).rows[0]);
+    },
+
+    async atualizarItemSdrAuto(id, campos) {
+      const chaves = COLUNAS_FILA_SDRAUTO.filter((c) => c in campos);
+      if (!chaves.length) return this.obterItemSdrAuto(id);
+      const sets = chaves.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const r = await q('atualizarItemSdrAuto', `update public.caju_sdrauto_fila set ${sets}, atualizado_em = now() where id = $1 returning *`, [id, ...chaves.map((c) => campos[c] ?? null)]);
+      return itemSdrAuto(r.rows[0]);
+    },
+
+    /** Passa de um dos estados `de` para `para` UMA vez só (atômico no banco). */
+    async reservarItemSdrAuto(id, de, para) {
+      return itemSdrAuto((await q('reservarItemSdrAuto', 'update public.caju_sdrauto_fila set estado = $3, atualizado_em = now() where id = $1 and estado = any($2::text[]) returning *', [id, de, para])).rows[0]);
+    },
+
+    async listarFilaSdrAuto({ estados, limite = 100 }) {
+      return (await q('listarFilaSdrAuto', 'select * from public.caju_sdrauto_fila where estado = any($1::text[]) order by criado_em asc limit $2', [estados, limite])).rows.map(itemSdrAuto);
+    },
+
+    async listarRecentesSdrAuto({ limite = 20 }) {
+      return (await q('listarRecentesSdrAuto', 'select * from public.caju_sdrauto_fila order by atualizado_em desc limit $1', [limite])).rows.map(itemSdrAuto);
+    },
+
+    async contarFilaSdrAutoDesde(desdeIso, estado) {
+      return Number((await q('contarFilaSdrAutoDesde', 'select count(*) as n from public.caju_sdrauto_fila where estado = $2 and atualizado_em >= $1', [iso(desdeIso), estado])).rows[0].n);
+    },
+
+    async chavesJaNaFilaSdrAuto(chaves) {
+      if (!chaves.length) return [];
+      return (await q('chavesJaNaFilaSdrAuto', 'select distinct chave from public.caju_sdrauto_fila where chave = any($1::text[])', [chaves])).rows.map((r) => r.chave);
+    },
+
+    async nomesRecentesSdrAuto({ limite = 60 }) {
+      return (await q('nomesRecentesSdrAuto', 'select nome from public.caju_sdrauto_fila order by criado_em desc limit $1', [limite])).rows.map((r) => r.nome);
+    },
+
+    // ───────── links curtos (/l/<código>) ─────────
+    /** Devolve false se o código já existe (quem chama sorteia outro). */
+    async criarLinkCurto({ codigo, destino }) {
+      return (await q('criarLinkCurto', 'insert into public.caju_links (codigo, destino) values ($1, $2) on conflict do nothing returning codigo', [codigo, destino])).rows.length === 1;
+    },
+
+    /** Destino do link (ou null). `contar` soma um clique. */
+    async abrirLinkCurto(codigo, { contar = false } = {}) {
+      const sql = contar ? 'update public.caju_links set cliques = cliques + 1, ultimo_clique = now() where codigo = $1 returning destino' : 'select destino from public.caju_links where codigo = $1';
+      return (await q('abrirLinkCurto', sql, [codigo])).rows[0]?.destino ?? null;
+    },
+
+    async linksCurtos(codigos) {
+      if (!codigos.length) return [];
+      return (await q('linksCurtos', 'select * from public.caju_links where codigo = any($1::text[])', [codigos])).rows.map(linkCurto);
     },
 
     // ───────── prospecção automática (SDR por WhatsApp) ─────────

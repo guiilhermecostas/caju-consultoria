@@ -1,11 +1,13 @@
 // SDR IA: chat com a IA que atende os clientes pelo WhatsApp, no estilo dos chats de IA (tela cheia, caixa de mensagem grande, menu ☰).
 //  · As conversas são PÚBLICAS: toda a equipe vê, aprende e ensina. Tudo fica salvo; "Novo chat" começa outro assunto.
 //  · Ninguém precisa "salvar": a cada mensagem a IA grava sozinha o que aprendeu (aparece como "Aprendi e guardei").
+//  · O botão "Modo SDR" (sdria-modo.js) liga a IA no automático: 1 empresa nova a cada 10 min, com site pronto, para marcar videochamada.
 //  · O menu ☰ abre a lista de conversas e, logo abaixo, o que a IA aprendeu (só dono e acesso total ligam/desligam, editam e apagam).
 // Texto da equipe e da IA entra SEMPRE por textContent; links só se forem http(s).
 import { LIMITES_SDRIA, TIPOS_CONHECIMENTO } from '../../shared/sdr-ia.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { el, urlSegura } from './dom.js';
+import { criarModoSdr } from './sdria-modo.js';
 import { avisar, comTrava, confirmar, dataHora, textoDoErro } from './ui.js';
 import './sdria.css';
 
@@ -39,6 +41,7 @@ export function criarSdrIa({ raiz, aoSessaoExpirar, usuario = () => null }) {
   const refs = {};
   let montado = false;
   let rodada = 0;
+  const modo = criarModoSdr({ aoSessaoExpirar }); // Modo SDR: a IA chama 1 empresa nova a cada 10 min (painel à direita)
 
   const falha = (err) => {
     if (aoSessaoExpirar(err)) return true;
@@ -59,7 +62,7 @@ export function criarSdrIa({ raiz, aoSessaoExpirar, usuario = () => null }) {
     refs.novo = el('button', { className: 'sdria-btn-icone', type: 'button', title: 'Novo chat', 'data-rastro': 'Novo chat da SDR IA' }, icone(ICONES.novo));
     refs.novo.setAttribute('aria-label', 'Novo chat');
     refs.novo.addEventListener('click', novoChat);
-    const barra = el('header', { className: 'sdria-barra' }, refs.menu, refs.titulo, refs.novo);
+    const barra = el('header', { className: 'sdria-barra' }, refs.menu, refs.titulo, modo.botao, refs.novo);
 
     refs.saudacao = el('h2', { className: 'sdria-saudacao' });
     refs.sugestoes = el('div', { className: 'sdria-sugestoes' }, ...SUGESTOES.map((s) => {
@@ -132,7 +135,7 @@ export function criarSdrIa({ raiz, aoSessaoExpirar, usuario = () => null }) {
     });
 
     refs.config = el('p', { className: 'adm-aviso sdria-config', hidden: true, textContent: 'A SDR IA ainda não está ativa: falta a chave do Claude (ANTHROPIC_API_KEY) no servidor.' });
-    refs.chat = el('div', { className: 'sdria', 'data-modo': 'inicio' }, barra, refs.config, refs.palco, refs.fundo, refs.gaveta);
+    refs.chat = el('div', { className: 'sdria', 'data-modo': 'inicio' }, barra, refs.config, refs.palco, refs.fundo, refs.gaveta, modo.fundo, modo.painel);
     raiz.replaceChildren(refs.chat);
   }
 
@@ -398,9 +401,11 @@ export function criarSdrIa({ raiz, aoSessaoExpirar, usuario = () => null }) {
       montar();
       desenharMensagens({ rolar: false });
       carregar({ silencioso: false });
+      modo.iniciar();
     },
     fechar() {
       rodada += 1; // resposta que chegar depois de sair da aba é ignorada
+      modo.parar();
       if (montado && estado.gaveta) alternarGaveta(false);
     },
   };

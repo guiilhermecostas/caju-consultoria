@@ -27,7 +27,7 @@ const rotaReuniao = {
 };
 
 // Sinalização das salas de vídeo: WebSocket repassado para a API.
-const PROXY = { '/api': API, '/ws': { target: API.replace('http', 'ws'), ws: true } };
+const PROXY = { '/api': API, '^/l/[0-9A-Za-z]+$': API, '/ws': { target: API.replace('http', 'ws'), ws: true } };
 
 export default {
   base: '/',

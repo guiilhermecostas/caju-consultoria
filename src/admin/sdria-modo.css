@@ -1,0 +1,81 @@
+/* SDR IA · Modo SDR: botão na barra do chat + painel que desliza pela direita (tela cheia no celular). Alvos de toque ≥ 44 px, campos ≥ 16 px. */
+.sdrm-botao { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; max-width: 46vw; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font: 700 14px var(--sans); cursor: pointer; white-space: nowrap; }
+.sdrm-botao:hover { border-color: var(--ink); }
+.sdrm-botao span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.sdrm-ponto { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #aab2c0; }
+.sdrm-ponto[data-estado='ligado'] { background: #1faa59; box-shadow: 0 0 0 4px rgba(31, 170, 89, 0.2); }
+
+.sdrm-fundo { position: absolute; inset: 0; z-index: 7; background: rgba(11, 26, 51, 0.35); }
+.sdrm { position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(520px, 100%); display: flex; flex-direction: column; background: #fff; border-left: 1px solid var(--line); box-shadow: -10px 0 40px -20px rgba(11, 26, 51, 0.6); animation: sdrm-entra 0.22s ease; }
+@keyframes sdrm-entra { from { transform: translateX(10%); opacity: 0; } to { transform: none; opacity: 1; } }
+.sdrm[hidden], .sdrm-fundo[hidden] { display: none; }
+.sdrm__topo { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--line); }
+.sdrm__topo h2 { margin: 0; font: 800 20px var(--display); letter-spacing: -0.02em; }
+.sdrm-x { font-size: 30px; line-height: 1; }
+.sdrm__corpo { flex: 1; min-height: 0; display: grid; align-content: start; gap: 14px; padding: 16px 20px 28px; overflow-y: auto; overscroll-behavior: contain; }
+
+.sdrm-intro { margin: 0; font-size: 14.5px; line-height: 1.55; color: #26344f; }
+.sdrm-dica { margin: 0; font-size: 13.5px; color: var(--muted); }
+.sdrm-dica[hidden] { display: none; }
+.sdrm-alerta { margin: 0; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.sdrm-alerta[hidden] { display: none; }
+.sdrm-alerta--aviso { background: #fff2c2; color: #5b4700; }
+.sdrm-alerta ul { margin: 6px 0 0; padding-left: 18px; }
+
+.sdrm-linha-chave { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 16px; }
+.sdrm-linha-chave strong { display: block; font-size: 16px; }
+.sdrm-chave__estado { display: block; font-size: 13.5px; color: var(--muted); }
+.sdrm-chave { position: relative; flex: none; width: 62px; height: 44px; border: 0; border-radius: 999px; background: #c5ccd8; cursor: pointer; transition: background 0.18s; }
+.sdrm-chave[aria-checked='true'] { background: #1faa59; }
+.sdrm-chave:disabled { opacity: 0.5; cursor: not-allowed; }
+.sdrm-chave:focus-visible { outline: 3px solid var(--azul); outline-offset: 3px; }
+.sdrm-chave__bola { position: absolute; top: 5px; left: 5px; width: 34px; height: 34px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(11, 26, 51, 0.35); transition: transform 0.18s; }
+.sdrm-chave[aria-checked='true'] .sdrm-chave__bola { transform: translateX(18px); }
+
+.sdrm-form { display: grid; gap: 12px; }
+.sdrm-titulo { margin: 6px 0 0; font: 800 15px var(--display); letter-spacing: -0.01em; }
+.sdrm-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sdrm-fixas { display: grid; gap: 6px; padding: 10px 14px; border-radius: 14px; background: var(--bg); }
+.sdrm-fixas__titulo { font-size: 12.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.sdrm-regras { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.sdrm-regras li { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14.5px; }
+.sdrm-regras li::before { content: '✓'; display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 12px; }
+.sdrm-filtro { display: grid; gap: 8px; }
+.sdrm-filtro__nome { font-weight: 700; font-size: 14px; }
+.sdrm-faixa { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sdrm-form .adm-campo input[type='text'] { min-height: 48px; font-size: 16px; }
+.sdrm-form .adm-check { min-height: 44px; }
+.sdrm-erro { margin: 0; color: var(--perigo); font-weight: 600; font-size: 14px; }
+.sdrm-erro:empty { display: none; }
+.sdrm-form .adm-btn[hidden] { display: none; }
+.sdrm-form .adm-btn { min-height: 48px; }
+.sdrm-form .adm-btn:disabled { opacity: 0.5; cursor: default; }
+
+.sdrm-andamento { display: grid; gap: 10px; }
+.sdrm-status { margin: 0; font-size: 14.5px; overflow-wrap: anywhere; }
+.sdrm-numeros { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.sdrm-numeros dt { font-size: 12.5px; color: var(--muted); font-weight: 700; }
+.sdrm-numeros dd { margin: 0 0 6px; font: 800 18px var(--display); }
+.sdrm-recentes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sdrm-rec { display: grid; gap: 6px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 14px; min-width: 0; }
+.sdrm-rec__corpo { display: grid; gap: 1px; min-width: 0; }
+.sdrm-rec__nome { overflow-wrap: anywhere; font-size: 15px; }
+.sdrm-rec__sub { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.sdrm-rec__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; }
+.sdrm-rec__quando { color: var(--muted); }
+.sdrm-rec__link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; overflow-wrap: anywhere; }
+.sdrm-selo { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(11, 26, 51, 0.08); }
+.sdrm-selo--ok { background: #d9f5e3; color: #0d5a2c; }
+.sdrm-selo--andamento { background: #e3ecff; color: #1f3f9a; }
+.sdrm-selo--erro { background: #ffe3e0; color: #8a1a10; }
+
+/* barra do chat: título encolhe, o botão do modo fica sempre inteiro */
+.sdria-barra__titulo { min-width: 0; }
+
+@media (max-width: 560px) {
+  .sdrm { width: 100%; border-left: 0; }
+  .sdrm-grade, .sdrm-faixa { grid-template-columns: 1fr; }
+  .sdrm__corpo { padding: 14px 14px 28px; }
+  .sdrm-botao { padding: 0 12px; max-width: 42vw; }
+}
+@media (prefers-reduced-motion: reduce) { .sdrm { animation: none; } .sdrm-chave, .sdrm-chave__bola { transition: none; } }

@@ -14,6 +14,13 @@ function urlHttps(valor, producao, nome) {
   return u.origin;
 }
 
+function urlComCaminho(valor, producao, nome) {
+  const u = new URL(valor);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && !producao)) throw new Error(`${nome} precisa ser https:// (http só fora de produção)`);
+  if (u.username || u.password) throw new Error(`${nome} não pode ter usuário e senha`);
+  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+}
+
 function inteiro(valor, nome, min, max) {
   const n = Number(valor);
   if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${nome} precisa ser um número inteiro entre ${min} e ${max}`);
@@ -127,6 +134,15 @@ export function carregarConfig(env = process.env) {
       iaEsforco: ['low', 'medium', 'high'].includes(ler('PROSPECCAO_IA_ESFORCO')) ? ler('PROSPECCAO_IA_ESFORCO') : 'low',
       iaPorDia: inteiro(ler('PROSPECCAO_IA_POR_DIA') || '400', 'PROSPECCAO_IA_POR_DIA', 0, 5000), // chamadas à IA por dia; passou disso, frases prontas
       aberturasPorDia: inteiro(ler('PROSPECCAO_ABERTURAS_POR_DIA') || '30', 'PROSPECCAO_ABERTURAS_POR_DIA', 1, 500), // conversas novas por dia (protege o número contra bloqueio)
+    },
+    // Modo SDR da SDR IA: prospecção automática com um site pré-pronto (feito pelo gerador de sites de um parceiro) a partir do Instagram.
+    // A chave do parceiro só existe aqui, no servidor. Sem ela, o modo não liga. O endereço do site publicado só é aceito nestes domínios.
+    sdrAuto: {
+      sitesUrl: ler('PAINEL_SITES_URL') ? urlComCaminho(ler('PAINEL_SITES_URL'), producao, 'PAINEL_SITES_URL') : 'https://sinaiscertos-sistema.vercel.app/api/v1',
+      sitesChave: ler('PAINEL_SITES_API_KEY'),
+      sitesDominios: (ler('PAINEL_SITES_DOMINIOS') || 'vercel.app').split(',').map((d) => d.trim().toLowerCase()).filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)),
+      porDia: inteiro(ler('SDRAUTO_POR_DIA') || '40', 'SDRAUTO_POR_DIA', 1, 200), // empresas novas chamadas por dia (protege o número de WhatsApp contra bloqueio)
+      buscasPorDia: inteiro(ler('SDRAUTO_BUSCAS_POR_DIA') || '6', 'SDRAUTO_BUSCAS_POR_DIA', 1, 50), // buscas inteligentes que o modo pode gastar por dia
     },
     // Follow-up da SDR IA depois de uma reunião sem venda (WhatsApp). A IA usa a mesma chave e o mesmo modelo da prospecção.
     followup: {
