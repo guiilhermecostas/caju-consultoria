@@ -137,7 +137,8 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
 .adm-painel { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; }
 .adm-conteudo { min-width: 0; }
 .adm-lateral { position: sticky; top: 88px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.adm-nav { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border-radius: 14px; border: 1.5px solid transparent; background: none; font-weight: 700; font-size: 16px; color: var(--muted); text-align: left; transition: background-color 0.15s ease, color 0.15s ease; }
+.adm-nav { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 48px; padding: 0 16px; border-radius: 14px; border: 1.5px solid transparent; background: none; font-weight: 700; font-size: 16px; color: var(--muted); text-align: left; transition: background-color 0.15s ease, color 0.15s ease; }
+.adm-nav > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adm-nav svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .adm-nav:hover { background: rgba(11, 26, 51, 0.06); color: var(--ink); }
 .adm-nav[aria-current='page'] { background: var(--ink); color: #fff; border-color: var(--ink); }
@@ -145,17 +146,19 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
 .adm-nav--avulso { margin-bottom: 8px; }
 
 /* ── menu em grupos (Agendamento · Clientes · Time): no computador, grupos que abrem e fecham na barra lateral ── */
-.adm-grupo-nav { display: grid; gap: 2px; align-content: start; min-width: 0; }
+.adm-grupo-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; min-width: 0; }
 .adm-grupo-nav + .adm-grupo-nav { margin-top: 12px; }
 .adm-grupo-nav__cab { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: 800 12.5px var(--sans); letter-spacing: 0.07em; text-transform: uppercase; text-align: left; cursor: pointer; }
 .adm-grupo-nav__cab:hover { background: rgba(11, 26, 51, 0.06); color: var(--ink); }
 .adm-grupo-nav__icone { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .adm-grupo-nav__seta { flex: none; width: 18px; height: 18px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
 .adm-grupo-nav--aberto .adm-grupo-nav__seta { transform: rotate(180deg); }
-.adm-grupo-nav__atual { margin-left: 2px; padding: 1px 8px; border-radius: 999px; background: rgba(11, 26, 51, 0.08); color: var(--ink); font-size: 11.5px; font-weight: 800; letter-spacing: 0; text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.adm-grupo-nav__atual { flex: 0 1 auto; margin-left: 2px; padding: 1px 8px; border-radius: 999px; background: rgba(11, 26, 51, 0.08); color: var(--ink); font-size: 11.5px; font-weight: 800; letter-spacing: 0; text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .adm-grupo-nav__atual:empty { display: none; }
+.adm-grupo-nav__cab > span:first-of-type { flex: none; }
+.adm-grupo-nav--aberto .adm-grupo-nav__atual { display: none; } /* com o grupo aberto a sub-aba ativa já aparece marcada logo abaixo: o chip só repetiria */
 .adm-grupo-nav[data-ativo] .adm-grupo-nav__cab { color: var(--ink); }
-.adm-grupo-nav__itens { display: grid; gap: 2px; }
+.adm-grupo-nav__itens { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .adm-grupo-nav__itens .adm-nav { margin-left: 8px; width: calc(100% - 8px); }
 /* computador: tudo FECHADO; passar o mouse (ou o foco do teclado, ou um toque no nome do grupo) abre as sub-abas com uma animação suave */
 @media (min-width: 861px) {
@@ -190,14 +193,15 @@ body.no-painel .adm-main { width: min(100%, 1240px); }
 }
 @media (max-width: 420px) {
   .adm-grupo-nav__cab, .adm-nav--avulso { font-size: 11.5px; }
-  .adm-grupo-nav__itens .adm-nav { padding: 0 12px; font-size: 13.5px; }
+  .adm-grupo-nav[data-ativo] .adm-grupo-nav__itens { gap: 4px; }
+  .adm-grupo-nav__itens .adm-nav { padding: 0 9px; font-size: 13px; }
 }
 
 /* ── áreas largas (CRM, Suporte e KPI) ── */
 body.no-painel.secao-larga .adm-main { width: min(100%, 1680px); }
 /* ── barra lateral fixa no canto esquerdo (telas largas); no celular ela é a barra fixa de baixo ── */
 @media (min-width: 861px) {
-  body.no-painel .adm-lateral { position: fixed; left: 0; top: var(--topo-h, 73px); bottom: 0; width: 220px; align-content: start; padding: 18px 12px calc(18px + env(safe-area-inset-bottom)); background: #fff; border-right: 1px solid var(--line); overflow-y: auto; z-index: 4; }
+  body.no-painel .adm-lateral { position: fixed; left: 0; top: var(--topo-h, 73px); bottom: 0; width: 220px; align-content: start; padding: 18px 12px calc(18px + env(safe-area-inset-bottom)); background: #fff; border-right: 1px solid var(--line); overflow-y: auto; overflow-x: hidden; z-index: 4; }
   body.no-painel .adm-painel { display: block; }
   /* o conteúdo ocupa toda a largura ao lado da barra (sem limite fixo), com respiro nas laterais */
   body.no-painel .adm-main, body.no-painel.secao-larga .adm-main { width: auto; max-width: none; margin: 0 0 0 220px; padding-left: clamp(24px, 2.5vw, 48px); padding-right: clamp(16px, 2.5vw, 48px); }
