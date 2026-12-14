@@ -49,7 +49,7 @@ const lead = (r) => (r ? { ...r, nota: r.nota == null ? null : Number(r.nota), o
 
 // Colunas que o servidor pode gravar (lista fechada: o texto do SQL nunca contém nome de coluna vindo do cliente).
 const COLUNAS_MEMBRO = ['nome', 'papel', 'funcao', 'permissoes', 'ativo'];
-const COLUNAS_LEAD = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'nicho', 'regiao', 'avaliacoes', 'nota', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
+const COLUNAS_LEAD = ['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'email', 'instagram', 'seguidores', 'site', 'cnpj', 'razao_social', 'socios', 'google_status', 'nicho', 'regiao', 'avaliacoes', 'nota', 'etapa', 'ordem', 'sdr_email', 'closer_email', 'notas', 'abordado_em', 'historico'];
 const JSONB = new Set(['socios', 'historico']);
 const valorLead = (coluna, v) => (JSONB.has(coluna) ? JSON.stringify(v ?? []) : v ?? null);
 const LIMITE_LEADS = 5000;

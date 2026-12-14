@@ -5,7 +5,7 @@
 //  · comentário e arquivo só quem escreveu/enviou apaga (ou o acesso total);
 //  · retornos (ligar de novo ao cliente no dia e horário combinados): qualquer pessoa com acesso ao CRM marca, reagenda, conclui ou cancela.
 import { podeAcessar, podeGerirEquipe } from '../../shared/acesso.js';
-import { ETAPA_INICIAL, LIMITES_ETIQUETAS, chaveLead, rotuloEtapa } from '../../shared/crm.js';
+import { ETAPA_INICIAL, LIMITES_ETIQUETAS, chaveLead, rotuloEtapa, semEmailReal } from '../../shared/crm.js';
 import { AVISO_RETORNO, FASES_DE_HOJE, FASES_RETORNO, FASES_URGENTES, LIMITES_RETORNO, rotuloQuando, situacaoRetorno, tentativaDoRetorno } from '../../shared/retornos.js';
 import { LIMITES_VENDA, formatarReais, resumirVendas } from '../../shared/vendas.js';
 import { LIMITE_ARQUIVOS_POR_LEAD, LIMITE_TOTAL_POR_LEAD, inspecionarArquivo } from '../lib/anexos.js';
@@ -34,6 +34,7 @@ function paraApi(l, { completo = false, etiquetas = [], contagem = {}, vendas = 
     endereco: l.endereco,
     whatsapp: l.whatsapp,
     telefone: l.telefone,
+    email: l.email ?? null,
     instagram: l.instagram,
     seguidores: l.seguidores,
     site: l.site,
@@ -251,6 +252,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
       endereco: d.endereco ?? null,
       whatsapp: d.whatsapp ?? null,
       telefone: d.telefone ?? null,
+      email: d.email ?? null,
       instagram: d.instagram ?? null,
       seguidores: d.seguidores ?? null,
       site: d.site ?? null,
@@ -281,6 +283,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
     if (existente.regiao == null && d.regiao) novos.regiao = d.regiao;
     if (existente.avaliacoes == null && Number.isInteger(d.avaliacoes)) novos.avaliacoes = d.avaliacoes;
     if (existente.nota == null && typeof d.nota === 'number') novos.nota = arredondarNota(d.nota);
+    if (existente.email == null && d.email) novos.email = d.email;
     if (!Object.keys(novos).length) return;
     try {
       Object.assign(existente, (await repo.atualizarLead(existente.id, novos)) ?? {});
@@ -289,7 +292,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
     }
   }
 
-  const CAMPOS_EDITAVEIS = { nome: 'nome', categoria: 'categoria', endereco: 'endereco', whatsapp: 'whatsapp', telefone: 'telefone', instagram: 'instagram', site: 'site', notas: 'notas', sdr: 'sdr_email', closer: 'closer_email' };
+  const CAMPOS_EDITAVEIS = { nome: 'nome', categoria: 'categoria', endereco: 'endereco', whatsapp: 'whatsapp', telefone: 'telefone', email: 'email', instagram: 'instagram', site: 'site', notas: 'notas', sdr: 'sdr_email', closer: 'closer_email' };
 
   async function editarLead(ator, id, campos) {
     const lead = await leadOuErro(id);
@@ -354,16 +357,28 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
   async function agendarReuniao(ator, id, dados) {
     if (!agenda) throw new ErroHttp(503, 'INDISPONIVEL', 'A agenda não está disponível.');
     const lead = await leadOuErro(id);
+    // E-mail da reunião: o que a pessoa digitou; sem isso, o do cadastro do cliente. O endereço "sem e-mail" do WhatsApp (reunião combinada
+    // pelo robô) só vale quando o cadastro não tem um e-mail de verdade.
+    const digitado = String(dados.email ?? '').trim();
+    const email = digitado && !semEmailReal(digitado) ? digitado : lead.email || digitado;
+    if (!email) throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Confira os campos destacados.', { email: 'Informe o e-mail do cliente.' });
     const completo = validar(esquemaEncaixe, {
       nome: dados.nome || lead.nome,
       empresa: dados.empresa || lead.nome,
-      email: dados.email,
+      email,
       whatsapp: dados.whatsapp || lead.whatsapp || lead.telefone || '',
       data: dados.data,
       hora: dados.hora,
       ...(dados.observacao ? { observacao: dados.observacao } : {}),
     });
     const r = await agenda.encaixar(completo);
+    if (!lead.email && !semEmailReal(completo.email)) {
+      try {
+        await repo.atualizarLead(id, { email: completo.email }); // o cadastro aprende o e-mail digitado: da próxima vez já vem preenchido
+      } catch (erro) {
+        log.error('[crm] reunião marcada, mas não guardou o e-mail no cadastro:', erro.message);
+      }
+    }
     await acoes.registrar(ator, 'reuniao-marcada', { leadId: id, nicho: lead.nicho ?? lead.categoria, regiao: lead.regiao, detalhes: { agendamento: r.agendamento.id } });
     // A reunião já existe: falha ao anotar/mover nunca desfaz (e não vira erro para quem já marcou).
     let etapa = lead.etapa;

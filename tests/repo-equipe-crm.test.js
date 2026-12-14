@@ -48,6 +48,9 @@ function suite(nome, criar) {
       assert.equal(a.notas, '');
       assert.deepEqual(a.socios, [{ nome: 'Zé', qualificacao: 'Sócio' }]);
       assert.deepEqual(a.historico, []);
+      assert.equal(a.email ?? null, null, 'e-mail começa vazio');
+      assert.equal((await repo.atualizarLead(a.id, { email: 'contato@empresa.com.br' })).email, 'contato@empresa.com.br');
+      assert.equal((await repo.atualizarLead(a.id, { email: null })).email, null, 'e-mail pode ser limpo');
       assert.equal(await repo.criarLead(lead({ chave: 'wa:551111111111' })), null, 'mesma chave = mesmo contato');
       assert.equal((await repo.obterLeadPorChave('wa:551111111111')).id, a.id);
       const b = await repo.criarLead(lead({ chave: 'ig:fulano', origem: 'manual', etapa: 'lead-quente', ordem: 5 }));
@@ -217,6 +220,9 @@ describe('migração 0007 no Postgres: o que o banco garante sozinho', () => {
     assert.equal(await codigo(db.query(`insert into caju_crm_leads (chave, nome, instagram) values ('ig:1', 'x', 'com espaço')`)), '23514');
     assert.equal(await codigo(db.query(`insert into caju_crm_etiquetas (nome, cor) values ('x', 'rgb(0,0,0)')`)), '23514', 'cor só da lista fixa');
     assert.equal(await codigo(db.query(`insert into caju_crm_leads (chave, nome, notas) values ('nt:1', 'x', repeat('a', 4001))`)), '23514');
+    for (const ruim of ['sem-arroba', 'a@b', 'com espaco@x.com', '5511900000000@whatsapp.invalid']) assert.equal(await codigo(db.query(`insert into caju_crm_leads (chave, nome, email) values ('em:${ruim.length}', 'x', $1)`, [ruim])), '23514', `e-mail recusado pelo banco: ${ruim}`);
+    assert.equal(await codigo(db.query(`insert into caju_crm_leads (chave, nome, email) values ('em:ok', 'x', 'contato@empresa.com.br')`)), null);
+    assert.equal(await codigo(db.query(`insert into caju_crm_leads (chave, nome, email) values ('em:nulo', 'x', null)`)), null, 'e-mail é opcional');
   });
 
   test('arquivo: tamanho precisa bater com o conteúdo e respeitar 5 MB', async () => {

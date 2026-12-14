@@ -74,6 +74,10 @@ export function criarModoSdr({ aoSessaoExpirar }) {
     const id = `sdrm-site-${valor}`;
     refs.site.append(el('input', { type: 'radio', name: 'sdrm-site', value: valor, id, checked: valor === 'qualquer' }), el('label', { htmlFor: id, textContent: rotulo }));
   }
+  refs.fonteIa = caixa('Claude + web: pesquisa na web, acha Instagram e seguidores (custa mais)');
+  refs.fonteMaps = caixa('Google Maps (Apify): telefone, nota e horário (custa pouco)');
+  refs.fonteMaps.input.checked = false;
+  refs.fonteDica = el('p', { className: 'sdrm-dica', role: 'status' });
   refs.seguidoresDe = campoNumero('Seguidores: de', 'ex.: 1k');
   refs.seguidoresAte = campoNumero('até', 'ex.: 10k');
   refs.seguidoresSem = caixa('Incluir quem não tem o número de seguidores achado');
@@ -91,6 +95,7 @@ export function criarModoSdr({ aoSessaoExpirar }) {
     { className: 'sdrm-form' },
     el('h3', { className: 'sdrm-titulo', textContent: 'Quem a IA chama' }),
     el('div', { className: 'sdrm-grade' }, campoTexto('Nicho', refs.nicho), campoTexto('Região', refs.regiao)),
+    el('div', { className: 'sdrm-filtro' }, el('span', { className: 'sdrm-filtro__nome', textContent: 'De onde buscar' }), refs.fonteIa.rotulo, refs.fonteMaps.rotulo, refs.fonteDica),
     el('div', { className: 'sdrm-fixas' }, el('span', { className: 'sdrm-fixas__titulo', textContent: 'Sempre (não dá para desligar)' }), regras),
     el('h3', { className: 'sdrm-titulo', textContent: 'Filtros extras (opcional)' }),
     el('div', { className: 'sdrm-filtro' }, el('span', { className: 'sdrm-filtro__nome', textContent: 'Site próprio' }), refs.site),
@@ -101,6 +106,7 @@ export function criarModoSdr({ aoSessaoExpirar }) {
   );
   refs.form.noValidate = true;
   refs.form.addEventListener('input', () => {
+    desenharFontes();
     estado.sujo = true;
     refs.erroForm.textContent = '';
     desenharBotaoSalvar();
@@ -156,12 +162,35 @@ export function criarModoSdr({ aoSessaoExpirar }) {
     return { min, max, semNumero: sem.input.checked };
   }
 
+  function lerFontes() {
+    const f = [refs.fonteIa.input.checked && 'ia', refs.fonteMaps.input.checked && 'maps'].filter(Boolean);
+    if (!f.length) throw new Error('Escolha de onde buscar: o Claude, o Google Maps ou os dois.');
+    return f;
+  }
+
+  /** Dica da combinação escolhida e trava do Maps quando o servidor não tem o token do Apify. */
+  function desenharFontes() {
+    const d = estado.dados;
+    const mapsOk = d?.fontesDisponiveis?.maps !== false;
+    refs.fonteMaps.input.disabled = !mapsOk || !d?.podeGerir;
+    if (!mapsOk) refs.fonteMaps.input.checked = false;
+    const soMaps = refs.fonteMaps.input.checked && !refs.fonteIa.input.checked;
+    refs.fonteDica.textContent = !mapsOk
+      ? 'O Google Maps ainda não está ativo no servidor (falta o APIFY_API_TOKEN).'
+      : soMaps
+        ? 'Só o Google Maps quase nunca traz o Instagram da empresa, e sem Instagram ela não entra. Ligue também o Claude para render mais.'
+        : refs.fonteMaps.input.checked
+          ? 'As duas juntas: o Maps acha mais empresas e o Claude completa Instagram e seguidores na mesma ficha.'
+          : '';
+  }
+
   /** O que vai ao servidor. Só nicho, região e os filtros extras; Instagram, WhatsApp e "aberta agora" nunca saem daqui. */
   function lerFormulario() {
     return {
       segmento: refs.nicho.value.trim(),
       local: refs.regiao.value.trim(),
       filtros: {
+        fontes: lerFontes(),
         site: refs.painel.querySelector('input[name="sdrm-site"]:checked')?.value ?? 'qualquer',
         seguidores: lerFaixa(refs.seguidoresDe, refs.seguidoresAte, refs.seguidoresSem, lerSeguidores, 'Seguidores'),
         avaliacoes: lerFaixa(refs.avaliacoesDe, refs.avaliacoesAte, refs.avaliacoesSem, lerAvaliacoes, 'Avaliações'),
@@ -173,6 +202,9 @@ export function criarModoSdr({ aoSessaoExpirar }) {
     refs.nicho.value = d.segmento ?? '';
     refs.regiao.value = d.local ?? '';
     const f = d.filtros ?? {};
+    const usadas = Array.isArray(f.fontes) && f.fontes.length ? f.fontes : ['ia'];
+    refs.fonteIa.input.checked = usadas.includes('ia');
+    refs.fonteMaps.input.checked = usadas.includes('maps');
     const radio = refs.painel.querySelector(`input[name="sdrm-site"][value="${SITE.some(([v]) => v === f.site) ? f.site : 'qualquer'}"]`);
     if (radio) radio.checked = true;
     const s = { ...faixaVazia(), ...(f.seguidores ?? {}) };
@@ -291,7 +323,8 @@ export function criarModoSdr({ aoSessaoExpirar }) {
     refs.semZap.hidden = d.whatsappConectado || !d.ligado;
     refs.somenteLeitura.hidden = d.podeGerir;
     refs.regras.replaceChildren(...d.regrasFixas.map((r) => el('li', { textContent: r })));
-    for (const c of [refs.nicho, refs.regiao, refs.seguidoresDe.input, refs.seguidoresAte.input, refs.seguidoresSem.input, refs.avaliacoesDe.input, refs.avaliacoesAte.input, refs.avaliacoesSem.input, ...refs.site.querySelectorAll('input')]) c.disabled = !d.podeGerir;
+    for (const c of [refs.fonteIa.input, refs.nicho, refs.regiao, refs.seguidoresDe.input, refs.seguidoresAte.input, refs.seguidoresSem.input, refs.avaliacoesDe.input, refs.avaliacoesAte.input, refs.avaliacoesSem.input, ...refs.site.querySelectorAll('input')]) c.disabled = !d.podeGerir;
+    desenharFontes();
     desenharAndamento(d);
     desenharBotaoSalvar();
   }

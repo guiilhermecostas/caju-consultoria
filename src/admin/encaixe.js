@@ -19,8 +19,8 @@ const ROTULO_ESTADO = { ocupado: 'ocupado', passou: 'já passou' };
  * `hoje()` devolve 'AAAA-MM-DD' no relógio de São Paulo; `aoCriar(dia)` recarrega calendário e lista.
  * `aoSessaoExpirar(err)` devolve true quando o erro foi sessão vencida (o painel já voltou ao login).
  *
- * `abrir(dia, { cliente, aoCriar })`: com `cliente` (um cliente do CRM: { id, nome, whatsapp, telefone }) a janela vira "Agendar reunião com <cliente>":
- * já vem com nome, empresa e WhatsApp do cadastro (só falta o e-mail, que o CRM não guarda) e usa as rotas do CRM
+ * `abrir(dia, { cliente, aoCriar })`: com `cliente` (um cliente do CRM: { id, nome, whatsapp, telefone, email }) a janela vira "Agendar reunião com <cliente>":
+ * já vem com nome, empresa e WhatsApp do cadastro (e o e-mail, se o cadastro tiver) e usa as rotas do CRM
  * (quem só tem acesso ao CRM também consegue), que ainda anotam no histórico e levam o cliente para "Reunião agendada".
  * O servidor continua decidindo tudo (relógio, horário livre, dados do cliente).
  */
@@ -41,7 +41,7 @@ export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) 
     const campo = (rotulo, entrada, ajuda) => el('label', { className: 'adm-campo' }, el('span', { textContent: rotulo }), entrada, ...(ajuda ? [el('small', { className: 'adm-form-nota', textContent: ajuda })] : []));
     const nome = el('input', { name: 'nome', type: 'text', maxLength: 120, required: true, autocomplete: 'off', value: cliente?.nome ?? '' });
     const empresa = el('input', { name: 'empresa', type: 'text', maxLength: 120, autocomplete: 'off', value: cliente?.nome ?? '' });
-    const email = el('input', { name: 'email', type: 'email', maxLength: 254, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, inputMode: 'email' });
+    const email = el('input', { name: 'email', type: 'email', maxLength: 254, required: true, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, inputMode: 'email', value: cliente?.email ?? '' });
     const whatsapp = el('input', { name: 'whatsapp', type: 'tel', maxLength: 20, required: true, autocomplete: 'off', inputMode: 'tel', placeholder: '(11) 98888-7777', value: cliente ? formatarZap(cliente.whatsapp || cliente.telefone || '') : '' });
     const data = el('input', { name: 'data', type: 'date', required: true, value: dia, min: hojeChave, max: limite });
     const observacao = el('textarea', { name: 'observacao', rows: 3, maxLength: 1000, placeholder: 'Opcional: do que se trata a conversa' });
@@ -58,7 +58,7 @@ export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) 
       'form',
       { className: 'adm-form-grade' },
       el('h2', { id: 'enc-titulo', textContent: cliente ? 'Agendar reunião com o cliente' : 'Encaixar reunião' }),
-      el('p', { className: 'adm-sub', textContent: cliente ? 'Dados preenchidos pelo cadastro do CRM: confira e informe o e-mail que vai receber o link da sala. Ao agendar, o cliente vai para "Reunião agendada" e a reunião fica no histórico. Os lembretes saem pelo e-mail e WhatsApp.' : 'Inclui uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail e os lembretes pelo e-mail e WhatsApp.' }),
+      el('p', { className: 'adm-sub', textContent: cliente ? 'Dados preenchidos pelo cadastro do CRM: confira (e informe o e-mail, se faltar) para o cliente receber o link da sala e os lembretes. Ao agendar, o cliente vai para "Reunião agendada" e a reunião fica no histórico. Os lembretes saem pelo e-mail e WhatsApp.' : 'Inclui uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail e os lembretes pelo e-mail e WhatsApp.' }),
       campo('Nome do cliente', nome, cliente ? 'É o nome que o cliente vê ao entrar na sala ("Bem-vindo(a), …"). Troque pelo da pessoa, se precisar.' : undefined),
       campo('Empresa (opcional)', empresa),
       el('div', { className: 'crm-grade2' }, campo('E-mail', email), campo('WhatsApp', whatsapp)),
@@ -151,7 +151,7 @@ export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) 
     });
 
     d.showModal();
-    (cliente ? email : nome).focus(); // do cliente, só falta o e-mail
+    (cliente && !cliente.email ? email : nome).focus(); // do cliente, só falta o e-mail (quando o cadastro ainda não tem)
     carregarHoras();
   }
 

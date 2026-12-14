@@ -212,6 +212,86 @@ describe('alvo "reunião": conversa em etapas e SÓ DEPOIS do interesse a videoc
     }
   });
 
+  const PROPAGANDA = `🚨 *CANSADO DE VER A SUA CONTA DE ENERGIA SUBIR SEM PARAR?!* 💸📉
+
+*Se você se identificou com essa reação, saiba que NÃO ESTÁ SOZINHO!* 🤦‍♂️💔 O novo reajuste de 12% já é uma realidade e, com ele, aquela conta de R$ 400 (ou mais!) vai pesar AINDA MAIS no seu bolso no final do mês! 📉📈💰
+
+Com a ENERGIA SOLAR, você pode:
+✨ Reduzir sua conta de luz em ATÉ 90%! 📉🔥
+✨ Ficar LIVRE das bandeiras tarifárias e dos reajustes anuais! 💸🙅‍♂️
+✨ Valorizar o seu imóvel imediatamente! 🏡📈
+
+*Quer entender como funciona e descobrir o quanto você pode economizar na sua casa ou comércio?* ☀️👇🤔
+
+📲 *ENTRE EM CONTATO AGORA pelo WhatsApp:*
+📞 *(19) 99236-2335 ou clique no link da nossa bio!* 🔗💬`;
+
+  test('REGRESSÃO (caso Eng. Locatelli): a propaganda/resposta pronta da empresa NÃO é um "sim" nem "estou livre agora": nada é marcado, em nenhuma etapa', async () => {
+    for (const etapa of ['abertura', 'permissao', 'pitch']) {
+      const a = await montar();
+      try {
+        await a.abrirConversa();
+        if (etapa !== 'abertura') await a.conversar('amanhã às 15h'); // a 1ª resposta leva ao pedido de permissão
+        if (etapa === 'pitch') await a.conversar('pode');
+        const antes = a.respostas().length;
+        await a.conversar(PROPAGANDA);
+        assert.equal((await reunioes(a)).length, 0, `etapa ${etapa}: NÃO pode marcar reunião`);
+        assert.equal(a.respostas().length, antes, `etapa ${etapa}: não responde à propaganda`);
+        assert.equal((await a.prospeccao()).motivo_fim, 'passou-para-equipe');
+        assert.ok(a.emails().some((m) => m.para === ADMIN && /precisa de você/.test(m.assunto)), 'a equipe foi avisada');
+      } finally {
+        await a.fechar();
+      }
+    }
+  });
+
+  test('"pode falar" depois do pedido de permissão é um "sim" (não cai em "não entendi")', async () => {
+    const a = await montar();
+    try {
+      await a.abrirConversa();
+      await a.conversar('amanhã às 15h'); // a 1ª resposta leva ao pedido de permissão
+      assert.match(a.ultima(), /Posso te explicar em 30 segundos/);
+      await a.conversar('pode falar');
+      assert.match(a.ultima(), /Isso valeria uma conversa rápida para você\?$/);
+      assert.equal((await reunioes(a)).length, 0);
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('sem repetir a mesma frase: pede esclarecimento uma vez e na 2ª uma pessoa assume; cumprimento repetido idem', async () => {
+    const a = await montar();
+    try {
+      await a.abrirConversa();
+      await a.conversar('amanhã às 15h');
+      await a.conversar('hmm sei lá');
+      const primeira = a.ultima();
+      assert.match(primeira, /^Desculpa, não entendi direito/);
+      const respostas = a.respostas().length;
+      await a.conversar('talvez quem sabe');
+      assert.equal((await a.prospeccao()).motivo_fim, 'passou-para-equipe', 'pediu esclarecimento UMA vez; na 2ª, uma pessoa assume (nada de repetir a frase)');
+      assert.notEqual(a.ultima(), primeira);
+      assert.equal(a.respostas().length, respostas + 1);
+    } finally {
+      await a.fechar();
+    }
+    const b = await montar();
+    try {
+      await b.abrirConversa();
+      await b.conversar('amanhã às 15h');
+      await b.conversar('oi');
+      const um = b.ultima();
+      assert.match(um, /^Tudo ótimo, obrigado!/);
+      await b.conversar('bom dia');
+      assert.notEqual(b.ultima(), um, 'o 2º cumprimento não repete a pergunta inteira');
+      assert.equal((await reunioes(b)).length, 0);
+      await b.conversar('tudo bem?');
+      assert.equal((await b.prospeccao()).motivo_fim, 'passou-para-equipe', 'só cumprimentando, uma pessoa assume');
+    } finally {
+      await b.fechar();
+    }
+  });
+
   test('"tô ocupado": o horário combinado vira um RETORNO para quem ligou (tarefa no CRM), não uma videochamada empurrada', async () => {
     const a = await montar();
     try {
@@ -284,19 +364,34 @@ describe('alvo "reunião": conversa em etapas e SÓ DEPOIS do interesse a videoc
     }
   });
 
-  test('a recusa é respeitada com empatia: UMA tentativa de reposicionar (volta a pedir permissão) e a segunda recusa encerra', async () => {
+  test('a recusa é respeitada com empatia: UMA tentativa de reposicionar (recado novo, SEM repetir a mesma pergunta) e a segunda recusa encerra', async () => {
     const a = await montar();
     try {
       await a.abrirConversa();
+      const abertura = a.ultima();
       await a.conversar('não tenho interesse');
-      assert.match(a.ultima(), /Posso te explicar em 30 segundos/);
+      assert.match(a.ultima(), /quero saber/);
+      assert.ok(!/Posso te explicar em 30 segundos/.test(a.ultima()), 'não repete a pergunta da abertura');
+      assert.notEqual(a.ultima(), abertura);
       assert.ok(!/dia e horário/.test(a.ultima()));
-      await a.conversar('já disse que não quero');
-      assert.match(a.ultima(), /respeito/);
-      assert.equal((await a.prospeccao()).motivo_fim, 'recusou');
-      assert.equal((await reunioes(a)).length, 0);
-    } finally {
+      await a.conversar('quero saber'); // mudou de ideia: segue para a proposta
+      assert.match(a.ultima(), /Isso valeria uma conversa rápida para você\?$/);
       await a.fechar();
+    } catch (e) {
+      await a.fechar();
+      throw e;
+    }
+    const b = await montar();
+    try {
+      await b.abrirConversa();
+      await b.conversar('não tenho interesse');
+      assert.match(b.ultima(), /quero saber/);
+      await b.conversar('já disse que não quero');
+      assert.match(b.ultima(), /respeito/);
+      assert.equal((await b.prospeccao()).motivo_fim, 'recusou');
+      assert.equal((await reunioes(b)).length, 0);
+    } finally {
+      await b.fechar();
     }
   });
 

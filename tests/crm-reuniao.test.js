@@ -139,4 +139,58 @@ describe('reunião pelo cartão do cliente (CRM)', () => {
     assert.equal(r.status, 201);
     assert.ok(!s.mailer.enviados[0].html.includes('<b>Negrito</b>'), 'escapado');
   });
+
+  test('E-MAIL NO CADASTRO: o cartão guarda o e-mail, a reunião usa ele sem digitar de novo e a confirmação vai para esse endereço', async () => {
+    const l = (await dono.post('/api/admin/crm/leads', { nome: 'Padaria Doce', whatsapp: '5511955554444', email: 'Contato@Padaria-Doce.com.br' })).json.lead;
+    assert.equal(l.email, 'contato@padaria-doce.com.br', 'guardado em minúsculas');
+    s.mailer.enviados.length = 0;
+    const r = await dono.post(rota(l.id), { data: '2026-12-10', hora: '20:30' }); // sem e-mail no pedido
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(r.json.emailEnviado, true);
+    assert.equal(s.mailer.enviados.at(-1).para, 'contato@padaria-doce.com.br');
+    const a = (await dono.get('/api/admin/agendamentos?filtro=proximos')).json.agendamentos.find((x) => x.email === 'contato@padaria-doce.com.br');
+    assert.ok(a, 'a reunião ficou com o e-mail do cadastro (os lembretes por e-mail dependem dele)');
+  });
+
+  test('o e-mail digitado na hora de marcar vale e fica guardado no cadastro; cliente sem nenhum e-mail recebe 422 no campo', async () => {
+    const l = (await dono.post('/api/admin/crm/leads', { nome: 'Oficina Rápida', whatsapp: '5511966665555' })).json.lead;
+    assert.equal(l.email, null);
+    const sem = await dono.post(rota(l.id), { data: '2026-12-10', hora: '23:00' });
+    assert.equal(sem.status, 422);
+    assert.ok(sem.json.campos?.email, JSON.stringify(sem.json));
+    const ok = await dono.post(rota(l.id), pedido({ email: 'Oficina@Rapida.com', hora: '23:00' }));
+    assert.equal(ok.status, 201, JSON.stringify(ok.json));
+    assert.equal((await detalhe(l.id)).email, 'oficina@rapida.com');
+    const outra = await dono.post(rota(l.id), pedido({ email: 'outro@rapida.com', hora: '23:30' }));
+    assert.equal(outra.status, 201);
+    assert.equal((await detalhe(l.id)).email, 'oficina@rapida.com', 'um e-mail já cadastrado não é trocado em silêncio por quem só marcou uma reunião');
+  });
+
+  test('o endereço "sem e-mail" do robô do WhatsApp cede ao e-mail do cadastro (e nunca entra no cadastro)', async () => {
+    const l = (await dono.post('/api/admin/crm/leads', { nome: 'Floricultura Rosa', whatsapp: '5511977776666', email: 'rosa@flores.com' })).json.lead;
+    const r = await dono.post(rota(l.id), pedido({ email: '5511977776666@whatsapp.invalid', hora: '22:00' }));
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.ok((await dono.get('/api/admin/agendamentos?filtro=proximos')).json.agendamentos.some((x) => x.email === 'rosa@flores.com' && x.whatsapp === '5511977776666'));
+    const sem = (await dono.post('/api/admin/crm/leads', { nome: 'Chaveiro Zé', whatsapp: '5511988880000' })).json.lead;
+    const r2 = await dono.post(rota(sem.id), pedido({ email: '5511988880000@whatsapp.invalid', hora: '22:30' }));
+    assert.equal(r2.status, 201, 'sem e-mail no cadastro o fluxo do WhatsApp continua funcionando (o mailer dispensa o endereço falso)');
+    assert.equal((await detalhe(sem.id)).email, null, 'o endereço falso não vai para o cadastro');
+  });
+
+  test('editar o e-mail pelo cartão: troca, limpa (null) e recusa formato inválido e o endereço falso do WhatsApp', async () => {
+    const l = (await dono.post('/api/admin/crm/leads', { nome: 'Mercado Bom Preço', whatsapp: '5511912345678' })).json.lead;
+    const url = `/api/admin/crm/leads/${l.id}`;
+    const a = await dono.patch(url, { email: ' Compras@BomPreco.com ' });
+    assert.equal(a.status, 200, JSON.stringify(a.json));
+    assert.equal(a.json.lead.email, 'compras@bompreco.com');
+    for (const ruim of ['sem-arroba', 'a@b', 'x'.repeat(260) + '@a.com', '5511912345678@whatsapp.invalid', 'dois@a.com, tres@b.com']) {
+      const r = await dono.patch(url, { email: ruim });
+      assert.equal(r.status, 422, ruim.slice(0, 30));
+      assert.ok(r.json.campos?.email, ruim.slice(0, 30));
+    }
+    assert.equal((await detalhe(l.id)).email, 'compras@bompreco.com', 'a recusa não apaga o que estava salvo');
+    const limpo = await dono.patch(url, { email: null });
+    assert.equal(limpo.status, 200);
+    assert.equal(limpo.json.lead.email, null);
+  });
 });

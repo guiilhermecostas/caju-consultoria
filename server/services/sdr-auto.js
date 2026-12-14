@@ -21,7 +21,7 @@ import { chaveZap } from '../../shared/zap.js';
 import { ErroHttp } from '../lib/erros.js';
 import { ErroSites, erroSitesParaHttp, nomeDoLink } from '../lib/parceiro-sites.js';
 import { baixarHtml as baixarHtmlSeguro } from '../lib/rede-segura.js';
-import { abertaAgora, bioParaSite, empresaParaFila, filtrosCompletos, leadDaEmpresa, montarAbertura, motivosDeDescarte, numeroDaEmpresa, podeEntrarNaFila, resumoDosMotivos, usuarioDaEmpresa } from '../lib/sdr-auto.js';
+import { abertaAgora, bioParaSite, empresaParaFila, filtrosCompletos, fontesDaConfig, leadDaEmpresa, montarAbertura, motivosDeDescarte, numeroDaEmpresa, podeEntrarNaFila, resumoDosMotivos, usuarioDaEmpresa } from '../lib/sdr-auto.js';
 import { hojeSP, horaSP, localParaUtc } from '../lib/tempo.js';
 import { esquemaLeadNovo, validar } from '../lib/validacao.js';
 import { acoesVazio } from './acoes.js';
@@ -58,6 +58,13 @@ export function criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites, 
     const dia = hojeSP(relogio());
     if (buscas.dia !== dia) Object.assign(buscas, { dia, n: 0 });
     return buscas.n;
+  };
+
+  const mapsAtivo = () => !!sdr.estado()?.maps?.configurado;
+  /** As fontes escolhidas que o servidor tem de verdade agora (se o Apify saiu do ar/da configuração, segue só com o Claude). */
+  const fontesAtivasDoModo = (filtros) => {
+    const f = fontesDaConfig(filtros).filter((x) => x === 'ia' || mapsAtivo());
+    return f.length ? f : ['ia'];
   };
 
   /** O que falta para o modo poder ligar (lista vazia = disponível). */
@@ -107,7 +114,8 @@ export function criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites, 
       ligado: config0.ligado,
       segmento: config0.segmento,
       local: config0.regiao,
-      filtros: config0.filtros ?? {},
+      filtros: { ...(config0.filtros ?? {}), fontes: fontesDaConfig(config0.filtros) },
+      fontesDisponiveis: { ia: !!sdr.estado().ia.configurado, maps: mapsAtivo() },
       regrasFixas: REGRAS_FIXAS,
       intervaloMin: INTERVALO_MIN,
       whatsappConectado: zapOk,
@@ -129,13 +137,15 @@ export function criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites, 
   async function configurar(ator, { ligado, segmento, local, filtros }) {
     exigirGestor(ator);
     const atual = await repo.obterSdrAuto();
-    const novoFiltros = { site: filtros?.site ?? 'qualquer', seguidores: filtros?.seguidores ?? { min: null, max: null, semNumero: true }, avaliacoes: filtros?.avaliacoes ?? { min: null, max: null, semNumero: true } };
+    const fontes = fontesDaConfig(filtros);
+    if (fontes.includes('maps') && !mapsAtivo()) throw new ErroHttp(422, 'MODO_SDR_INDISPONIVEL', 'A busca no Google Maps não está ativa no servidor (falta o APIFY_API_TOKEN). Escolha só o Claude ou configure o Apify.');
+    const novoFiltros = { fontes, site: filtros?.site ?? 'qualquer', seguidores: filtros?.seguidores ?? { min: null, max: null, semNumero: true }, avaliacoes: filtros?.avaliacoes ?? { min: null, max: null, semNumero: true } };
     if (ligado) {
       const faltas = pendencias();
       if (faltas.length) throw new ErroHttp(422, 'MODO_SDR_INDISPONIVEL', faltas[0]);
       if (!segmento || !local) throw new ErroHttp(422, 'DADOS_INVALIDOS', 'Escolha o nicho e a região antes de ligar o modo SDR.', { segmento: segmento ? undefined : 'Diga o nicho.', local: local ? undefined : 'Diga a região.' });
     }
-    const mudouBusca = atual.segmento !== segmento || atual.regiao !== local || JSON.stringify(atual.filtros ?? {}) !== JSON.stringify(novoFiltros);
+    const mudouBusca = atual.segmento !== segmento || atual.regiao !== local || JSON.stringify({ fontes: fontesDaConfig(atual.filtros), ...(atual.filtros ?? {}) }) !== JSON.stringify(novoFiltros);
     const campos = { ligado: !!ligado, segmento, regiao: local, filtros: novoFiltros };
     if (ligado && !atual.ligado) Object.assign(campos, { responsavel_email: ator.email, proximo_em: relogio().toISOString() }); // começa já (a cadência de 10 min vale entre uma e outra)
     await repo.salvarSdrAuto(campos);
@@ -164,19 +174,21 @@ export function criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites, 
     fase('procurando empresas');
     buscas.n += 1;
     const [noCrm, excluir] = await Promise.all([crm.indiceDeContatos(), repo.nomesRecentesSdrAuto({ limite: 60 })]);
-    const pedido = { segmento: c.segmento, local: c.regiao, filtros: filtrosCompletos(c.filtros), excluir, rodada: ((buscas.n - 1) % 3) + 1, verificarSites: true, fonte: 'ia' };
+    const fontes = fontesAtivasDoModo(c.filtros);
+    const pedido = { segmento: c.segmento, local: c.regiao, filtros: filtrosCompletos(c.filtros), excluir, rodada: ((buscas.n - 1) % 3) + 1, verificarSites: true, fontes };
     let r;
     try {
       r = await sdr.buscar(pedido, { conhecida: (e) => noCrm.tem(e) });
     } catch (erro) {
       const e = erro instanceof ErroHttp ? erro : new ErroHttp(502, 'ERRO', 'Falha na busca.');
-      if (e.codigo === 'SDR_LIMITE_DIARIO') avisar('A busca inteligente chegou ao teto diário do SDR. O modo SDR volta amanhã.');
+      if (e.codigo === 'SDR_LIMITE_DIARIO' || e.codigo === 'MAPS_LIMITE_DIARIO') avisar(`A busca ${e.codigo === 'MAPS_LIMITE_DIARIO' ? 'no Google Maps' : 'inteligente'} chegou ao teto diário. O modo SDR volta amanhã.`);
       else avisar(`A busca de empresas falhou (${e.message}). Tento de novo em alguns minutos.`);
       log.error(`[sdr-auto] busca falhou: ${e.codigo}`);
-      await repo.salvarSdrAuto({ proximo_em: new Date(agora() + (e.codigo === 'SDR_LIMITE_DIARIO' ? 60 : 5) * MIN).toISOString() });
+      await repo.salvarSdrAuto({ proximo_em: new Date(agora() + (e.codigo === 'SDR_LIMITE_DIARIO' || e.codigo === 'MAPS_LIMITE_DIARIO' ? 60 : 5) * MIN).toISOString() });
       return 0;
     }
     acoes.registrar({ email: c.responsavel_email, nome: c.responsavel_email }, 'busca', { nicho: c.segmento, regiao: c.regiao, detalhes: { automatico: true, encontradas: r.empresas.length } });
+    for (const f of r.falhas ?? []) log.error?.(`[sdr-auto] a fonte ${f.fonte} falhou nesta busca (${f.codigo}); segui com a outra`);
     const candidatas = r.empresas.filter((e) => podeEntrarNaFila(e, c.filtros));
     const chaves = candidatas.map((e) => chaveZap(numeroDaEmpresa(e)));
     const ja = new Set(await repo.chavesJaNaFilaSdrAuto(chaves));
@@ -191,7 +203,7 @@ export function criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites, 
     }
     const motivos = resumoDosMotivos(motivosDeDescarte(r.empresas, c.filtros));
     log.info?.(`[sdr-auto] busca: ${r.empresas.length} empresas, ${candidatas.length} servem, ${entraram} entraram na fila${motivos ? ` (barradas: ${motivos})` : ''}`);
-    if (!entraram) avisar(`A busca não trouxe empresa que sirva${motivos ? ` (${motivos})` : ''}. Para servir, a empresa precisa ter Instagram, WhatsApp brasileiro e horário de funcionamento achado. Se o nicho tem pouca informação pública ou se o filtro "site próprio" está restrito, vale mudar. Tento de novo com outros bairros.`);
+    if (!entraram) avisar(`A busca não trouxe empresa que sirva${motivos ? ` (${motivos})` : ''}. Para servir, a empresa precisa ter Instagram, WhatsApp brasileiro e horário de funcionamento achado. Se o nicho tem pouca informação pública ou se o filtro "site próprio" está restrito, vale mudar.${fontes.length === 1 && fontes[0] === 'maps' ? ' O Google Maps sozinho quase nunca traz o Instagram: ligue também o Claude.' : ''} Tento de novo com outros bairros.`);
     return entraram;
   }
 

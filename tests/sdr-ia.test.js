@@ -421,7 +421,7 @@ describe('SDR inteligente · lista nunca vazia à toa (diagnóstico, nova tentat
   let ia;
   let c;
   const paginas = {
-    'https://www.comtel.com.br/': '<a href="tel:+551133334444">ligue</a><a href="https://instagram.com/com.tel">ig</a>',
+    'https://www.comtel.com.br/': '<a href="tel:+551133334444">ligue</a><a href="https://instagram.com/com.tel">ig</a><a href="mailto:Vendas@ComTel.com.br">e-mail</a>',
     'https://www.zap.com.br/': '<footer>WhatsApp: (11) 98888-7777</footer>',
   };
   before(async () => {
@@ -506,6 +506,19 @@ describe('SDR inteligente · lista nunca vazia à toa (diagnóstico, nova tentat
     assert.equal(por['Zap'].telefone.digitos, '5511988887777');
     assert.equal(por['Zap'].whatsapp.nivel, 'provavel');
     assert.equal(por['Tem Tel'].telefone.texto, '(11) 3000-0000', 'o que a IA achou não é trocado');
+  });
+
+  test('e-mail que o site da empresa divulga vem na ficha e vai para o cadastro do cliente quando ela é salva no CRM', async () => {
+    ia.respostas.push(resposta([item('Com Tel', { site: 'https://www.comtel.com.br/' }), item('Zap', { site: 'https://www.zap.com.br/' })]));
+    const { json } = await c.post('/api/admin/sdr/buscar', busca());
+    const por = Object.fromEntries(json.empresas.map((e) => [e.nome, e]));
+    assert.equal(por['Com Tel'].email, 'vendas@comtel.com.br');
+    assert.ok(!por['Zap'].email, 'site sem e-mail: sem e-mail (nunca inventado)');
+    const salvo = await c.post('/api/admin/sdr/salvar', { empresa: { nome: 'Com Tel', email: por['Com Tel'].email, telefone: por['Com Tel'].telefone.texto } });
+    assert.equal(salvo.status, 201, JSON.stringify(salvo.json));
+    assert.equal(salvo.json.lead.email, 'vendas@comtel.com.br');
+    const lixo = await c.post('/api/admin/sdr/salvar', { empresa: { nome: 'Com Lixo', email: 'isso nao e email' } });
+    assert.equal(lixo.status, 422, 'e-mail inválido vindo do navegador é recusado (nunca vai para o cadastro)');
   });
 
   test('rodada inválida (0, 6, texto, quebrada) → 422', async () => {

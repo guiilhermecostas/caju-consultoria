@@ -106,10 +106,12 @@ const ETAPAS = {
   ],
   pitch: 'A Caju ajuda pequenos negócios a vender mais: montamos uma estratégia personalizada para o modelo de cada negócio, colocamos a inteligência artificial para trabalhar no dia a dia e criamos uma estrutura própria de tráfego pago para gerar vendas.',
   convite: 'Que bom! Fazemos uma videochamada rápida, de no máximo vinte minutos: mostramos como isso funcionaria no seu negócio e vemos juntos se faz sentido, sem compromisso.',
+  // Depois de um "não" NÃO se repete a mesma pergunta: um recado novo, leve, e a saída fácil ("sem problema, não escrevo mais").
   reposicionar: [
-    `Entendo, e agradeço a sinceridade! Só queria que você decidisse com a informação completa, e leva menos de um minuto. ${PERGUNTA_PERMISSAO}`,
-    `Imagino que a rotina esteja corrida, sem problema! Se eu for rápido e direto, você decide em poucos segundos. ${PERGUNTA_PERMISSAO}`,
+    'Tranquilo, respeito total! Só deixo um recado: ajudamos negócios como o seu a vender mais, com estratégia, inteligência artificial e tráfego pago. Se quiser saber como, é só responder "quero saber". Se preferir que eu não escreva mais, me avise 🙂',
+    'Sem problema, entendo! Só para você ter a informação: a Caju monta a estratégia, a IA e o tráfego pago que fazem pequenos negócios venderem mais. Se tiver curiosidade, responda "quero saber" e eu te conto em poucas linhas. Se não, é só falar e eu não incomodo mais 🙂',
   ],
+  naoEntendiDeNovo: 'Sem pressa! Pode responder só com "sim" ou "não" 🙂',
   ocupado: 'Sem problema, imagino a correria! Qual o melhor horário para a gente falar rapidinho?',
   naoEntendi: 'Desculpa, não entendi direito 😅',
 };
@@ -629,10 +631,11 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
     const ctx = p.contexto ?? {};
     const inicio = textoIa ? `${frase(textoIa)} ` : '';
     const adiantado = { ...(data ? { data } : {}), ...(hora ? { hora } : {}) }; // o que ele já disse de dia/hora vale DEPOIS de dizer que quer conversar
+    // Sem entender: pede UMA vez com outras palavras e, na segunda, passa para uma pessoa (nada de repetir a mesma frase várias vezes).
     const naoEntendi = async (pergunta, campos) => {
       const erros = (ctx.erros ?? 0) + 1;
-      if (erros >= 3) return void (await passarParaEquipe(p, chatId, 'O atendimento automático não conseguiu entender o que o cliente quis dizer.'));
-      await perguntar(p, chatId, `${ETAPAS.naoEntendi} ${pergunta}`, { ...campos, erros });
+      if (erros >= 3 || (erros >= 2 && ctx.pediuClareza)) return void (await passarParaEquipe(p, chatId, 'O atendimento automático não conseguiu entender o que o cliente quis dizer.'));
+      await perguntar(p, chatId, `${erros === 1 ? ETAPAS.naoEntendi : ETAPAS.naoEntendiDeNovo} ${pergunta}`, { ...campos, erros, pediuClareza: true });
     };
     if (['parar', 'semperfil', 'escolheu'].includes(intencao)) return false;
     if (intencao === 'humano') {
@@ -646,7 +649,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
         await encerrar(p, 'recusou', { nota: 'O cliente recusou duas vezes: sem novas tentativas por 30 dias' });
         return true;
       }
-      await perguntar(p, chatId, textoIa ? `${frase(textoIa)} ${PERGUNTA_PERMISSAO}` : variante(ETAPAS.reposicionar), { fase: 'permissao', recusas: (ctx.recusas ?? 0) + 1, tipo: null });
+      await perguntar(p, chatId, textoIa ? `${frase(textoIa)} Se quiser saber como, é só responder "quero saber". Se preferir que eu não escreva mais, me avise 🙂` : variante(ETAPAS.reposicionar), { fase: 'permissao', recusas: (ctx.recusas ?? 0) + 1, tipo: null });
       return true;
     }
     if (intencao === 'ocupado') {
@@ -654,9 +657,15 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
       await perguntar(p, chatId, `${inicio}${ETAPAS.ocupado}`, { fase: 'permissao', ocupado: true, tipo: 'retorno', ...adiantado });
       return true;
     }
-    if (fase !== 'abertura' && soSaudacao(textoOriginal) && ['aceitou', 'indefinido', 'agradeceu'].includes(intencao)) {
-      // "bom dia, tudo bem?" é um cumprimento, não um "sim": responde com simpatia e repete a MESMA pergunta (nunca avança a conversa por conta disso)
-      await perguntar(p, chatId, `Tudo ótimo, obrigado! ${perguntaDaFase(fase, ctx)}`, { fase });
+    if (fase !== 'abertura' && soSaudacao(textoOriginal)) {
+      // "bom dia, tudo bem?" é um cumprimento, não um "sim" (vale mesmo que a IA tenha lido outra coisa): responde com simpatia e nunca avança a conversa
+      // por causa disso. A pergunta só é repetida uma vez; se ele continuar só cumprimentando, uma pessoa assume.
+      const saudacoes = ctx.saudacoesFase === fase ? (ctx.saudacoes ?? 0) + 1 : 1; // conta por etapa da conversa
+      if (saudacoes >= 3) {
+        await passarParaEquipe(p, chatId, 'O cliente só cumprimentou, sem responder à proposta: uma pessoa pode retomar a conversa.');
+        return true;
+      }
+      await perguntar(p, chatId, saudacoes === 1 ? `Tudo ótimo, obrigado! ${perguntaDaFase(fase, ctx)}` : 'Oi! 🙂 Fico à disposição: é só me dizer "sim" se eu puder explicar rapidinho, ou "não" se preferir deixar para lá.', { fase, saudacoes, saudacoesFase: fase });
       return true;
     }
     if (['horario', 'agora'].includes(intencao)) {

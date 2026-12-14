@@ -54,7 +54,7 @@ function sitesFalso() {
   return f;
 }
 
-async function montar({ itens = [], configExtra, agora, noAr = true, ia = null, semChaveSites = false } = {}) {
+async function montar({ itens = [], configExtra, agora, noAr = true, ia = null, semChaveSites = false, lugares = null } = {}) {
   const f = whatsappFalso();
   const busca = iaBusca(itens);
   const sites = sitesFalso();
@@ -65,7 +65,7 @@ async function montar({ itens = [], configExtra, agora, noAr = true, ia = null, 
     agora,
     whatsappDeps: f.deps,
     configExtra: { PROSPECCAO_ALVO: 'reuniao', ANTHROPIC_API_KEY: CHAVE_IA, ...(semChaveSites ? {} : { PAINEL_SITES_API_KEY: CHAVE_SITES }), ...configExtra },
-    sdrDeps: { clienteIa: busca, baixarHtml: async () => ({ status: 200, html: '' }) },
+    sdrDeps: { clienteIa: busca, ...(lugares ? { clienteMaps: lugares } : {}), baixarHtml: async () => ({ status: 200, html: '' }) },
     atendimentoDeps: { agendar: () => 0 },
     prospeccaoDeps: { ia, agendar: (fn, ms) => agendados.push({ fn, ms }), sortear: () => 0 },
     sdrAutoDeps: { sites, esperar: async () => {}, sortear: () => 0, aleatorio: () => 'abc123', baixarHtml: async (url) => (noArFalso.chamadas.push(url), { status: noArFalso.ok ? 200 : 502, html: '' }) },
@@ -629,6 +629,134 @@ describe('a conversa depois da mensagem: o objetivo é marcar a videochamada', (
       assert.match(a.sock.enviados.at(-1).text, /Valeria uma conversa rápida para te mostrar o site/, 'a pergunta (de interesse, não de horário) é sempre do servidor');
       assert.doesNotMatch(a.sock.enviados.at(-1).text, /dia e horário/, 'sem conversa antes, nada de pedir horário');
       assert.doesNotMatch(a.sock.enviados.at(-1).text, /https?:/, 'a IA não manda link');
+    } finally {
+      await a.fechar();
+    }
+  });
+});
+
+/** Google Maps falso: devolve os lugares combinados e guarda os pedidos. */
+function mapsBusca(lugares = []) {
+  const m = { lugares, pedidos: [], buscar: async (pedido) => (m.pedidos.push(pedido), m.lugares.splice(0)) };
+  return m;
+}
+const DIAS_MAPS = ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
+/** Lugar como o Apify devolve, aberto todo dia das 9h às 18h. */
+const lugar = (nome, n, extra = {}) => ({ title: nome, categoryName: 'Barbearia', address: `Rua ${nome}, ${n}`, phone: null, phoneUnformatted: `+${BR(n)}`, website: null, totalScore: 4.7, reviewsCount: 80, placeId: `p-${n}`, url: `https://www.google.com/maps/search/?api=1&query=${n}&query_place_id=p-${n}`, openingHours: DIAS_MAPS.map((day) => ({ day, hours: '09:00 to 18:00' })), ...extra });
+
+describe('o modo SDR com o Google Maps (Apify) como fonte', () => {
+  test('por padrão só o Claude; sem o token do Apify a opção aparece indisponível e escolher o Maps é recusado sem mexer na configuração', async () => {
+    const a = await montar({ itens: [item('Aberta Um', 1)] });
+    try {
+      const e = await a.estado();
+      assert.deepEqual(e.filtros.fontes, ['ia']);
+      assert.deepEqual(e.fontesDisponiveis, { ia: true, maps: false });
+      const r = await a.ligar({ filtros: { fontes: ['ia', 'maps'] } });
+      assert.equal(r.status, 422);
+      assert.equal(r.json.codigo, 'MODO_SDR_INDISPONIVEL');
+      assert.match(r.json.mensagem, /APIFY_API_TOKEN/);
+      assert.equal((await a.estado()).ligado, false);
+      assert.deepEqual((await a.estado()).filtros.fontes, ['ia']);
+      assert.equal((await a.ligar()).status, 200);
+      await a.auto.tique();
+      assert.deepEqual(a.busca.pedidos[0].fontes, undefined, 'o pedido ao Claude não leva a lista de fontes: só o serviço do SDR a usa');
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('fontes inválidas (vazia, repetida, desconhecida) são recusadas pelo servidor', async () => {
+    const a = await montar({ lugares: mapsBusca() });
+    try {
+      for (const fontes of [[], ['ia', 'ia'], ['google'], 'maps']) {
+        const r = await a.ligar({ filtros: { fontes } });
+        assert.equal(r.status, 422, JSON.stringify(fontes));
+      }
+      assert.equal((await a.estado()).ligado, false);
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('Claude + Maps: as duas buscam; a mesma empresa vira uma ficha (Maps traz horário e telefone, Claude traz o Instagram) e entra na fila; as regras fixas continuam valendo', async () => {
+    const maps = mapsBusca([lugar('Aberta Um', 1), lugar('Só Maps Sem Insta', 2), lugar('Maps Com Insta', 3, { website: 'https://www.instagram.com/mapscominsta/' })]);
+    const a = await montar({ lugares: maps, itens: [item('Aberta Um', 1, { horarios: null })] }); // o Claude não achou o horário; o Maps achou
+    try {
+      const ligar = await a.ligar({ filtros: { fontes: ['ia', 'maps'] } });
+      assert.equal(ligar.status, 200, JSON.stringify(ligar.json));
+      assert.deepEqual(ligar.json.filtros.fontes, ['ia', 'maps']);
+      assert.equal(ligar.json.fontesDisponiveis.maps, true);
+      await a.auto.tique();
+      assert.equal(a.busca.pedidos.length, 1, 'o Claude foi chamado');
+      assert.equal(maps.pedidos.length, 1, 'o Maps também');
+      assert.deepEqual(maps.pedidos[0], { segmento: 'Barbearia', local: 'Tatuapé, São Paulo', limite: 20 });
+      const nomes = (await a.fila()).map((i) => i.nome).sort();
+      assert.deepEqual(nomes, ['Aberta Um', 'Maps Com Insta'], 'só entram quem tem Instagram + WhatsApp + horário; "Só Maps Sem Insta" fica de fora');
+      const aberta = (await a.fila()).find((i) => i.nome === 'Aberta Um');
+      assert.equal(aberta.empresa.instagram.usuario, 'abertaum', 'Instagram veio do Claude');
+      assert.ok(aberta.empresa.horarios?.seg, 'horário veio do Maps');
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('só o Maps funciona quando o "site" da ficha é o Instagram; sem ninguém que sirva, o aviso explica e sugere ligar o Claude', async () => {
+    const maps = mapsBusca([lugar('Maps Com Insta', 3, { website: 'https://www.instagram.com/mapscominsta/' }), lugar('Sem Insta', 4)]);
+    const a = await montar({ lugares: maps });
+    try {
+      assert.equal((await a.ligar({ filtros: { fontes: ['maps'] } })).status, 200);
+      await a.auto.tique();
+      assert.equal(a.busca.pedidos.length, 0, 'o Claude não foi chamado (nem cobrado)');
+      assert.deepEqual((await a.fila()).map((i) => i.nome), ['Maps Com Insta']);
+
+      maps.lugares.push(lugar('Sem Insta Dois', 5));
+      a.s.avancar(10 * MIN);
+      await a.auto.tique();
+      const e = await a.estado();
+      assert.match(e.aviso?.texto ?? '', /sem Instagram/);
+      assert.match(e.aviso.texto, /ligue também o Claude/);
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('mudar de onde buscar é mudar a busca: a fila que esperava é descartada ("busca-mudou"); se o Apify sair da configuração, o modo segue só com o Claude', async () => {
+    const maps = mapsBusca();
+    const a = await montar({ lugares: maps, itens: [item('Fecha Agora Um', 1, { horarios: FECHADA_AGORA })] });
+    try {
+      await a.ligar();
+      await a.ciclo();
+      assert.equal((await a.fila(['espera'])).length, 1);
+      assert.equal((await a.ligar({ filtros: { fontes: ['ia', 'maps'] } })).status, 200);
+      assert.deepEqual((await a.fila(['descartada'])).map((i) => i.motivo), ['busca-mudou']);
+      assert.equal((await a.ligar({ filtros: { fontes: ['ia', 'maps'] } })).status, 200);
+      assert.equal((await a.fila(['descartada'])).length, 1, 'salvar igual não descarta de novo');
+    } finally {
+      await a.fechar();
+    }
+    // Configuração antiga com "maps" guardado, mas o servidor não tem mais o token: busca só com o Claude e não quebra.
+    const b = await montar({ itens: [item('Aberta Um', 1)] });
+    try {
+      await b.ligar();
+      await b.s.repo.salvarSdrAuto({ filtros: { fontes: ['maps'], site: 'qualquer' } });
+      assert.equal(await b.auto.tique(), true);
+      assert.equal(b.busca.pedidos.length, 1, 'caiu para o Claude');
+      assert.deepEqual((await b.fila()).map((i) => i.nome), ['Aberta Um']);
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  test('configuração antiga (sem "fontes" guardado) continua valendo como só o Claude, e salvar a mesma busca não descarta a fila', async () => {
+    const a = await montar({ itens: [item('Fecha Agora Um', 1, { horarios: FECHADA_AGORA })] });
+    try {
+      await a.ligar();
+      await a.s.repo.salvarSdrAuto({ filtros: { site: 'qualquer', seguidores: { min: null, max: null, semNumero: true }, avaliacoes: { min: null, max: null, semNumero: true } } }); // como era antes desta versão
+      assert.deepEqual((await a.estado()).filtros.fontes, ['ia']);
+      await a.ciclo();
+      assert.equal((await a.fila(['espera'])).length, 1);
+      assert.equal((await a.ligar()).status, 200);
+      assert.equal((await a.fila(['descartada'])).length, 0);
     } finally {
       await a.fechar();
     }

@@ -6,6 +6,7 @@
 import { statusFuncionamento } from '../../shared/funcionamento.js';
 import { faixaAvaliacoesPadrao, faixaPadrao, passaFiltros } from '../../shared/sdr.js';
 import { saudacaoSP } from './tempo.js';
+import { emailValido } from './validacao.js';
 
 const BR_WHATSAPP = /^55\d{2}9?\d{8}$/;
 const USUARIO = /^[A-Za-z0-9._]{1,30}$/;
@@ -17,6 +18,12 @@ export function numeroDaEmpresa(e) {
 }
 
 export const usuarioDaEmpresa = (e) => (e?.instagram?.tem && USUARIO.test(String(e.instagram.usuario ?? '')) ? e.instagram.usuario : null);
+
+/** De onde o modo busca (guardado junto dos filtros da configuração; sem nada guardado = só o Claude, como era antes). */
+export function fontesDaConfig(filtros) {
+  const guardadas = Array.isArray(filtros?.fontes) ? ['ia', 'maps'].filter((f) => filtros.fontes.includes(f)) : [];
+  return guardadas.length ? guardadas : ['ia'];
+}
 
 /** Está aberta AGORA (true/false). `null` quando o horário não é conhecido. */
 export const abertaAgora = (e, agora = new Date()) => statusFuncionamento(e?.horarios ?? null, agora).agoraAberta;
@@ -109,6 +116,7 @@ export function leadDaEmpresa(e, busca = {}) {
     endereco: corta(e.endereco, 300),
     whatsapp: numeroDaEmpresa(e) ?? undefined,
     telefone: corta(e.telefone?.texto, 40),
+    email: emailValido(e.email) ?? undefined,
     instagram: usuarioDaEmpresa(e) ?? undefined,
     seguidores: Number.isInteger(e.instagram?.seguidores) ? e.instagram.seguidores : undefined,
     site: e.site?.tipo === 'proprio' && (e.site.url ?? '').length <= 300 ? e.site.url : undefined,
@@ -132,6 +140,7 @@ export function empresaParaFila(e) {
     categoria: corta(e.categoria, 120) ?? null,
     endereco: corta(e.endereco, 300) ?? null,
     telefone: e.telefone ? { texto: corta(e.telefone.texto, 40) ?? null } : null,
+    email: emailValido(e.email),
     site: { tipo: e.site?.tipo ?? 'nenhum', url: e.site?.tipo === 'proprio' ? (corta(e.site.url, 300) ?? null) : null },
     instagram: { tem: true, usuario: usuarioDaEmpresa(e), url: `https://www.instagram.com/${usuarioDaEmpresa(e)}/`, seguidores: Number.isInteger(e.instagram?.seguidores) ? e.instagram.seguidores : null },
     whatsapp: { tem: true, nivel: e.whatsapp?.nivel === 'confirmado' ? 'confirmado' : 'provavel', link: `https://wa.me/${numeroDaEmpresa(e)}` },

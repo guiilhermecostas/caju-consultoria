@@ -63,6 +63,7 @@ export function empresaParaLead(e, busca = null) {
     endereco: cortar(e.endereco, 300),
     whatsapp: e.whatsapp?.tem ? zap : undefined,
     telefone: cortar(e.telefone?.texto, 40),
+    email: typeof e.email === 'string' && e.email.length <= 254 ? e.email : undefined, // o servidor já conferiu o formato ao ler do site
     instagram: e.instagram?.tem ? e.instagram.usuario : undefined,
     seguidores: Number.isInteger(e.instagram?.seguidores) ? e.instagram.seguidores : undefined,
     site: e.site?.tipo === 'proprio' && (e.site.url ?? '').length <= 300 ? e.site.url : undefined,

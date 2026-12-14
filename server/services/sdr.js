@@ -65,7 +65,7 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
   });
 
   /**
-   * Abre cada site próprio e procura Instagram, WhatsApp, telefone e CNPJ nos links e no texto. Se a página inicial não tem CNPJ,
+   * Abre cada site próprio e procura Instagram, WhatsApp, telefone, e-mail e CNPJ nos links e no texto. Se a página inicial não tem CNPJ ou e-mail,
    * olha até 3 páginas institucionais do MESMO site (privacidade, termos, contato…). Falha de um site nunca derruba a busca.
    */
   async function verificarSites(empresas, cnpjsDosSites = null) {
@@ -80,15 +80,15 @@ export function criarServicoSdr({ config, fetchFn = fetch, baixarHtml = baixarHt
           return;
         }
         const achados = contatosDoHtml(html);
-        if (!achados.cnpj) {
+        if (!achados.cnpj || !achados.email) {
           for (const pagina of paginasParaCnpj(html, e.site.url, PAGINAS_EXTRAS_POR_SITE)) {
             if (acabou) return;
             try {
               const extra = await baixarHtml(pagina, { permitirLoopback });
               if (!extra.html) continue;
               const mais = contatosDoHtml(extra.html);
-              for (const campo of ['cnpj', 'instagram', 'whatsapp', 'telefone']) achados[campo] ??= mais[campo];
-              if (achados.cnpj) break;
+              for (const campo of ['cnpj', 'instagram', 'whatsapp', 'telefone', 'email']) achados[campo] ??= mais[campo];
+              if (achados.cnpj && achados.email) break;
             } catch {
               /* página institucional fora do ar: segue para a próxima */
             }

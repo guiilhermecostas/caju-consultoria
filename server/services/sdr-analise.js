@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { normalizarHorarios } from '../../shared/funcionamento.js';
 import { normalizarCnpj } from '../../shared/sdr.js';
-import { limpar } from '../lib/validacao.js';
+import { emailValido, limpar } from '../lib/validacao.js';
 import { formatarTelefone, numeroParaLigar } from '../../shared/ligacao.js';
 
 const LISTAS = {
@@ -83,7 +83,35 @@ export function contatosDoHtml(html) {
     whatsapp = numeroWhatsapp(m[1]);
     if (whatsapp) break;
   }
-  return { instagram, whatsapp, cnpj: cnpjDoHtml(texto), telefone: telefoneDoHtml(texto) };
+  return { instagram, whatsapp, cnpj: cnpjDoHtml(texto), telefone: telefoneDoHtml(texto), email: emailDoHtml(texto) };
+}
+
+const RE_MAILTO = /href\s*=\s*["']mailto:([^"'?#\s]{5,254})/gi;
+const RE_EMAIL_VISIVEL = /(?<![\w.+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}(?![\w-])/g;
+// Endereços que aparecem em páginas mas não são o contato da empresa (modelos de site, imagens "foto@2x.png", rastreadores, exemplos, sistemas).
+const EMAIL_LIXO = /(@(example|exemplo|domain|dominio|email|seuemail|seudominio|sentry|wixpress|sentry-next\.wixpress|godaddy|squarespace|wordpress)\.|@[^@]*\.(png|jpe?g|gif|webp|svg|css|js)$|^(no-?reply|nao-?responda|donotreply|usuario|user|nome|name|seu-?nome|email|test|teste)@)/i;
+
+/**
+ * E-mail que o próprio site divulga: link `mailto:` primeiro, depois endereço escrito no texto da página. Só devolve endereço de formato
+ * válido e que não seja de modelo/exemplo/rastreador (lixo vira null). Resultado em minúsculas.
+ */
+export function emailDoHtml(html) {
+  const texto = String(html ?? '');
+  const candidatos = [];
+  for (const m of texto.matchAll(RE_MAILTO)) {
+    try {
+      candidatos.push(decodeURIComponent(m[1]));
+    } catch {
+      /* mailto malformado: ignora */
+    }
+  }
+  candidatos.push(...(texto.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').match(RE_EMAIL_VISIVEL) ?? []));
+  for (const c of candidatos) {
+    if (EMAIL_LIXO.test(c)) continue;
+    const ok = emailValido(c);
+    if (ok) return ok;
+  }
+  return null;
 }
 
 const RE_TEL_LINK = /href\s*=\s*["']tel:([^"']{8,30})["']/gi;
@@ -194,7 +222,8 @@ const txt = (v, max) => limpar(String(v ?? '')).slice(0, max);
 const numero = (v, min, max) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : null);
 
 /** Junta o que foi achado dentro do site (Instagram / WhatsApp confirmado) ao que já se sabia. */
-export function aplicarContatosDoSite(empresa, { instagram, whatsapp, telefone = null }) {
+export function aplicarContatosDoSite(empresa, { instagram, whatsapp, telefone = null, email = null }) {
+  if (email && !empresa.email) empresa.email = email; // o e-mail que o próprio site da empresa divulga
   if (instagram && !empresa.instagram.tem) empresa.instagram = { tem: true, usuario: instagram, url: `https://www.instagram.com/${instagram}/`, fonte: 'site', seguidores: null };
   if (whatsapp && empresa.whatsapp.nivel !== 'confirmado') empresa.whatsapp = { tem: true, nivel: 'confirmado', link: linkWhatsapp(whatsapp), fonte: 'site' };
   if (telefone && !empresa.telefone) {
@@ -407,6 +436,7 @@ export function mesclarEmpresas(m, c) {
     categoria: m.categoria ?? c.categoria,
     endereco: m.endereco ?? c.endereco,
     telefone: m.telefone ?? c.telefone,
+    email: m.email ?? c.email,
     nota: m.nota ?? c.nota,
     avaliacoes: m.avaliacoes ?? c.avaliacoes,
     site,

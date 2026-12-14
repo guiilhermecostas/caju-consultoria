@@ -34,7 +34,8 @@ export const estaOcupado = (texto) => OCUPADO.test(normalizar(texto));
 // Só vale quando a pessoa FALA de si ("estou livre", "pode ligar agora", "agora"): "no momento" sozinho aparece em todo atendimento
 // automático de empresa ("no momento o nosso atendimento é por aqui") e NUNCA é "estou livre".
 const AGORA = /\b(agora|agorinha|neste momento|nesse momento|imediatamente)\b/;
-const LIVRE = /\b(livre|disponivel|pode (me )?(ligar|chamar|falar)|(me )?(liga|ligue|chama|chame)|posso (falar|atender|conversar)|vamos|bora)\b/;
+// "livre" sozinho aparece em propaganda ("fique LIVRE das bandeiras tarifárias"): só vale quando a pessoa fala de si.
+const LIVRE = /\b((estou|to|ta|fico|sou) (livre|disponivel)|(livre|disponivel) (agora|hoje|para conversar|pra conversar)|pode (me )?(ligar|chamar|falar)|(me )?(liga|ligue|chama|chame)|posso (falar|atender|conversar)|vamos|bora)\b/;
 export function querAgora(texto) {
   const t = normalizar(texto);
   if (!t || /\b(agora nao|nao posso|nao da|nao consigo|nao tenho)\b/.test(t)) return false;
@@ -69,16 +70,35 @@ const AUTOMATICO_FORTE = [
   /\bobrigad[oa] por entrar em contato\b/,
   /\bseja bem[ -]?vind[oa]\b/,
 ];
+// Mensagem longa, cheia de emojis e com chamada para ação ("ENTRE EM CONTATO AGORA… link da bio"): é a propaganda/resposta pronta do WhatsApp
+// Business da empresa, não uma pessoa conversando. Palavras soltas dela ("agora", "livre", "quer") NUNCA podem virar "sim" nem horário.
+export function parecePropaganda(texto) {
+  const bruto = String(texto ?? '').trim();
+  if (bruto.length > 280) return true;
+  const linhas = bruto.split(/\n+/).filter((l) => l.trim()).length;
+  const emojis = (bruto.match(/\p{Extended_Pictographic}/gu) ?? []).length;
+  if (bruto.length > 140 && (linhas >= 4 || emojis >= 6)) return true;
+  return bruto.length > 120 && /\b(entre em contato|clique (no|aqui)|link (da|na) bio|fale conosco|chame(-nos)? no whatsapp|solicite (seu|um) orcamento|orcamento sem compromisso|aproveite|promocao|oferta)\b/.test(normalizar(bruto));
+}
+
 const AUTOMATICO_FRACO = [/\bcomo (podemos|posso) (te |lhe |vos )?ajudar\b/, /\bem que (podemos|posso) (te |lhe )?ajudar\b/, /\bpode me contar por aqui\b/, /\bpor aqui,? pelo whatsapp\b/, /\bno momento\b/];
 export function pareceAtendimentoAutomatico(texto) {
   const t = normalizar(texto);
   if (!t) return false;
+  if (parecePropaganda(texto)) return true;
   if (AUTOMATICO_FORTE.some((r) => r.test(t))) return true;
   return AUTOMATICO_FRACO.filter((r) => r.test(t)).length >= 2;
 }
 
 // ───────── perguntou quem é / do que se trata / quanto custa ─────────
 const PERGUNTA = /\b(quem (e|eh|fala|esta falando|e voce|sao voces|e a caju)|qual (o |e o )?assunto|do que se trata|sobre o que|que empresa|de onde|o que (voces|vcs) (fazem|querem|oferecem|vendem)|que oportunidade|qual (a )?oportunidade|como assim|quanto (custa|e|vai custar|cobra|cobram)|valor|preco|orcamento|que (negocio|servico|proposta)|e (de )?que|do que|pra que|por que)\b|\?$/;
+// "pode falar", "pode explicar", "manda": é o "sim" ao pedido de permissão (curto, sem negação, sem pergunta).
+const LIBERA_A_FALA = /\b(pode (falar|explicar|mandar|continuar|dizer|contar)|fala( ai)?|diga|manda( ver)?|conta( ai)?|pode ser|quero saber|quero (ouvir|entender|conhecer)|me (explica|conta|fala))\b/;
+export function liberouAFala(texto) {
+  const t = normalizar(texto);
+  return !!t && t.split(' ').length <= 6 && !/\b(nao|nunca|jamais|sem|depois)\b/.test(t) && !/\?/.test(String(texto)) && LIBERA_A_FALA.test(t);
+}
+
 export const fezPergunta = (texto) => PERGUNTA.test(normalizar(texto));
 
 const PEDIDO_DE_AGRADECER = /^(obrigad[oa]s?|valeu|vlw|muito obrigad[oa]|agradeco|grat[oa]|obg|brigad[oa])\b/;
@@ -94,6 +114,7 @@ export function interpretar(texto, { hoje, fase = 'quando', opcoes = [], dataCon
   const base = { intencao: 'indefinido', data: null, hora: null, periodo: null, indice: -1, invalida: false };
   if (querParar(texto)) return { ...base, intencao: 'parar' };
   if (querHumano(texto)) return { ...base, intencao: 'humano' };
+  if (String(texto ?? '').trim().length > 200) return base; // texto comprido não é resposta a uma pergunta de sim/não: nada de "sim", "agora" ou horário tirado de palavras soltas
 
   if (fase === 'escolha' && opcoes.length) {
     const indice = escolherOpcao(texto, opcoes.map((o) => ({ data: o.data, hora: o.hora })), hoje);
@@ -114,6 +135,7 @@ export function interpretar(texto, { hoje, fase = 'quando', opcoes = [], dataCon
   if (querAgora(texto)) return { ...base, intencao: 'agora' }; // "pode ligar agora" começa com "pode", mas não é só um "sim"
   const resposta = simOuNao(texto);
   if (fase === 'abertura') {
+    if (resposta === null && liberouAFala(texto)) return { ...base, intencao: 'aceitou' };
     if (resposta === 'nao') return { ...base, intencao: 'recusa' }; // "posso te ligar em outro momento?" → "não"
     if (resposta === 'sim') return { ...base, intencao: 'aceitou' };
   } else if (resposta === 'sim') {

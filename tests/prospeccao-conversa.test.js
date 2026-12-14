@@ -1,7 +1,7 @@
 // Prospecção por WhatsApp, partes puras: leitura da resposta do cliente, janelas de retorno e o filtro/cliente da IA (com SDK falso).
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { demonstrouInteresse, interpretar, pareceAtendimentoAutomatico, querAgora, querParar, recusou, soSaudacao } from '../server/lib/conversa-prospeccao.js';
+import { demonstrouInteresse, interpretar, liberouAFala, parecePropaganda, pareceAtendimentoAutomatico, querAgora, querParar, recusou, soSaudacao } from '../server/lib/conversa-prospeccao.js';
 import { duasOpcoes } from '../server/services/prospeccao.js';
 import { estaLivre, janelasDoPeriodo, janelasLivres, proximasJanelas, vizinhasDe } from '../server/lib/janelas-retorno.js';
 import { criarConversaIa, extrairObjeto, textoSeguro } from '../server/services/prospeccao-ia.js';
@@ -263,5 +263,39 @@ describe('texto que a IA escreve: filtro e cliente', () => {
     const r = await ia.lembrar({ ...dados, mensagem: undefined, toque: 3, toquesMax: 3 });
     assert.equal(r.texto, 'Passando para reforçar que vale muito a pena conversar.');
     assert.match(chamadas[0].messages[0].content, /último/);
+  });
+});
+
+describe('propaganda da empresa e texto comprido não viram "sim", "agora" nem horário', () => {
+  const LONGA = `🚨 CANSADO DE VER A SUA CONTA DE ENERGIA SUBIR?! 💸\n\nCom a ENERGIA SOLAR, você pode:\n✨ Reduzir sua conta em ATÉ 90%!\n✨ Ficar LIVRE das bandeiras tarifárias!\n✨ Valorizar o seu imóvel!\n\nQuer entender como funciona? 👇\n📲 ENTRE EM CONTATO AGORA pelo WhatsApp: (19) 99236-2335 ou clique no link da nossa bio! 🔗`;
+
+  test('parecePropaganda: comprida, com vários emojis/linhas ou com chamada para ação; conversa de gente não', () => {
+    assert.equal(parecePropaganda(LONGA), true);
+    assert.equal(parecePropaganda('Aproveite a nossa promoção de energia solar com orçamento sem compromisso, fale conosco agora mesmo e peça já!'), false, 'curta demais para ser decidida só pelas palavras');
+    assert.equal(parecePropaganda('Aproveite a nossa promoção de energia solar: orçamento sem compromisso para casa ou comércio, entre em contato pelo WhatsApp e veja quanto você economiza!'), true);
+    for (const humano of ['oi', 'bom dia, tudo bem?', 'pode falar', 'não tenho interesse', 'amanhã às 15h fica bom para mim', 'quem é você? do que se trata essa proposta?']) assert.equal(parecePropaganda(humano), false, humano);
+    assert.equal(pareceAtendimentoAutomatico(LONGA), true);
+  });
+
+  test('o texto comprido da propaganda nunca vira "agora", "sim" ou horário (nem em nenhuma etapa)', () => {
+    assert.equal(querAgora(LONGA), false, '"LIVRE das bandeiras" + "AGORA" não é "estou livre agora"');
+    for (const fase of ['abertura', 'quando', 'escolha', 'agendado']) assert.equal(interpretar(LONGA, { hoje: HOJE, fase }).intencao, 'indefinido', fase);
+    assert.equal(demonstrouInteresse(LONGA), false);
+    assert.equal(interpretar('x'.repeat(10) + ' amanhã às 15h '.repeat(20), { hoje: HOJE, fase: 'abertura' }).intencao, 'indefinido', 'texto > 200 letras não é resposta de sim/não');
+    assert.equal(interpretar('parem de me mandar mensagem ' + 'x '.repeat(150), { hoje: HOJE, fase: 'abertura' }).intencao, 'parar', 'pedir para parar vale em qualquer tamanho');
+  });
+
+  test('"estou livre agora" de gente de verdade continua funcionando; "livre" solto não', () => {
+    assert.equal(querAgora('estou livre agora'), true);
+    assert.equal(querAgora('pode ligar agora'), true);
+    assert.equal(querAgora('agora'), true);
+    assert.equal(querAgora('fique livre das bandeiras agora'), false);
+    assert.equal(querAgora('livre'), false);
+  });
+
+  test('liberouAFala: "pode falar", "pode explicar", "manda" são o "sim" ao pedido de permissão; com negação ou pergunta não', () => {
+    for (const ok of ['pode falar', 'Pode explicar', 'manda ver', 'fala aí', 'pode ser']) assert.equal(liberouAFala(ok), true, ok);
+    for (const no of ['não pode falar agora', 'pode falar?', 'pode falar depois', 'oi', 'pode falar o que você quiser, mas rápido porque estou ocupado']) assert.equal(liberouAFala(no), false, no);
+    assert.equal(ler('pode falar').intencao, 'aceitou');
   });
 });

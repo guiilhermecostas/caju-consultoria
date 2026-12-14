@@ -213,6 +213,7 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
       categoria: campo('categoria', 'Segmento', lead.categoria, { maxLength: 120 }),
       whatsapp: campo('whatsapp', 'WhatsApp', formatarZap(lead.whatsapp), { inputMode: 'tel', maxLength: 30, placeholder: '(11) 99999-8888' }),
       telefone: campo('telefone', 'Telefone', lead.telefone, { inputMode: 'tel', maxLength: 40 }),
+      email: campo('email', 'E-mail', lead.email, { type: 'email', inputMode: 'email', maxLength: 254, autocapitalize: 'none', spellcheck: false, placeholder: 'contato@empresa.com.br' }),
       instagram: campo('instagram', 'Instagram (sem @)', lead.instagram, { maxLength: 31, autocapitalize: 'none', spellcheck: false }),
       site: campo('site', 'Site', lead.site, { inputMode: 'url', maxLength: 300, autocapitalize: 'none', spellcheck: false, placeholder: 'https://' }),
       endereco: campo('endereco', 'Endereço', lead.endereco, { maxLength: 300 }),

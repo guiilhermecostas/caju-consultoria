@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { EQUIPES, FATURAMENTOS, SERVICOS } from '../../shared/opcoes.js';
 import { IDS_FUNCOES, IDS_SECOES } from '../../shared/acesso.js';
 import { LIMITES_ATIVIDADE, limparAlvo } from '../../shared/atividade.js';
-import { CORES_ETIQUETA, IDS_ETAPAS, LIMITES_ETIQUETAS } from '../../shared/crm.js';
+import { CORES_ETIQUETA, IDS_ETAPAS, LIMITES_ETIQUETAS, semEmailReal } from '../../shared/crm.js';
 import { IDS_FORMAS, LIMITES_VENDA } from '../../shared/vendas.js';
 import { dataValida, somarDias } from './tempo.js';
 import { IDS_FUNCIONAMENTO } from '../../shared/funcionamento.js';
@@ -101,7 +101,7 @@ const textoLivre = (max) => z.string({ error: 'Texto inválido.' }).max(max, { e
 export const esquemaReuniaoDoCliente = z.strictObject({
   nome: textoLivre(200),
   empresa: textoLivre(200),
-  email: z.string({ error: 'Informe o e-mail do cliente.' }).max(300, { error: 'E-mail longo demais.' }),
+  email: z.string({ error: 'Informe o e-mail do cliente.' }).max(300, { error: 'E-mail longo demais.' }).optional(), // vazio: vale o e-mail do cadastro do cliente
   whatsapp: textoLivre(40),
   data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }),
   hora: z.string({ error: 'Escolha um horário.' }).regex(/^\d{2}:\d{2}$/, { error: 'Escolha um horário.' }),
@@ -184,6 +184,8 @@ export const esquemaModoSdr = z
     filtros: z
       .strictObject({
         site: z.enum(ESTADOS_FILTRO, { error: 'Filtro inválido.' }).default('qualquer'),
+        // De onde o modo busca: Claude, Google Maps ou os dois (Instagram, WhatsApp e "aberta agora" valem para qualquer fonte).
+        fontes: z.array(z.enum(['ia', 'maps'], { error: 'Fonte inválida.' }), { error: 'Escolha de onde buscar.' }).min(1, { error: 'Escolha ao menos uma fonte.' }).max(2).refine((l) => new Set(l).size === l.length, { error: 'Fonte repetida.' }).default(['ia']),
         seguidores: faixaModo('Seguidores', SEGUIDORES_MAX).optional(),
         avaliacoes: faixaModo('Avaliações', AVALIACOES_MAX).optional(),
       })
@@ -298,6 +300,18 @@ const cnpjLead = z
   .optional();
 
 const emailPessoa = email.nullable().optional();
+/** E-mail do cliente no CRM: vazio vira nulo; o endereço "sem e-mail" do WhatsApp (shared/crm.js) nunca é um e-mail de verdade. */
+const emailCliente = z
+  .string({ error: 'E-mail inválido.' })
+  .transform((s) => limpar(s).toLowerCase())
+  .pipe(z.string().max(254, { error: 'E-mail longo demais.' }).pipe(z.email({ error: 'Esse e-mail não parece válido.' })).refine((v) => !semEmailReal(v), { error: 'Esse e-mail não parece válido.' }))
+  .nullable()
+  .optional();
+/** Endereço de e-mail válido (já em minúsculas) ou null: usado nos textos lidos da web, que nunca podem derrubar uma gravação. */
+export function emailValido(texto) {
+  const r = emailCliente.safeParse(texto);
+  return r.success && r.data ? r.data : null;
+}
 const notasLead = z.string({ error: 'Notas inválidas.' }).transform((s) => limpar(s, true)).pipe(z.string().max(4000, { error: 'Notas longas demais (até 4000 letras).' }));
 
 const camposContato = {
@@ -306,6 +320,7 @@ const camposContato = {
   endereco: opcional(300),
   whatsapp: zapDigitos,
   telefone: opcional(40),
+  email: emailCliente,
   instagram: instagramLead,
   seguidores: z.number({ error: 'Seguidores inválido.' }).int().min(0).max(2_000_000_000).nullable().optional(),
   site: siteLead,
@@ -331,7 +346,7 @@ export const esquemaLeadNovo = z.strictObject({
 
 export const esquemaLeadEditar = z
   .strictObject({
-    ...Object.fromEntries(['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'instagram', 'site'].map((k) => [k, k === 'nome' ? camposContato.nome.optional() : camposContato[k]])),
+    ...Object.fromEntries(['nome', 'categoria', 'endereco', 'whatsapp', 'telefone', 'email', 'instagram', 'site'].map((k) => [k, k === 'nome' ? camposContato.nome.optional() : camposContato[k]])),
     notas: notasLead.optional(),
     sdr: emailPessoa,
     closer: emailPessoa,

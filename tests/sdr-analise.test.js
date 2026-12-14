@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { AVALIACOES_MAX, FILTROS_SDR, faixaAvaliacoesPadrao, ficaramDeFora, formatarCnpj, normalizarCnpj, descreverFaixa, faixaPadrao, filtrosPadrao, formatarSeguidores, lerAvaliacoes, lerSeguidores, passaFiltros } from '../shared/sdr.js';
-import { analisarSite, analisarTelefone, aplicarContatosDoSite, cnpjDoHtml, contatosDoHtml, montarEmpresaIa, nomesCompativeis, numeroWhatsapp, telefoneDoHtml } from '../server/services/sdr-analise.js';
+import { analisarSite, analisarTelefone, aplicarContatosDoSite, cnpjDoHtml, contatosDoHtml, emailDoHtml, montarEmpresaIa, nomesCompativeis, numeroWhatsapp, telefoneDoHtml } from '../server/services/sdr-analise.js';
 
 describe('analisarSite (campo "site" do Google)', () => {
   test('site próprio, com e sem www', () => {
@@ -82,7 +82,7 @@ describe('contatosDoHtml', () => {
   test('acha Instagram e WhatsApp em links, ignora posts e páginas genéricas', () => {
     const html = `<a href="https://www.instagram.com/p/XYZ/">post</a><a href="https://instagram.com/studio.lucia">ig</a>
       <a href="https://wa.me/5511988887777?text=Ol%C3%A1">wa</a>`;
-    assert.deepEqual(contatosDoHtml(html), { instagram: 'studio.lucia', whatsapp: '5511988887777', cnpj: null, telefone: null });
+    assert.deepEqual(contatosDoHtml(html), { instagram: 'studio.lucia', whatsapp: '5511988887777', cnpj: null, telefone: null, email: null });
   });
   test('formatos de WhatsApp: api.whatsapp.com, web.whatsapp.com, esquema whatsapp://', () => {
     assert.equal(contatosDoHtml('<a href="https://api.whatsapp.com/send?phone=5511988887777&text=oi">').whatsapp, '5511988887777');
@@ -90,8 +90,8 @@ describe('contatosDoHtml', () => {
     assert.equal(contatosDoHtml('<a href="whatsapp://send?phone=+5511988887777">').whatsapp, '5511988887777');
   });
   test('grupo de WhatsApp e página sem nada → nulos', () => {
-    assert.deepEqual(contatosDoHtml('<a href="https://chat.whatsapp.com/ABCDEFGH">grupo</a><p>sem contato</p>'), { instagram: null, whatsapp: null, cnpj: null, telefone: null });
-    assert.deepEqual(contatosDoHtml(undefined), { instagram: null, whatsapp: null, cnpj: null, telefone: null });
+    assert.deepEqual(contatosDoHtml('<a href="https://chat.whatsapp.com/ABCDEFGH">grupo</a><p>sem contato</p>'), { instagram: null, whatsapp: null, cnpj: null, telefone: null, email: null });
+    assert.deepEqual(contatosDoHtml(undefined), { instagram: null, whatsapp: null, cnpj: null, telefone: null, email: null });
   });
   test('nome de usuário malicioso não passa (só o formato do Instagram)', () => {
     assert.equal(contatosDoHtml('<a href="https://instagram.com/%3Cscript%3E">').instagram, null);
@@ -308,5 +308,40 @@ describe('SDR · filtro por avaliações do Google', () => {
     assert.deepEqual(ficaramDeFora(todas, filtros({ min: 100, max: 200, semNumero: true })), { seguidores: 0, avaliacoes: 0, horario: 0 });
     assert.deepEqual(ficaramDeFora(todas, filtrosPadrao()), { seguidores: 0, avaliacoes: 0, horario: 0 });
     assert.deepEqual(ficaramDeFora([], undefined), { seguidores: 0, avaliacoes: 0, horario: 0 });
+  });
+});
+
+describe('emailDoHtml: o e-mail que o próprio site divulga', () => {
+  test('mailto: primeiro, depois endereço no texto; sempre em minúsculas', () => {
+    assert.equal(emailDoHtml('<a href="mailto:Contato@Barbearia.com.br?subject=Oi">fale</a>'), 'contato@barbearia.com.br');
+    assert.equal(emailDoHtml('<footer><p>Escreva para vendas@loja.com.br ou ligue</p></footer>'), 'vendas@loja.com.br');
+    assert.equal(emailDoHtml('<p>texto aqui vendas@loja.com.br</p><a href="mailto:ceo@loja.com.br">ceo</a>'), 'ceo@loja.com.br', 'o link mailto: vence o texto solto');
+    assert.equal(contatosDoHtml('<a href="mailto:oi@studio.com">e-mail</a>').email, 'oi@studio.com');
+  });
+
+  test('lixo não vira e-mail: exemplo, modelo de site, imagem @2x, rastreador, no-reply, script e comentário de código', () => {
+    for (const lixo of [
+      '<p>seunome@example.com</p>',
+      '<img src="logo@2x.png">',
+      '<script>var e = "dev@sentry.io"; // x@wixpress.com</script>',
+      '<p>no-reply@loja.com</p>',
+      '<a href="mailto:user@domain.com">x</a>',
+      '<p>não é e-mail: a@b</p>',
+      '',
+      null,
+    ]) assert.equal(emailDoHtml(lixo), null, String(lixo));
+  });
+
+  test('ignora endereço de lixo e pega o próximo bom; mailto malformado não derruba', () => {
+    assert.equal(emailDoHtml('<p>teste@example.com</p><p>contato@clinica.med.br</p>'), 'contato@clinica.med.br');
+    assert.equal(emailDoHtml('<a href="mailto:%E0%A4%A@x.com">x</a><p>ok@clinica.com</p>'), 'ok@clinica.com');
+  });
+
+  test('aplicarContatosDoSite guarda o e-mail na empresa, sem sobrescrever um que já existia', () => {
+    const e = { instagram: { tem: false }, whatsapp: { nivel: 'nenhum' }, telefone: null, verificacao: 'pendente' };
+    aplicarContatosDoSite(e, { instagram: null, whatsapp: null, email: 'a@loja.com' });
+    assert.equal(e.email, 'a@loja.com');
+    aplicarContatosDoSite(e, { instagram: null, whatsapp: null, email: 'b@loja.com' });
+    assert.equal(e.email, 'a@loja.com');
   });
 });

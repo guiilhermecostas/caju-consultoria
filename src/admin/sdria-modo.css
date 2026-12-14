@@ -79,3 +79,4 @@
   .sdrm-botao { padding: 0 12px; max-width: 42vw; }
 }
 @media (prefers-reduced-motion: reduce) { .sdrm { animation: none; } .sdrm-chave, .sdrm-chave__bola { transition: none; } }
+.sdrm-dica:empty { display: none; }
