@@ -102,12 +102,38 @@ import { esquemaEncaixe, validar } from '../server/lib/validacao.js';
 
 const reunioes = (a) => a.s.repo.listarAgendamentos({ filtro: 'proximos', agora: a.s.relogio.t, limite: 50 });
 
-describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de uma ligação', () => {
-  test('cliente diz dia e hora livres: a reunião entra na agenda com sala própria, o link vai pelo WhatsApp e NENHUM e-mail sai para o endereço falso', async () => {
+/** Conversa até o interesse: cumprimento → permissão → pitch → "sim". Termina com as duas opções de horário na tela (nada marcado ainda). */
+async function ateOInteresse(a) {
+  await a.conversar('Bom dia, tudo bem?');
+  await a.conversar('pode falar');
+  await a.conversar('sim, vale a pena');
+}
+
+describe('alvo "reunião": conversa em etapas e SÓ DEPOIS do interesse a videochamada entra na agenda', () => {
+  test('o roteiro: permissão → pitch → "vale uma conversa?" → duas opções concretas → escolhe → marca, com link, sem e-mail para o endereço falso', async () => {
     const a = await montar();
     try {
       await a.abrirConversa();
-      await a.conversar('pode ser amanhã às 15h');
+      await a.conversar('Bom dia, tudo bem?');
+      assert.match(a.ultima(), /assistente virtual da Caju Consultoria/, 'se apresenta com honestidade');
+      assert.match(a.ultima(), /Vou ser (100% honesto|direto)/);
+      assert.match(a.ultima(), /Posso te explicar em 30 segundos e aí você decide se vale a pena\?$/, 'pede PERMISSÃO antes de falar da proposta');
+      assert.ok(!/dia e horário/.test(a.ultima()), 'ainda não fala de horário');
+      assert.equal((await reunioes(a)).length, 0);
+
+      await a.conversar('pode falar');
+      assert.match(a.ultima(), /estratégia personalizada/);
+      assert.match(a.ultima(), /inteligência artificial/);
+      assert.match(a.ultima(), /tráfego pago/);
+      assert.match(a.ultima(), /Isso valeria uma conversa rápida para você\?$/, 'pergunta se há interesse (não pede horário)');
+      assert.equal((await reunioes(a)).length, 0);
+
+      await a.conversar('sim, vale a pena');
+      assert.match(a.ultima(), /videochamada rápida, de no máximo vinte minutos/);
+      assert.match(a.ultima(), /Consigo amanhã às 10h ou às 15h\. Qual dos dois fica melhor para você\?$/, 'só agora vêm duas opções concretas, de amanhã em diante');
+      assert.equal((await reunioes(a)).length, 0, 'ainda nada marcado: falta ele escolher');
+
+      await a.conversar('o segundo');
       const [ag] = await reunioes(a);
       assert.equal(new Date(ag.inicio).toISOString(), '2026-12-11T18:00:00.000Z', '15:00 em São Paulo');
       assert.equal(ag.email, emailDoWhatsapp(ZAP));
@@ -133,13 +159,96 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
     }
   });
 
+  test('REGRESSÃO (caso E5 Solar): o robô de atendimento da empresa NÃO é um cliente: nada é respondido nem marcado, e a equipe é avisada', async () => {
+    const a = await montar();
+    try {
+      await a.abrirConversa();
+      const antes = a.respostas().length;
+      a.escrever('Bom dia, tudo bem?');
+      a.escrever('Sou a Claudia, assistente da E5 Solar Energia.');
+      a.escrever('Como podemos ajudar?');
+      await a.passarEspera();
+      assert.equal(a.respostas().length, antes, 'não responde a outro robô');
+      assert.equal((await reunioes(a)).length, 0);
+      const p = await a.prospeccao();
+      assert.equal(p.estado, 'encerrado');
+      assert.equal(p.motivo_fim, 'passou-para-equipe');
+      assert.ok(a.emails().some((m) => m.para === ADMIN && /precisa de você/.test(m.assunto)), 'a equipe foi avisada por e-mail');
+    } finally {
+      await a.fechar();
+    }
+    const b = await montar();
+    try {
+      await b.abrirConversa();
+      await b.conversar('No momento o nosso atendimento é feito por aqui, pelo WhatsApp. Pode me contar por aqui o que você precisa?');
+      assert.equal((await reunioes(b)).length, 0, 'a frase "no momento…" NÃO é "estou livre agora"');
+      assert.equal((await b.prospeccao()).motivo_fim, 'passou-para-equipe');
+    } finally {
+      await b.fechar();
+    }
+  });
+
+  test('NUNCA marca sem interesse: cumprimento não é "sim", horário dito cedo é guardado e só vale depois do "sim", e "agora" sozinho não marca', async () => {
+    const a = await montar();
+    try {
+      await a.abrirConversa();
+      await a.conversar('amanhã às 15h'); // adiantou um horário logo na primeira resposta
+      assert.equal((await reunioes(a)).length, 0, 'ainda não ouviu nem a proposta');
+      assert.match(a.ultima(), /Posso te explicar em 30 segundos/);
+      await a.conversar('Bom dia, tudo bem?'); // cumprimentar não é aceitar
+      assert.match(a.ultima(), /^Tudo ótimo, obrigado! Posso te explicar em 30 segundos/);
+      assert.equal((await reunioes(a)).length, 0);
+      await a.conversar('pode');
+      assert.match(a.ultima(), /Isso valeria uma conversa rápida para você\?$/);
+      await a.conversar('Bom dia, tudo bem?');
+      assert.match(a.ultima(), /^Tudo ótimo, obrigado! Isso valeria uma conversa rápida/);
+      assert.equal((await reunioes(a)).length, 0, 'depois do pitch, cumprimento também não é interesse');
+      await a.conversar('vale sim, claro');
+      const [ag] = await reunioes(a);
+      assert.equal(new Date(ag.inicio).toISOString(), '2026-12-11T18:00:00.000Z', 'usa o horário que ele já tinha adiantado');
+      assert.match(a.ultima(), /amanhã às 15h ✅/);
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('"tô ocupado": o horário combinado vira um RETORNO para quem ligou (tarefa no CRM), não uma videochamada empurrada', async () => {
+    const a = await montar();
+    try {
+      await a.abrirConversa();
+      await a.conversar('to na correria agora, não dá');
+      assert.match(a.ultima(), /Sem problema, imagino a correria! Qual o melhor horário para a gente falar rapidinho\?/);
+      await a.conversar('amanhã às 15h');
+      assert.match(a.ultima(), /Te ligo amanhã às 15h|Combinado então: amanhã às 15h/);
+      assert.equal((await reunioes(a)).length, 0, 'não marcou videochamada');
+      assert.equal((await a.retornos()).length, 1, 'virou um retorno no CRM');
+    } finally {
+      await a.fechar();
+    }
+  });
+
+  test('negócio grande, "lead não falta": a IA marca "semperfil": agradece e encerra, sem insistir', async () => {
+    const ia = iaFalsa([{ intencao: 'semperfil', texto: null }]);
+    const a = await montar({ ia, configExtra: { ANTHROPIC_API_KEY: 'sk-teste' } });
+    try {
+      await a.abrirConversa();
+      await a.conversar('Temos uma equipe de marketing de vinte pessoas, lead não falta');
+      assert.match(a.ultima(), /agradeço a atenção/);
+      assert.equal((await a.prospeccao()).motivo_fim, 'recusou');
+      assert.equal((await reunioes(a)).length, 0);
+    } finally {
+      await a.fechar();
+    }
+  });
+
   test('a videochamada substitui o retorno por ligação: os retornos pendentes do cliente são concluídos', async () => {
     const a = await montar();
     try {
       await a.abrirConversa();
       await a.s.repo.criarRetorno({ leadId: await a.lead(), quando: '2026-12-10T16:00:00.000Z', nota: '', responsavel: ADMIN, criadoPor: ADMIN });
       assert.equal((await a.retornos()).length, 1);
-      await a.conversar('amanhã às 10h');
+      await ateOInteresse(a);
+      await a.conversar('o primeiro');
       assert.equal((await a.retornos()).length, 0, 'sem retorno pendente');
       assert.equal((await reunioes(a)).length, 1);
     } finally {
@@ -152,8 +261,8 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
     try {
       await a.abrirConversa();
       await a.s.repo.criarRetorno({ leadId: await a.lead(), quando: '2026-12-11T18:00:00.000Z', nota: '', responsavel: ADMIN, criadoPor: ADMIN }); // um retorno às 15:00 NÃO ocupa a agenda de reuniões
-      await a.conversar('amanhã às 15h');
-      assert.match(a.ultima(), /amanhã às 15h ✅/, 'retorno não bloqueia: marcou direto');
+      await ateOInteresse(a);
+      assert.match(a.ultima(), /amanhã às 10h ou às 15h/, 'retorno não bloqueia: as opções continuam livres');
     } finally {
       await a.fechar();
     }
@@ -162,6 +271,8 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
       await b.abrirConversa();
       const outra = reserva({ email: 'outro@exemplo.com', whatsapp: '(11) 97777-6666', data: '2026-12-11', hora: '15:00' });
       assert.equal((await cliente(b.s.url).post('/api/agendamentos', outra)).status, 201);
+      await ateOInteresse(b);
+      assert.match(b.ultima(), /Consigo amanhã às 10h ou às 15h30/, 'as opções já pulam o horário ocupado');
       await b.conversar('amanhã às 15h');
       assert.match(b.ultima(), /já está ocupado/);
       assert.match(b.ultima(), /amanhã às 14h30 ou às 15h30/);
@@ -173,14 +284,13 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
     }
   });
 
-  test('a recusa é reposicionada UMA vez com o pitch da videochamada (rápida, até 20 min, "da água para o vinho"); a segunda recusa encerra', async () => {
+  test('a recusa é respeitada com empatia: UMA tentativa de reposicionar (volta a pedir permissão) e a segunda recusa encerra', async () => {
     const a = await montar();
     try {
       await a.abrirConversa();
       await a.conversar('não tenho interesse');
-      assert.match(a.ultima(), /videochamada direta e rápida, de no máximo 20 minutos/);
-      assert.match(a.ultima(), /da água para o vinho/);
-      assert.match(a.ultima(), /Qual o melhor dia e horário para a nossa chamada rápida\?$/);
+      assert.match(a.ultima(), /Posso te explicar em 30 segundos/);
+      assert.ok(!/dia e horário/.test(a.ultima()));
       await a.conversar('já disse que não quero');
       assert.match(a.ultima(), /respeito/);
       assert.equal((await a.prospeccao()).motivo_fim, 'recusou');
@@ -202,7 +312,7 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
     }
   });
 
-  test('"é robô?" e "do que se trata?" falam de videochamada, sem número de preço e sem dizer que é pessoa', async () => {
+  test('"é robô?" e "do que se trata?": resposta honesta e a explicação, sem número de preço, sem dizer que é pessoa e sem pular para horário', async () => {
     const a = await montar();
     try {
       await a.abrirConversa();
@@ -210,9 +320,12 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
       assert.match(a.ultima(), /assistente virtual/);
       assert.match(a.ultima(), /videochamada/);
       assert.ok(!/sou (uma )?pessoa/i.test(a.ultima()));
+      assert.match(a.ultima(), /Posso te explicar em 30 segundos/);
       await a.conversar('quanto custa isso? do que se trata?');
-      assert.match(a.ultima(), /videochamada direta de no máximo 20 minutos/);
+      assert.match(a.ultima(), /estratégia personalizada/);
       assert.ok(!/R\$|\d+ ?reais/.test(a.ultima()));
+      assert.match(a.ultima(), /Isso valeria uma conversa rápida para você\?$/);
+      assert.equal((await reunioes(a)).length, 0);
     } finally {
       await a.fechar();
     }
@@ -222,7 +335,9 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
     const a = await montar();
     try {
       await a.abrirConversa();
-      await a.conversar('amanhã às 15h');
+      await ateOInteresse(a);
+      await a.conversar('o segundo');
+      assert.match(a.ultima(), /✅/);
       const antes = a.respostas().length;
       a.escrever('obrigado!');
       await a.passarEspera();
@@ -237,10 +352,12 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
     const a = await montar();
     try {
       await a.abrirConversa();
-      await a.conversar('amanhã às 15h30');
-      assert.match(a.ultima(), /✅/);
-      await a.s.repo.atualizarProspeccao((await a.prospeccao()).id, { estado: 'conversando', motivo_fim: null });
-      assert.equal((await reunioes(a)).length, 1);
+      await ateOInteresse(a);
+      const outra = reserva({ email: 'outro@exemplo.com', whatsapp: '(11) 97777-6666', data: '2026-12-11', hora: '15:00' });
+      assert.equal((await cliente(a.s.url).post('/api/agendamentos', outra)).status, 201); // alguém pega o horário depois da oferta
+      await a.conversar('o segundo');
+      assert.match(a.ultima(), /ocupado|Consigo/);
+      assert.equal((await reunioes(a)).length, 1, 'só a reunião da outra pessoa: nada foi marcado em cima dela');
     } finally {
       await a.fechar();
     }
@@ -254,7 +371,9 @@ describe('alvo "reunião": a IA do SDR marca uma videochamada rápida em vez de 
       await a.abrirConversa();
       await a.conversar('do que se trata?');
       assert.equal(pedidos.at(-1).conhecimento, 'Pitch: foque em mais clientes pelo Instagram.');
-      assert.match(a.ultima(), /^Boa pergunta, a ideia é te mostrar caminhos para vender mais com o seu negócio\. É uma videochamada direta e rápida, de no máximo 20 minutos/, 'a IA escreve o trecho; o servidor fecha a frase, acrescenta o pitch e a pergunta');
+      assert.equal(pedidos.at(-1).fase, 'abertura', 'a IA sabe em que etapa a conversa está');
+      assert.match(a.ultima(), /^Boa pergunta, a ideia é te mostrar caminhos para vender mais com o seu negócio\. Opa|Oi, tudo bem\?/, 'a IA escreve o trecho; o servidor fecha a frase, se apresenta e pede permissão');
+      assert.match(a.ultima(), /Posso te explicar em 30 segundos/);
     } finally {
       await a.fechar();
     }
@@ -288,16 +407,17 @@ describe('prompt da IA do SDR', () => {
     return { chamadas, ia: criarConversaIa({ chave: 'k', modelo: 'm', objetivo, criarSdk: () => sdk }) };
   };
 
-  test('objetivo "reuniao": pede videochamada rápida e posiciona a decisão como "da água para o vinho"; "retorno" não', async () => {
+  test('objetivo "reuniao": conversa em etapas, só propõe a videochamada depois do interesse; "retorno" não', async () => {
     const r = capturar('reuniao');
     await r.ia.responder({ hoje: '2026-12-10', hora: '12:00', fase: 'quando', historico: [], mensagem: 'oi' });
-    assert.match(r.chamadas[0].system, /VIDEOCHAMADA direta e rápida/);
-    assert.match(r.chamadas[0].system, /água para o vinho/);
+    assert.match(r.chamadas[0].system, /VIDEOCHAMADA rápida/);
+    assert.match(r.chamadas[0].system, /NUNCA empurre horário antes de a pessoa demonstrar interesse/);
+    assert.match(r.chamadas[0].system, /semperfil/);
     const antigo = capturar('retorno');
     await antigo.ia.responder({ hoje: '2026-12-10', hora: '12:00', fase: 'quando', historico: [], mensagem: 'oi' });
     assert.ok(!/VIDEOCHAMADA/.test(antigo.chamadas[0].system));
     await r.ia.lembrar({ hoje: '2026-12-10', hora: '12:00', fase: 'sem resposta', historico: [], toque: 1, toquesMax: 3 });
-    assert.match(r.chamadas[1].system, /VIDEOCHAMADA direta e rápida/);
+    assert.match(r.chamadas[1].system, /VIDEOCHAMADA rápida/);
   });
 
   test('o material de apoio entra delimitado, como DADO, com tamanho limitado e sem conseguir "fechar" a própria tag', async () => {

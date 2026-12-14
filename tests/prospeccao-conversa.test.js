@@ -1,7 +1,8 @@
 // Prospecção por WhatsApp, partes puras: leitura da resposta do cliente, janelas de retorno e o filtro/cliente da IA (com SDK falso).
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { interpretar, querAgora, querParar, recusou } from '../server/lib/conversa-prospeccao.js';
+import { demonstrouInteresse, interpretar, pareceAtendimentoAutomatico, querAgora, querParar, recusou, soSaudacao } from '../server/lib/conversa-prospeccao.js';
+import { duasOpcoes } from '../server/services/prospeccao.js';
 import { estaLivre, janelasDoPeriodo, janelasLivres, proximasJanelas, vizinhasDe } from '../server/lib/janelas-retorno.js';
 import { criarConversaIa, extrairObjeto, textoSeguro } from '../server/services/prospeccao-ia.js';
 import { ErroIa } from '../server/services/claude-leads.js';
@@ -9,6 +10,43 @@ import { localParaUtc } from '../server/lib/tempo.js';
 
 const HOJE = '2026-12-10'; // quinta
 const ler = (texto, extra = {}) => interpretar(texto, { hoje: HOJE, fase: 'abertura', ...extra });
+
+describe('atendimento automático da empresa, cumprimento, interesse e "agora"', () => {
+  test('a mensagem do robô da E5 Solar (caso real) é reconhecida como atendimento automático; gente de verdade não', () => {
+    assert.equal(pareceAtendimentoAutomatico('Sou a Claudia, assistente da E5 Solar Energia.'), true);
+    assert.equal(pareceAtendimentoAutomatico('No momento o nosso atendimento é feito por aqui, pelo WhatsApp.'), true);
+    assert.equal(pareceAtendimentoAutomatico('Pode me contar por aqui o que você precisa? No momento estamos assim.'), true, 'duas pistas fracas juntas');
+    assert.equal(pareceAtendimentoAutomatico('Digite 1 para vendas ou 2 para suporte'), true);
+    assert.equal(pareceAtendimentoAutomatico('Obrigado por entrar em contato! Retornaremos em breve.'), true);
+    for (const humano of ['Bom dia, tudo bem?', 'quem é você?', 'pode falar', 'estou ocupado agora', 'Como posso ajudar? Sou o Zé, dono da barbearia', 'não tenho interesse']) assert.equal(pareceAtendimentoAutomatico(humano), false, humano);
+  });
+
+  test('"no momento" sozinho NUNCA é "estou livre agora"; "agora" dito por quem está livre continua sendo', () => {
+    assert.equal(querAgora('No momento o nosso atendimento é feito por aqui, pelo WhatsApp. Pode me contar por aqui o que você precisa?'), false);
+    assert.equal(querAgora('no momento estou na rua'), false);
+    assert.equal(ler('No momento o nosso atendimento é feito por aqui. Pode me contar por aqui o que você precisa?').intencao === 'agora', false);
+    for (const livre of ['agora', 'pode ligar agora', 'estou livre agora', 'agora mesmo', 'me liga agora']) assert.equal(querAgora(livre), true, livre);
+    for (const ocupado of ['agora não', 'agora não posso', 'não consigo agora']) assert.equal(querAgora(ocupado), false, ocupado);
+  });
+
+  test('só cumprimentar não é aceitar; dizer que vale a pena, é', () => {
+    for (const oi of ['Bom dia, tudo bem?', 'oi, tudo bem', 'boa tarde', 'Opa, tudo bom? e você?']) assert.equal(soSaudacao(oi), true, oi);
+    for (const nao of ['bom dia, pode falar', 'tudo bem, pode explicar', 'sim', 'quem é?']) assert.equal(soSaudacao(nao), false, nao);
+    for (const sim of ['vale sim, claro', 'tenho interesse', 'faz sentido, vamos', 'topo conversar', 'sim']) assert.equal(demonstrouInteresse(sim), true, sim);
+    for (const nao of ['não tenho interesse', 'vale quanto?', 'sem interesse agora', 'Sou a Claudia, assistente da E5 Solar Energia. Como podemos ajudar?', 'Bom dia, tudo bem?', '']) assert.equal(demonstrouInteresse(nao), false, nao);
+  });
+
+  test('duasOpcoes: duas opções espaçadas (manhã e tarde), a partir de amanhã quando houver', () => {
+    const j = (data, hora) => ({ data, hora, ms: +localParaUtc(data, hora) });
+    const dia = (d) => ['09:00', '09:30', '10:00', '10:30', '14:30', '15:00', '15:30'].map((h) => j(d, h));
+    assert.deepEqual(duasOpcoes([...dia('2026-12-10'), ...dia('2026-12-11')], HOJE).map((o) => `${o.data} ${o.hora}`), ['2026-12-11 10:00', '2026-12-11 15:00'], 'pula hoje: dá tempo de o cliente se preparar');
+    assert.deepEqual(duasOpcoes(dia('2026-12-10'), HOJE).map((o) => o.hora), ['10:00', '15:00'], 'só hoje livre: usa hoje');
+    assert.deepEqual(duasOpcoes([j('2026-12-11', '09:00')], HOJE).length, 1, 'uma única janela: uma opção');
+    assert.deepEqual(duasOpcoes([], HOJE), []);
+    const ocupado15 = dia('2026-12-11').filter((x) => x.hora !== '15:00');
+    assert.deepEqual(duasOpcoes(ocupado15, HOJE).map((o) => o.hora), ['10:00', '15:30'], 'pula o horário ocupado');
+  });
+});
 
 describe('ler a resposta do cliente', () => {
   test('pedir para parar vale sempre, em qualquer fase, e vence qualquer outra leitura', () => {

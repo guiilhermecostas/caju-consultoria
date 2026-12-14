@@ -626,7 +626,8 @@ describe('a conversa depois da mensagem: o objetivo é marcar a videochamada', (
       await a.responder('Quem é você? Como vocês fizeram esse site?', BR(1));
       assert.equal(chamadas.length, 1);
       assert.equal(chamadas[0].origem, 'sdr-auto');
-      assert.match(a.sock.enviados.at(-1).text, /Qual o melhor dia e horário/, 'a pergunta do horário é sempre do servidor');
+      assert.match(a.sock.enviados.at(-1).text, /Valeria uma conversa rápida para te mostrar o site/, 'a pergunta (de interesse, não de horário) é sempre do servidor');
+      assert.doesNotMatch(a.sock.enviados.at(-1).text, /dia e horário/, 'sem conversa antes, nada de pedir horário');
       assert.doesNotMatch(a.sock.enviados.at(-1).text, /https?:/, 'a IA não manda link');
     } finally {
       await a.fechar();

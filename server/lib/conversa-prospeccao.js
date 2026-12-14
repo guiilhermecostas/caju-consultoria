@@ -31,12 +31,50 @@ const OCUPADO = /\b(agora nao|nao posso agora|nao da agora|nao consigo agora|nes
 export const estaOcupado = (texto) => OCUPADO.test(normalizar(texto));
 
 // ───────── está livre agora ─────────
-const AGORA = /\b(agora|agorinha|neste momento|nesse momento|no momento|imediatamente|a qualquer momento)\b/;
-const LIVRE = /\b(livre|disponivel|pode|podes|ligar|liga|ligue|chama|chamar|vai|vamos|so|estou|to|ta|posso)\b/;
+// Só vale quando a pessoa FALA de si ("estou livre", "pode ligar agora", "agora"): "no momento" sozinho aparece em todo atendimento
+// automático de empresa ("no momento o nosso atendimento é por aqui") e NUNCA é "estou livre".
+const AGORA = /\b(agora|agorinha|neste momento|nesse momento|imediatamente)\b/;
+const LIVRE = /\b(livre|disponivel|pode (me )?(ligar|chamar|falar)|(me )?(liga|ligue|chama|chame)|posso (falar|atender|conversar)|vamos|bora)\b/;
 export function querAgora(texto) {
   const t = normalizar(texto);
   if (!t || /\b(agora nao|nao posso|nao da|nao consigo|nao tenho)\b/.test(t)) return false;
   return AGORA.test(t) && (LIVRE.test(t) || t.split(' ').length <= 3);
+}
+
+// ───────── só cumprimentou ("bom dia, tudo bem?"): isso NÃO é um "sim" à nossa pergunta ─────────
+const SAUDACAO_PURA = /^(?:(?:oi+|ola|opa|e ai|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|td bem|tudo otimo|como vai|como vai voce|e voce|e com voce|e vc|tudo e voce|tudo e com voce)\b\s*)+$/;
+export const soSaudacao = (texto) => SAUDACAO_PURA.test(normalizar(texto));
+
+// ───────── disse que TEM interesse, com as palavras dele ("vale sim, claro", "tenho interesse", "faz sentido") ─────────
+// Só para respostas curtas, sem negação e sem pergunta: é o que libera a oferta de horários depois do pitch.
+const INTERESSE = /\b(sim|claro|vale|valeria|vale a pena|topo|topamos|bora|quero|queremos|tenho interesse|temos interesse|me interessa|interessante|faz sentido|pode ser|pode marcar|com certeza|vamos|vamos la)\b/;
+export function demonstrouInteresse(texto) {
+  const t = normalizar(texto);
+  if (!t || t.split(' ').length > 12 || /\?/.test(String(texto)) || /\b(nao|nunca|jamais|sem)\b/.test(t) || pareceAtendimentoAutomatico(texto)) return false;
+  return INTERESSE.test(t);
+}
+
+// ───────── parece o atendimento AUTOMÁTICO da própria empresa (bot, menu, mensagem de ausência) ─────────
+// Não é um cliente conversando: a automação nossa NÃO conversa com a automação deles (nem marca nada). Passa para uma pessoa.
+// Erra para o lado seguro: na dúvida, uma pessoa da equipe olha.
+const AUTOMATICO_FORTE = [
+  /\bassistente virtual\b/,
+  /\b(atendimento|mensagem|resposta|resposta rapida) automatic[oa]\b/,
+  /\bsou (a|o) [a-z]+ (assistente|atendente virtual|secretaria virtual|robo)\b/,
+  /\b(digite|selecione|escolha|responda com) (uma d[ae]s? )?(op[cç]\w*|o numero|a opcao|[0-9])\b/,
+  /\bmenu (de )?(op[cç]\w*|atendimento)\b/,
+  /\b(fora do|nosso) horario de atendimento\b/,
+  /\bno momento (o )?(nosso )?(atendimento|estamos (fora|ausentes|indisponiveis|em atendimento))\b/,
+  /\b(retornaremos|responderemos|entraremos em contato) (assim que|em breve|o mais breve)\b/,
+  /\bobrigad[oa] por entrar em contato\b/,
+  /\bseja bem[ -]?vind[oa]\b/,
+];
+const AUTOMATICO_FRACO = [/\bcomo (podemos|posso) (te |lhe |vos )?ajudar\b/, /\bem que (podemos|posso) (te |lhe )?ajudar\b/, /\bpode me contar por aqui\b/, /\bpor aqui,? pelo whatsapp\b/, /\bno momento\b/];
+export function pareceAtendimentoAutomatico(texto) {
+  const t = normalizar(texto);
+  if (!t) return false;
+  if (AUTOMATICO_FORTE.some((r) => r.test(t))) return true;
+  return AUTOMATICO_FRACO.filter((r) => r.test(t)).length >= 2;
 }
 
 // ───────── perguntou quem é / do que se trata / quanto custa ─────────

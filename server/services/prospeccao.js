@@ -24,7 +24,7 @@ import { PROSPECCAO } from '../../shared/opcoes.js';
 import { formatarTelefone } from '../../shared/ligacao.js';
 import { chaveZap } from '../../shared/zap.js';
 import { criarCaixaDeEntrada } from '../lib/caixa-de-entrada.js';
-import { interpretar } from '../lib/conversa-prospeccao.js';
+import { demonstrouInteresse, interpretar, pareceAtendimentoAutomatico, soSaudacao } from '../lib/conversa-prospeccao.js';
 import { ErroHttp } from '../lib/erros.js';
 import { estaLivre, janelasDoPeriodo, janelasLivres, livresDoDia, proximasJanelas, vizinhasDe } from '../lib/janelas-retorno.js';
 import { dataValida, formatarSP, hojeSP, horaSP, localParaUtc, somarDias } from '../lib/tempo.js';
@@ -59,6 +59,20 @@ export function textoOpcoes(janelas, hoje) {
   return a.data === b.data ? `${quandoFalado(a.data, a.hora, hoje)} ou às ${horaFalada(b.hora)}` : `${quandoFalado(a.data, a.hora, hoje)} ou ${quandoFalado(b.data, b.hora, hoje)}`;
 }
 
+/**
+ * Duas opções CONCRETAS de horário, espaçadas (uma de manhã, outra à tarde) e de preferência a partir de amanhã: dá tempo de o cliente se preparar
+ * (ninguém comparece a uma conversa marcada para daqui a 20 minutos com quem acabou de conhecer). `livres` = janelas livres [{data,hora,ms}].
+ */
+export function duasOpcoes(livres, hoje) {
+  const futuras = livres.filter((j) => j.data > hoje);
+  const base = futuras.length ? futuras : livres;
+  if (!base.length) return [];
+  const doDia = base.filter((j) => j.data === base[0].data);
+  const a = doDia.find((j) => j.hora >= '10:00') ?? doDia[0];
+  const b = doDia.find((j) => j.hora >= '15:00' && j !== a) ?? base.find((j) => j !== a && Math.abs(j.ms - a.ms) >= 2 * 3_600_000) ?? base.find((j) => j !== a);
+  return b ? [a, b].sort((x, y) => x.ms - y.ms) : [a];
+}
+
 const MENSAGENS = {
   parar: 'Entendido! Peço desculpas pelo incômodo e não vou mais te procurar por aqui. Desejo muito sucesso no seu negócio! 🙏',
   despedida: 'Tudo bem, respeito a sua decisão! Se mudar de ideia, é só me chamar por aqui. Muito sucesso para você! 🙏',
@@ -79,6 +93,26 @@ const FIM_DO_ULTIMO_LEMBRETE = 'Se preferir que eu não escreva mais, é só avi
 
 /** Tudo o que muda quando o alvo é uma VIDEOCHAMADA em vez de uma ligação. A abertura ("Opa, tentei te ligar…") é a mesma nos dois. */
 const PITCH_REUNIAO = 'É uma videochamada direta e rápida, de no máximo 20 minutos, que vai ajudar a sua empresa. E essa decisão pode mudar completamente o seu negócio, da água para o vinho!';
+// Alvo "reunião": a conversa segue o roteiro de um SDR humano, EM ETAPAS, e a videochamada só é proposta depois de o cliente mostrar interesse
+// (sem conversa antes, ninguém comparece): 1) abertura → 2) pedir permissão → 3) pitch em poucas frases → 4) perguntar se vale uma conversa →
+// 5) só então um horário concreto. O assistente sempre se apresenta como virtual (nunca finge ser uma pessoa) e não promete resultado nem preço.
+const PERGUNTA_PERMISSAO = 'Posso te explicar em 30 segundos e aí você decide se vale a pena?';
+const PERGUNTA_INTERESSE = 'Isso valeria uma conversa rápida para você?';
+const PERGUNTA_INTERESSE_SITE = 'Valeria uma conversa rápida para te mostrar o site e como podemos ajudar o seu negócio a vender mais?'; // Modo SDR: ele recebeu o link do site pré-pronto
+const ETAPAS = {
+  permissao: [
+    `Opa, tudo bem? Aqui é o assistente virtual da Caju Consultoria 🙂 Vou ser 100% honesto: tenho uma proposta para o seu negócio. ${PERGUNTA_PERMISSAO}`,
+    `Oi, tudo bem? Aqui é o assistente virtual da Caju Consultoria 🙂 Vou ser direto: tenho uma proposta para o seu negócio e não quero tomar o seu tempo à toa. ${PERGUNTA_PERMISSAO}`,
+  ],
+  pitch: 'A Caju ajuda pequenos negócios a vender mais: montamos uma estratégia personalizada para o modelo de cada negócio, colocamos a inteligência artificial para trabalhar no dia a dia e criamos uma estrutura própria de tráfego pago para gerar vendas.',
+  convite: 'Que bom! Fazemos uma videochamada rápida, de no máximo vinte minutos: mostramos como isso funcionaria no seu negócio e vemos juntos se faz sentido, sem compromisso.',
+  reposicionar: [
+    `Entendo, e agradeço a sinceridade! Só queria que você decidisse com a informação completa, e leva menos de um minuto. ${PERGUNTA_PERMISSAO}`,
+    `Imagino que a rotina esteja corrida, sem problema! Se eu for rápido e direto, você decide em poucos segundos. ${PERGUNTA_PERMISSAO}`,
+  ],
+  ocupado: 'Sem problema, imagino a correria! Qual o melhor horário para a gente falar rapidinho?',
+  naoEntendi: 'Desculpa, não entendi direito 😅',
+};
 const TEXTOS = {
   retorno: {
     cta: CTA,
@@ -107,9 +141,9 @@ const TEXTOS = {
         `Imagino que a rotina esteja corrida! Mas eu gostaria muito de te apresentar uma oportunidade de negócio pensada para o seu tipo de empresa. ${PITCH_REUNIAO}`,
       ],
       lembretes: [
-        `Oi! Passando só para reforçar: ${PITCH_REUNIAO}`,
-        'Sei que a correria é grande, por isso prefiro combinar o melhor momento para você. São no máximo 20 minutos, sem compromisso, e a decisão de participar pode mudar o rumo do seu negócio.',
-        'Essa é a minha última tentativa por aqui, não quero incomodar! Se fizer sentido conversar sobre essa oportunidade de negócio, é só me dizer quando.',
+        'Oi! Passando só para reforçar: tenho uma proposta para o seu negócio e consigo explicar em poucos segundos, sem compromisso.',
+        'Sei que a correria é grande! Se fizer sentido, eu explico rapidinho e você decide com calma, sem pressão.',
+        'Essa é a minha última tentativa por aqui, não quero incomodar! Se fizer sentido conversar sobre essa proposta, é só me dizer.',
       ],
     },
     ocupado: ['Sem problema! Me diz o melhor dia e horário para a nossa chamada rápida, combinado?', 'Tranquilo, eu entendo a correria! {ctaCurta}'],
@@ -136,6 +170,11 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
   const T = reuniao ? TEXTOS.reuniao : TEXTOS.retorno;
   const { cta: CTA_T, ctaCurta: CTA_CURTA_T, mensagens: MSG } = T;
   const ator = (p) => ({ email: p.responsavel_email, nome: AUTOR, automatico: true });
+  /** A pergunta que fica pendente conforme a etapa da conversa (lembretes e frases de apoio repetem a MESMA pergunta, nunca pulam para "qual horário?"). */
+  const perguntaInteresse = (ctx) => (ctx?.origem === ORIGEM_SDR ? PERGUNTA_INTERESSE_SITE : PERGUNTA_INTERESSE);
+  const perguntaDaFase = (fase, ctx) => (!reuniao ? CTA_T : fase === 'abertura' || fase === 'permissao' ? PERGUNTA_PERMISSAO : fase === 'pitch' ? perguntaInteresse(ctx) : CTA_T);
+  /** O combinado é um RETORNO para quem ligou (tarefa no CRM) e não uma videochamada: sempre no alvo "retorno" e, no alvo "reunião", quando o cliente estava ocupado. */
+  const comoRetorno = (p) => !reuniao || p.contexto?.tipo === 'retorno';
   const conhecimentoDaIa = async () => {
     try {
       return (await conhecimento?.paraPrompt?.()) ?? '';
@@ -215,7 +254,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
   async function janelasDe(p) {
     const d = relogio();
     const ate = localParaUtc(somarDias(hojeSP(d), PROSPECCAO.diasAFrente + 1), '00:00');
-    const [retornos, reunioes] = await Promise.all([reuniao ? [] : repo.listarRetornos({ feito: false, responsavel: p.responsavel_email, desde: d.toISOString(), ate: ate.toISOString(), limite: 1000 }), agenda.reunioesEntre(d, ate)]); // reunião: a agenda é de todos, só reunião marcada bloqueia
+    const [retornos, reunioes] = await Promise.all([comoRetorno(p) ? repo.listarRetornos({ feito: false, responsavel: p.responsavel_email, desde: d.toISOString(), ate: ate.toISOString(), limite: 1000 }) : [], agenda.reunioesEntre(d, ate)]); // videochamada: a agenda é de todos, só reunião marcada bloqueia
     return janelasLivres({ agora: d, retornosMs: retornos.filter((r) => r.id !== p.retorno_id).map((r) => +new Date(r.quando)), reunioesMs: reunioes });
   }
 
@@ -288,7 +327,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
         ultima_nossa_msg: r.msgId,
         ultima_nossa_em: new Date(agora()).toISOString(),
         proximo_em: new Date(proximoEnvioPermitido(agora() + minutos(PROSPECCAO.naoLidoEsperaMin))).toISOString(),
-        contexto: { ...p.contexto, chatId: r.chatId, fase: 'abertura' },
+        contexto: { ...p.contexto, chatId: r.chatId, fase: doSdr && reuniao ? 'pitch' : 'abertura' }, // Modo SDR: a 1ª mensagem já se apresentou e convidou, a próxima etapa é ouvir se há interesse
       });
       await anotar(p, `Mandou pelo WhatsApp: "${texto}"`);
       if (doSdr) await registrarPrimeiroContato(p);
@@ -406,7 +445,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
     texto ??= MSG.lembretes[Math.min(toque, MSG.lembretes.length) - 1];
     const aberta = p.contexto?.fase === 'escolha' && p.contexto.opcoes?.length ? p.contexto.opcoes.filter((o) => +localParaUtc(o.data, o.hora) > agora()) : [];
     // se ele estava escolhendo entre horários, o lembrete retoma ESSA escolha (em vez de recomeçar a pergunta)
-    const pedido = aberta.length ? `Ainda consigo ${textoOpcoes(aberta, hojeSP(relogio()))}. ${aberta.length > 1 ? 'Qual dos dois fica melhor?' : 'Pode ser?'}` : CTA_T;
+    const pedido = aberta.length ? `Ainda consigo ${textoOpcoes(aberta, hojeSP(relogio()))}. ${aberta.length > 1 ? 'Qual dos dois fica melhor?' : 'Pode ser?'}` : perguntaDaFase(p.contexto?.fase, p.contexto);
     const mensagem = `${frase(texto)} ${pedido}${toque >= PROSPECCAO.toquesMax ? ` ${FIM_DO_ULTIMO_LEMBRETE}` : ''}`;
     try {
       const msgId = await enviarNossa(p, chatId, mensagem);
@@ -471,7 +510,7 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
 
   /** Marca (ou muda) o retorno no CRM para a janela escolhida e confirma ao cliente. */
   async function combinar(p, chatId, data, hora, hoje, { mudou = false } = {}) {
-    if (reuniao) return combinarReuniao(p, chatId, data, hora, hoje);
+    if (!comoRetorno(p)) return combinarReuniao(p, chatId, data, hora, hoje);
     const ator = { email: p.responsavel_email, nome: AUTOR, automatico: true };
     let retornoId = p.retorno_id;
     try {
@@ -509,6 +548,12 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
    */
   async function combinarReuniao(p, chatId, data, hora, hoje) {
     const quando = quandoFalado(data, hora, hoje);
+    if (!p.contexto?.interesse) {
+      // Trava de segurança: NUNCA marcamos videochamada com quem ainda não disse que quer conversar (sem isso o cliente não comparece e nós
+      // gastamos a agenda da equipe). Chegar aqui sem interesse confirmado é um erro de fluxo: volta a perguntar, sem marcar nada.
+      log.error('[prospeccao] pedido de videochamada sem interesse confirmado: nada foi marcado');
+      return void (await perguntar(p, chatId, `${ETAPAS.pitch} ${perguntaInteresse(p.contexto)}`, { fase: 'pitch', data, hora }));
+    }
     let r;
     try {
       if (!p.lead_id) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Cliente não encontrado.');
@@ -566,6 +611,84 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
     return oferecer(p, chatId, proximasJanelas(livres, 2), hoje, abertura);
   }
 
+  /** Interesse confirmado: se ele já tinha adiantado um dia e hora usa esse, senão oferece duas opções concretas (de preferência de amanhã em diante). */
+  async function proporHorarios(p0, chatId, hoje) {
+    const p = await gravar(p0, { contexto: { ...p0.contexto, chatId, interesse: true, tipo: null } });
+    const c = p.contexto;
+    if (c.data && c.hora && +localParaUtc(c.data, c.hora) >= agora() + minutos(PROSPECCAO.antecedenciaMin)) return avaliar(p, chatId, c.data, c.hora, hoje, { mudou: false });
+    const opcoes = duasOpcoes(await janelasDe(p), hoje);
+    if (!opcoes.length) return passarParaEquipe(p, chatId, T.semJanelas);
+    return oferecer(p, chatId, opcoes, hoje, ETAPAS.convite);
+  }
+
+  /**
+   * Etapas iniciais da conversa no alvo "reunião" (abertura → permissão → pitch → interesse). Só depois do interesse entram dia e hora.
+   * Devolve true se tratou a resposta; false deixa o fluxo normal seguir (parar, "não tenho perfil", horário dado depois do pitch).
+   */
+  async function conduzir(p, chatId, { fase, intencao, data, hora, textoIa, hoje, textoOriginal }) {
+    const ctx = p.contexto ?? {};
+    const inicio = textoIa ? `${frase(textoIa)} ` : '';
+    const adiantado = { ...(data ? { data } : {}), ...(hora ? { hora } : {}) }; // o que ele já disse de dia/hora vale DEPOIS de dizer que quer conversar
+    const naoEntendi = async (pergunta, campos) => {
+      const erros = (ctx.erros ?? 0) + 1;
+      if (erros >= 3) return void (await passarParaEquipe(p, chatId, 'O atendimento automático não conseguiu entender o que o cliente quis dizer.'));
+      await perguntar(p, chatId, `${ETAPAS.naoEntendi} ${pergunta}`, { ...campos, erros });
+    };
+    if (['parar', 'semperfil', 'escolheu'].includes(intencao)) return false;
+    if (intencao === 'humano') {
+      await perguntar(p, chatId, `${MSG.honesta} ${perguntaDaFase(fase, ctx)}`, { fase: fase === 'abertura' ? 'permissao' : fase, humano: true });
+      await avisarEquipe(p, 'O cliente perguntou se é um robô', T.humanoEquipe);
+      return true;
+    }
+    if (intencao === 'recusa') {
+      if ((ctx.recusas ?? 0) >= 1) {
+        await enviarResposta(p, chatId, MSG.despedida, {});
+        await encerrar(p, 'recusou', { nota: 'O cliente recusou duas vezes: sem novas tentativas por 30 dias' });
+        return true;
+      }
+      await perguntar(p, chatId, textoIa ? `${frase(textoIa)} ${PERGUNTA_PERMISSAO}` : variante(ETAPAS.reposicionar), { fase: 'permissao', recusas: (ctx.recusas ?? 0) + 1, tipo: null });
+      return true;
+    }
+    if (intencao === 'ocupado') {
+      // "tô ocupado": combina o MELHOR HORÁRIO para a equipe falar com ele (vira um retorno no CRM de quem ligou), sem empurrar a videochamada
+      await perguntar(p, chatId, `${inicio}${ETAPAS.ocupado}`, { fase: 'permissao', ocupado: true, tipo: 'retorno', ...adiantado });
+      return true;
+    }
+    if (fase !== 'abertura' && soSaudacao(textoOriginal) && ['aceitou', 'indefinido', 'agradeceu'].includes(intencao)) {
+      // "bom dia, tudo bem?" é um cumprimento, não um "sim": responde com simpatia e repete a MESMA pergunta (nunca avança a conversa por conta disso)
+      await perguntar(p, chatId, `Tudo ótimo, obrigado! ${perguntaDaFase(fase, ctx)}`, { fase });
+      return true;
+    }
+    if (['horario', 'agora'].includes(intencao)) {
+      if (fase === 'pitch' || ctx.tipo === 'retorno') return false; // depois do pitch, dizer o horário é dizer que topa; ocupado: o horário vira retorno
+    }
+    if (fase === 'abertura') {
+      // primeira resposta de uma pessoa: cumprimenta, se apresenta com honestidade e PEDE PERMISSÃO antes de falar da proposta
+      await perguntar(p, chatId, `${inicio}${variante(ETAPAS.permissao)}`, { fase: 'permissao', tipo: null, ...adiantado });
+      return true;
+    }
+    if (fase === 'permissao') {
+      if (['aceitou', 'agora', 'horario', 'pergunta'].includes(intencao)) {
+        await perguntar(p, chatId, `${textoIa ? frase(textoIa) : 'Show, obrigado!'} ${ETAPAS.pitch} ${perguntaInteresse(ctx)}`, { fase: 'pitch', tipo: null, erros: 0, ...adiantado });
+        return true;
+      }
+      await naoEntendi(PERGUNTA_PERMISSAO, { fase: 'permissao' });
+      return true;
+    }
+    // fase === 'pitch': ele ouviu a proposta; "sim" = interesse → só agora entram os horários
+    if (intencao === 'aceitou' || (['indefinido', 'pergunta'].includes(intencao) && !soSaudacao(textoOriginal) && demonstrouInteresse(textoOriginal))) {
+      await proporHorarios(p, chatId, hoje);
+      return true;
+    }
+    const duvidas = (ctx.duvidas ?? 0) + 1;
+    if (duvidas > 3) {
+      await passarParaEquipe(p, chatId, 'O cliente fez várias perguntas e ainda não decidiu: uma pessoa deve continuar a conversa.');
+      return true;
+    }
+    await perguntar(p, chatId, `${textoIa ? frase(textoIa) : intencao === 'pergunta' ? ETAPAS.pitch : ETAPAS.naoEntendi} ${perguntaInteresse(ctx)}`, { fase: 'pitch', duvidas });
+    return true;
+  }
+
   /** Uma rodada completa (já na fila da conversa, depois da espera de 3 a 5 s). */
   async function atender(chatId, numero, texto) {
     const chave = chaveZap(numero);
@@ -587,6 +710,12 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
     }
     if (equipeAssumiu(p, conv)) return void (await encerrar(p, 'equipe-assumiu', { nota: 'Uma pessoa da equipe assumiu a conversa: o atendimento automático parou' }));
     p = await gravar(p, { ultima_cliente_em: new Date(t).toISOString(), toques: 0, proximo_em: p.estado === 'agendado' ? p.proximo_em : null, contexto: { ...p.contexto, chatId } });
+    if (pareceAtendimentoAutomatico(texto)) {
+      // O WhatsApp da empresa respondeu com o robô/mensagem pronta DELES. Nosso assistente não conversa com outro robô (já aconteceu de ele
+      // "combinar" horário com um atendente automático): não responde, não marca nada e chama uma pessoa da equipe.
+      if (p.estado === 'agendado') return;
+      return void (await passarParaEquipe(p, chatId, 'O negócio respondeu com um atendimento automático (robô ou mensagem pronta). O assistente não conversa com outro robô e não marcou nada: fale com eles por ligação ou escreva você mesmo.', { falar: false }));
+    }
     if ((respostas.get(chatId) ?? []).filter((x) => x > t - horas(1)).length >= PROSPECCAO.botPorHora || p.msgs_bot >= PROSPECCAO.botPorProspeccao) {
       return void (await passarParaEquipe(p, chatId, 'A conversa passou do limite de mensagens automáticas: uma pessoa precisa continuar.', { falar: false }));
     }
@@ -595,7 +724,8 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
     const hoje = hojeSP(relogio());
     const fase = p.estado === 'agendado' ? 'agendado' : ctx.fase ?? 'quando';
     const opcoes = ctx.opcoes ?? [];
-    const regras = interpretar(texto, { hoje, fase, opcoes, dataConhecida: !!ctx.data });
+    const etapaInicial = reuniao && p.estado !== 'agendado' && ['abertura', 'permissao', 'pitch'].includes(fase);
+    const regras = interpretar(texto, { hoje, fase: etapaInicial ? 'abertura' : fase, opcoes, dataConhecida: !!ctx.data }); // nas etapas iniciais "não" é recusa (não "esse horário não dá")
     let { intencao, data, hora, periodo, indice: escolhido, invalida } = regras;
     let textoIa = null;
 
@@ -621,6 +751,10 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
       if (caixa.cederSeEscrevendo(chatId, numero, texto)) return;
     }
     if (fase === 'escolha' && opcoes.length === 1 && intencao === 'aceitou') [intencao, escolhido] = ['escolheu', 0];
+    if (etapaInicial) {
+      if (fase === 'pitch' && ['horario', 'agora'].includes(intencao)) p = await gravar(p, { contexto: { ...p.contexto, interesse: true } }); // ouviu a proposta e já fala de horário: topou
+      if (await conduzir(p, chatId, { fase, intencao, data, hora, textoIa, hoje, textoOriginal: texto })) return;
+    }
 
     const mudou = p.estado === 'agendado' || !!ctx.mudando;
     if (mudou && p.remarcacoes >= PROSPECCAO.mudancasMax && ['horario', 'escolheu', 'agora'].includes(intencao)) {
@@ -631,6 +765,10 @@ export function criarProspeccao({ repo, whatsapp, crm, agenda, mailer, config, a
       case 'parar':
         await enviarResposta(p, chatId, MSG.parar, {});
         await encerrar(p, 'pediu-parar', { nota: 'O cliente pediu para não ser mais procurado pelo WhatsApp: não contatar' });
+        return;
+      case 'semperfil':
+        await enviarResposta(p, chatId, 'Perfeito, agradeço a atenção! Desejo muito sucesso para você e para o seu negócio 🙏', {});
+        await encerrar(p, 'recusou', { nota: 'O negócio já tem estrutura própria e não é o perfil da Caju: não insistir' });
         return;
       case 'humano':
         await perguntar(p, chatId, `${MSG.honesta} ${CTA_T}`, { fase: 'quando', humano: true });
