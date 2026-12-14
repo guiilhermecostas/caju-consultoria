@@ -134,8 +134,9 @@ export const esquemaBuscaSdr = z.strictObject({
   segmento: texto(LIMITES_SDR.segmento.min, LIMITES_SDR.segmento.max, { vazio: 'Diga o que você procura.', curto: 'Diga o que você procura (mínimo de 2 letras).', longo: 'Descreva em até 80 letras.' }),
   local: texto(LIMITES_SDR.local.min, LIMITES_SDR.local.max, { vazio: 'Diga a região.', curto: 'Diga a região (bairro, cidade ou estado).', longo: 'Região longa demais (até 100 letras).' }),
   verificarSites: z.boolean({ error: 'Valor inválido.' }).default(true),
-  // Fonte da busca: só 'ia' (Claude + web). O campo continua aceito para não quebrar quem já o envia.
-  fonte: z.enum(['ia'], { error: 'Fonte inválida.' }).default('ia'),
+  // De onde vêm as empresas: 'ia' (Claude + busca na web), 'maps' (Google Maps pelo Apify) ou as duas juntas (a mesma empresa vira uma ficha só).
+  fontes: z.array(z.enum(['ia', 'maps'], { error: 'Fonte inválida.' }), { error: 'Escolha de onde buscar.' }).min(1, { error: 'Escolha ao menos uma fonte de busca.' }).max(2, { error: 'Fontes demais.' }).refine((l) => new Set(l).size === l.length, { error: 'Fonte repetida.' }).default(['ia']),
+  fonte: z.enum(['ia'], { error: 'Fonte inválida.' }).optional(), // antigo: painéis abertos antes desta versão ainda mandam; vale como fontes ['ia']
   filtros: z
     .strictObject({
       ...Object.fromEntries(['instagram', 'site', 'whatsapp'].map((k) => [k, z.enum(ESTADOS_FILTRO).default('qualquer')])),

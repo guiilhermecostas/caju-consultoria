@@ -15,7 +15,7 @@ export function rotasSdr({ sdr, abordagem, crm, acoes, limites }) {
     const noCrm = await crm.indiceDeContatos(); // quem já é cliente do CRM não aparece na lista (nada de contato repetido)
     const resposta = await sdr.buscar(dados, { conhecida: (e) => noCrm.tem(e) });
     // KPI: quem buscou, qual nicho e onde (só depois de a busca ter dado certo; o registro nunca atrasa nem derruba a resposta)
-    acoes.registrar(req.admin, 'busca', { nicho: dados.segmento, regiao: dados.local, detalhes: { rodada: dados.rodada, encontradas: resposta.empresas.length } });
+    acoes.registrar(req.admin, 'busca', { nicho: dados.segmento, regiao: dados.local, detalhes: { rodada: dados.rodada, encontradas: resposta.empresas.length, fontes: resposta.fontes.join('+') } });
     res.json(resposta);
   });
 

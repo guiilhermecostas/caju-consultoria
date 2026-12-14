@@ -1,4 +1,4 @@
-// SDR: busca inteligente de empresas por região (Claude + pesquisa na web) com filtros de Instagram, site próprio e WhatsApp.
+// SDR: busca de empresas por região (Claude + pesquisa na web, Google Maps pelo Apify, ou os dois juntos) com filtros de Instagram, site próprio e WhatsApp.
 // Todo texto que veio da IA ou de sites de terceiros entra no DOM por textContent; links só se forem http(s).
 // Os filtros rodam aqui, na hora, sobre as empresas já carregadas (a regra é a mesma do servidor: shared/sdr.js).
 import { podeAcessar } from '../../shared/acesso.js';
@@ -24,6 +24,17 @@ const SITE_ROTULO = {
   agregador: 'Só link (Linktree/WhatsApp)',
   terceiro: 'Só página de terceiros',
   nenhum: 'Sem site',
+};
+const FONTES = ['ia', 'maps']; // Claude + web · Google Maps (Apify)
+const CHAVE_FONTES = 'caju_sdr_fontes'; // só a escolha de onde buscar (nada de dados) fica neste navegador
+const lerFontes = () => {
+  try {
+    const l = JSON.parse(localStorage.getItem(CHAVE_FONTES) ?? 'null');
+    const ok = Array.isArray(l) ? FONTES.filter((f) => l.includes(f)) : [];
+    return ok.length ? ok : ['ia'];
+  } catch {
+    return ['ia']; // navegação privada / armazenamento bloqueado / valor corrompido
+  }
 };
 const CHAVE_VISTA = 'caju_sdr_vista'; // só a preferência "cartões ou lista" (nada de dados) fica neste navegador
 const lerVista = () => {
@@ -69,7 +80,7 @@ export function empresaParaLead(e, busca = null) {
 }
 
 export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () => {}, ligacao = null, discador = null }) {
-  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, buscando: false, rodadas: 0, diagnostico: null, configurado: true, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), ocultas: [], cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
+  const estado = { empresas: new Map(), acoes: new Map(), mais: false, consulta: null, buscando: false, rodadas: 0, diagnostico: null, disponiveis: { ia: true, maps: true }, estadoCarregado: false, fontes: lerFontes(), falhas: [], usoMaps: null, mapsPorBusca: 0, recolhido: false, vista: lerVista(), geracao: 0, selecionadas: new Set(), ocultas: [], cnpjAtivo: false, cnpjAndamento: new Set(), uso: null, usoCnpj: null };
   let montado = false;
   const painel = criarPainelFiltros({ aoMudar: () => desenhar() });
   const leadDe = (e) => empresaParaLead(e, estado.consulta); // leva o nicho e a região desta busca (base dos KPIs)
@@ -87,6 +98,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       buscar(false);
     });
     $('[data-sdr-mais]').addEventListener('click', () => buscar(true));
+    for (const c of $$('[data-sdr-fonte] input')) c.addEventListener('change', aoMudarFonte);
+    aplicarFontes();
     $('[data-sdr-csv]').addEventListener('click', exportarCsv);
     $('[data-sdr-sel-todas]').addEventListener('click', selecionarTodas);
     $('[data-sdr-sel-limpar]').addEventListener('click', () => {
@@ -132,29 +145,78 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     desenhar();
   }
 
-  /* ───────── estado do servidor (chave do Claude configurada? quanto já gastou hoje?) ───────── */
+  /* ───────── estado do servidor (quais fontes estão configuradas? quanto já gastou hoje?) ───────── */
   async function carregarEstado() {
     try {
       const e = await chamar('/admin/sdr/estado');
-      estado.configurado = !!e.ia?.configurado;
+      estado.disponiveis = { ia: !!e.ia?.configurado, maps: !!e.maps?.configurado };
+      estado.estadoCarregado = true;
+      estado.mapsPorBusca = e.maps?.porBusca ?? 0;
       estado.cnpjAtivo = !!e.ia?.cnpj?.ativo;
-      mostrarUso(e.ia?.uso, e.ia?.cnpj?.uso);
-      aplicarConfigurado();
+      mostrarUso(e.ia?.uso, e.ia?.cnpj?.uso, e.maps?.uso);
+      aplicarFontes();
     } catch (err) {
       if (err instanceof ErroApi && err.status === 401) aoSessaoExpirar();
     }
   }
 
-  function aplicarConfigurado() {
-    $('[data-sdr-config]').hidden = estado.configurado;
-    $('[data-sdr-buscar]').disabled = !estado.configurado || estado.buscando;
+  /** As fontes que valem agora: as escolhidas que o servidor tem configuradas. */
+  const fontesAtivas = () => FONTES.filter((f) => estado.fontes.includes(f) && estado.disponiveis[f]);
+
+  const AVISO_FONTE = { ia: 'Ainda não ativada no servidor (falta a ANTHROPIC_API_KEY).', maps: 'Ainda não ativada no servidor (falta o APIFY_API_TOKEN).' };
+  const CAMPO_FONTE = { ia: 'fonteIa', maps: 'fonteMaps' };
+
+  function aoMudarFonte(ev) {
+    const form = $('[data-sdr-form]');
+    const marcadas = FONTES.filter((f) => form.elements[CAMPO_FONTE[f]].checked && estado.disponiveis[f]);
+    if (!marcadas.length) {
+      ev.target.checked = true; // sempre fica ao menos uma
+      $('[data-sdr-fontes-dica]').textContent = 'Deixe pelo menos uma fonte ligada.';
+      return;
+    }
+    estado.fontes = marcadas;
+    try {
+      localStorage.setItem(CHAVE_FONTES, JSON.stringify(marcadas));
+    } catch {
+      /* armazenamento bloqueado: a escolha vale só nesta tela */
+    }
+    aplicarFontes();
   }
 
-  function mostrarUso(uso, usoCnpj) {
+  /** Marca/desmarca as chaves, explica as que o servidor não tem e mostra a dica da combinação escolhida. */
+  function aplicarFontes() {
+    if (estado.estadoCarregado && !fontesAtivas().length) { // só depois de saber o que o servidor tem (senão apagava a escolha guardada)
+      const primeira = FONTES.find((f) => estado.disponiveis[f]);
+      if (primeira) estado.fontes = [primeira]; // a escolha guardada não existe mais no servidor: usa a que existe
+    }
+    const form = $('[data-sdr-form]');
+    const ativas = fontesAtivas();
+    for (const f of FONTES) {
+      const campo = form.elements[CAMPO_FONTE[f]];
+      const rotulo = campo.closest('[data-sdr-fonte]');
+      const aviso = $('[data-sdr-fonte-aviso]', rotulo);
+      campo.checked = ativas.includes(f);
+      campo.disabled = !estado.disponiveis[f] || estado.buscando;
+      rotulo.classList.toggle('adm-fonte--off', !estado.disponiveis[f]);
+      aviso.hidden = estado.disponiveis[f];
+      aviso.textContent = estado.disponiveis[f] ? '' : AVISO_FONTE[f];
+    }
+    $('[data-sdr-fontes-dica]').textContent = ativas.length === 2
+      ? 'As duas juntas: a mesma empresa vira uma ficha só, com o melhor de cada fonte (Maps: telefone, nota, avaliações e horário; Claude: Instagram, seguidores e WhatsApp).'
+      : ativas[0] === 'maps'
+        ? 'Só o Google Maps: o Instagram quase nunca aparece no Maps. Para achar Instagram e seguidores, ligue também o Claude.'
+        : '';
+    $('[data-sdr-config]').hidden = FONTES.some((f) => estado.disponiveis[f]);
+    $('[data-sdr-buscar]').disabled = !ativas.length || estado.buscando;
+  }
+
+  function mostrarUso(uso, usoCnpj, usoMaps) {
     if (uso) estado.uso = uso;
     if (usoCnpj) estado.usoCnpj = usoCnpj;
+    if (usoMaps) estado.usoMaps = usoMaps;
     const partes = [];
-    if (estado.uso) partes.push(`Buscas de hoje: ${estado.uso.hoje} de ${estado.uso.limite}`);
+    if (estado.uso && estado.disponiveis.ia) partes.push(`Buscas com o Claude hoje: ${estado.uso.hoje} de ${estado.uso.limite}`);
+    if (estado.usoMaps && estado.disponiveis.maps) partes.push(`Buscas no Maps hoje: ${estado.usoMaps.hoje} de ${estado.usoMaps.limite}`);
     if (estado.cnpjAtivo && estado.usoCnpj) partes.push(`Pesquisas de CNPJ: ${estado.usoCnpj.hoje} de ${estado.usoCnpj.limite}`);
     $('[data-sdr-uso]').textContent = partes.join(' · ');
   }
@@ -174,7 +236,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       const local = form.elements.local.value.replace(/\s+/g, ' ').trim();
       if (segmento.length < 2) return falhaCampo(erro, form.elements.segmento, 'Diga o que você procura (ex.: clínica odontológica).');
       if (local.length < 2) return falhaCampo(erro, form.elements.local, 'Diga a região (bairro, cidade ou estado).');
-      corpo = { segmento, local, verificarSites: form.elements.verificarSites.checked, fonte: 'ia', filtros: structuredClone(painel.filtros) };
+      if (!fontesAtivas().length) return falhaCampo(erro, form.elements.segmento, 'Nenhuma fonte de busca está ativa no servidor. Veja o aviso acima.');
+      corpo = { segmento, local, verificarSites: form.elements.verificarSites.checked, fontes: fontesAtivas(), filtros: structuredClone(painel.filtros) };
     }
 
     if (!maisPaginas) {
@@ -186,27 +249,28 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
       const r = await chamar('/admin/sdr/buscar', { metodo: 'POST', corpo, tempoMs: 330_000 }); // a pesquisa na web leva de 20 s a ~2 min (se vier vazia, o servidor tenta de novo uma vez)
       if (!maisPaginas) {
         estado.empresas = new Map();
-        estado.consulta = { segmento: corpo.segmento, local: corpo.local, verificarSites: corpo.verificarSites, fonte: 'ia' };
+        estado.consulta = { segmento: corpo.segmento, local: corpo.local, verificarSites: corpo.verificarSites, fontes: corpo.fontes };
         estado.rodadas = 0;
         estado.geracao += 1; // pesquisas de CNPJ da busca anterior param de mexer na tela
         estado.selecionadas = new Set();
         estado.cnpjAndamento = new Set();
         estado.ocultas = [];
       }
+      estado.falhas = r.falhas ?? []; // fonte que falhou enquanto a outra deu certo
       estado.rodadas += 1;
       estado.diagnostico = r.diagnostico ?? null;
       for (const e of r.empresas) estado.empresas.set(e.id, e); // repete id entre rodadas? fica uma só
       estado.ocultas = [...new Set([...estado.ocultas, ...(r.ocultas ?? [])])]; // quem já é cliente do CRM: o servidor tirou da lista
       estado.mais = estado.rodadas < MAX_PAGINAS && r.podeContinuar;
-      mostrarUso(r.uso);
+      mostrarUso(r.uso, null, r.usoMaps);
       desenhar();
       if (!maisPaginas) $('[data-sdr-resultados]').scrollIntoView({ block: 'start', behavior: reduzMovimento() ? 'auto' : 'smooth' });
       completarCnpjs(r.empresas.map((e) => estado.empresas.get(e.id)).filter(Boolean)); // sem esperar: a lista já está na tela
     } catch (err) {
       if (err instanceof ErroApi && err.status === 401) return aoSessaoExpirar();
-      if (err instanceof ErroApi && err.codigo === 'IA_NAO_CONFIGURADA') {
-        estado.configurado = false;
-        aplicarConfigurado();
+      if (err instanceof ErroApi && (err.codigo === 'IA_NAO_CONFIGURADA' || err.codigo === 'MAPS_NAO_CONFIGURADO')) {
+        estado.disponiveis[err.codigo === 'IA_NAO_CONFIGURADA' ? 'ia' : 'maps'] = false;
+        aplicarFontes();
       }
       const msg = err instanceof ErroApi ? err.message : 'Algo deu errado. Tente de novo.';
       if (maisPaginas) $('[data-sdr-vazio]').textContent = msg;
@@ -229,18 +293,24 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     estado.buscando = sim;
     const b = $('[data-sdr-buscar]');
     const mais = $('[data-sdr-mais]');
-    b.disabled = sim || !estado.configurado;
+    b.disabled = sim || !fontesAtivas().length;
     mais.disabled = sim;
     if (maisPaginas) mais.textContent = sim ? 'Buscando…' : 'Carregar mais empresas';
     else b.textContent = sim ? 'Buscando…' : 'Buscar empresas';
     if (sim && !maisPaginas) {
       $('[data-sdr-resultados]').hidden = false;
-      $('[data-sdr-resumo]').textContent = 'O Claude está pesquisando na web (Instagram, mapas e diretórios) e conferindo as fontes… pode levar de 1 a 3 minutos.';
+      const f = fontesAtivas();
+      $('[data-sdr-resumo]').textContent = f.length === 2
+        ? 'O Claude e o Google Maps estão pesquisando ao mesmo tempo e juntando as fichas… pode levar de 1 a 3 minutos.'
+        : f[0] === 'maps'
+          ? 'Buscando no Google Maps (Apify)… leva cerca de 30 segundos.'
+          : 'O Claude está pesquisando na web (Instagram, mapas e diretórios) e conferindo as fontes… pode levar de 1 a 3 minutos.';
       $('[data-sdr-vazio]').textContent = '';
       $('[data-sdr-lista]').replaceChildren();
       $('[data-sdr-mais]').hidden = true;
     }
     $('[data-sdr-resultados]').setAttribute('aria-busy', String(sim));
+    aplicarFontes(); // as chaves de fonte travam enquanto busca
   }
 
   /* ───────── CNPJ: 2ª pesquisa só para quem a 1ª não achou (o servidor confere tudo na Receita) ───────── */
@@ -316,6 +386,9 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     if (fora.horario) nota(`${plural(fora.horario, 'empresa sem horário achado ficou', 'empresas sem horário achado ficaram')} fora do filtro de funcionamento.`, ['Incluir', () => painel.incluirSemHorario()]);
     if (parciais) nota(`${plural(parciais, 'empresa com site não verificado', 'empresas com site não verificado')}: Instagram e WhatsApp podem existir dentro dele.`);
     if (estado.ocultas.length) nota(`${plural(estado.ocultas.length, 'empresa que já está no CRM foi ocultada', 'empresas que já estão no CRM foram ocultadas')}: assim você não contata o mesmo cliente duas vezes.`);
+    for (const falha of estado.falhas) nota(`${NOME_FONTE[falha.fonte] ?? 'Uma fonte'} não respondeu: ${falha.mensagem} A lista abaixo vem só da outra fonte.`);
+    const soMaps = estado.consulta.fontes?.length === 1 && estado.consulta.fontes[0] === 'maps';
+    if (soMaps && todas.length && todas.filter((e) => !e.instagram.tem).length * 2 >= todas.length) nota('O Google Maps quase nunca mostra o Instagram da empresa. Para achar Instagram e seguidores, busque de novo com o Claude ligado.');
     if (procurando) nota(`Procurando o CNPJ de ${plural(procurando, 'empresa', 'empresas')}…`);
     const caixaNotas = $('[data-sdr-notas]');
     caixaNotas.hidden = !notas.length;
@@ -332,10 +405,16 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     );
 
     const d = estado.diagnostico;
+    const comIa = !estado.consulta.fontes || estado.consulta.fontes.includes('ia');
+    $('[data-sdr-fonte-aviso-res]').textContent = comIa
+      ? 'Parte destes dados foi lida da web por uma IA. Abra as fontes e confirme o contato antes de abordar.'
+      : 'Estes dados vêm do Google Maps (via Apify), não de uma IA. Mesmo assim, confirme o contato antes de abordar.';
     $('[data-sdr-vazio]').textContent = !todas.length && estado.ocultas.length
       ? `Achamos ${plural(estado.ocultas.length, 'empresa', 'empresas')}, mas ${estado.ocultas.length === 1 ? 'ela já está' : 'todas já estão'} no CRM e ${estado.ocultas.length === 1 ? 'foi ocultada' : 'foram ocultadas'}. Use “Carregar mais empresas” para procurar em outros bairros ou tente outra região.`
+      : !todas.length && !comIa
+      ? `O Google Maps não trouxe empresas para essa busca${d?.maps?.fechadas ? ` (${plural(d.maps.fechadas, 'fechada', 'fechadas')})` : ''}. Tente um bairro ou uma cidade específica, ou um termo mais comum do segmento.`
       : !todas.length
-      ? `O Claude pesquisou${d?.ampliada ? ' duas vezes' : ''} e não achou empresas com fonte confiável para essa busca${d?.semFonte ? ` (${plural(d.semFonte, 'descartada por não ter fonte verificável', 'descartadas por não terem fonte verificável')})` : ''}. Tente um bairro ou uma cidade específica, ou um termo mais comum do segmento.`
+      ? `${d?.maps ? 'O Claude e o Google Maps pesquisaram' : 'O Claude pesquisou'}${d?.ampliada ? ' duas vezes' : ''} e não acharam empresas com fonte confiável para essa busca${d?.semFonte ? ` (${plural(d.semFonte, 'descartada por não ter fonte verificável', 'descartadas por não terem fonte verificável')})` : ''}. Tente um bairro ou uma cidade específica, ou um termo mais comum do segmento.`
       : !lista.length
         ? `Achamos ${plural(todas.length, 'empresa', 'empresas')}, mas nenhuma combina com os filtros atuais.`
         : '';
@@ -476,6 +555,7 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
     return b;
   }
 
+  const NOME_FONTE = { ia: 'A busca do Claude', maps: 'A busca no Google Maps' };
   const SITUACAO_OK = /^ativa$/i;
   const GOOGLE_BLOCO = {
     on: ['ON', 'tem', 'A empresa tem ficha no Google (Google Meu Negócio): aparece quando pesquisam por ela'],
@@ -578,8 +658,8 @@ export function criarSdr({ aoSessaoExpirar, usuario = () => null, irPara = () =>
   /** Os pedaços de uma empresa (status, contato e botões), usados tanto no cartão quanto na linha da lista. */
   function partesDaEmpresa(e) {
     const ig = e.instagram.tem
-      ? bloco('Instagram', `@${e.instagram.usuario}${e.instagram.seguidores != null ? ` · ${formatarSeguidores(e.instagram.seguidores)}` : ' · nº de seguidores não achado'}`, 'tem', { href: e.instagram.url, titulo: { site: 'Encontrado dentro do site da empresa', ia: 'Encontrado pelo Claude na web: confira nas fontes' }[e.instagram.fonte] ?? 'Encontrado na pesquisa' })
-      : bloco('Instagram', 'Não encontrado', 'nao', { titulo: 'O Claude não encontrou Instagram na web nem no site' });
+      ? bloco('Instagram', `@${e.instagram.usuario}${e.instagram.seguidores != null ? ` · ${formatarSeguidores(e.instagram.seguidores)}` : ' · nº de seguidores não achado'}`, 'tem', { href: e.instagram.url, titulo: { site: 'Encontrado dentro do site da empresa', ia: 'Encontrado pelo Claude na web: confira nas fontes', maps: 'Está no campo "site" da ficha do Google Maps' }[e.instagram.fonte] ?? 'Encontrado na pesquisa' })
+      : bloco('Instagram', 'Não encontrado', 'nao', { titulo: 'Não achamos Instagram na pesquisa nem no site da empresa' });
     const site = e.site.tipo === 'proprio'
       ? bloco('Site', 'Site próprio', e.verificacao === 'parcial' ? 'meio' : 'tem', { href: e.site.url, titulo: e.verificacao === 'parcial' ? 'Não conseguimos abrir o site: Instagram e WhatsApp podem existir lá dentro' : e.site.url })
       : bloco('Site', SITE_ROTULO[e.site.tipo] ?? 'Sem site', 'nao');

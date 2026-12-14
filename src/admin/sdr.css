@@ -196,3 +196,19 @@ a.adm-bloco__valor { text-decoration: underline; text-underline-offset: 3px; }
   .adm-bloco { padding: 8px 9px; }
   .adm-bloco__valor { font-size: 13px; gap: 5px; }
 }
+
+/* ───────── de onde buscar: duas chaves (Claude, Google Maps); dá para ligar uma, outra ou as duas ───────── */
+.adm-fontes { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 10px; }
+.adm-fontes legend { padding: 0; margin-bottom: 8px; font-weight: 700; font-size: 15px; }
+.adm-fontes__opcoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.adm-fonte { display: flex; align-items: flex-start; gap: 12px; min-height: 64px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; cursor: pointer; }
+.adm-fonte input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--brand); }
+.adm-fonte span { display: grid; gap: 2px; min-width: 0; }
+.adm-fonte strong { font-size: 15.5px; }
+.adm-fonte small { color: var(--muted); font-size: 13.5px; line-height: 1.4; }
+.adm-fonte em { font-style: normal; font-size: 13.5px; font-weight: 600; color: var(--perigo); }
+.adm-fonte:has(input:checked) { border-color: var(--brand); background: #fff7f0; box-shadow: 0 0 0 1px var(--brand) inset; }
+.adm-fonte:has(input:focus-visible) { outline: 3px solid var(--azul); outline-offset: 2px; }
+.adm-fonte--off { cursor: not-allowed; background: #f4f2ed; }
+.adm-fonte--off strong, .adm-fonte--off small { color: var(--muted); }
+@media (max-width: 640px) { .adm-fontes__opcoes { grid-template-columns: 1fr; } }

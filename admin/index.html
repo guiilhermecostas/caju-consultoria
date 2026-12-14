@@ -169,22 +169,23 @@
 
       <!-- seção: Novos clientes (SDR: prospecção de empresas por região, busca inteligente com o Claude) -->
       <div data-conteudo="sdr" id="sec-sdr" hidden>
-        <p class="adm-sub adm-sdr__intro">O Claude pesquisa na web as empresas de uma região e confere as fontes. Use os filtros para achar quem tem (ou não) Instagram, site próprio e WhatsApp, e também por seguidores, avaliações no Google e horário de funcionamento.</p>
+        <p class="adm-sub adm-sdr__intro">Escolha de onde buscar as empresas de uma região: o Claude pesquisando na web, o Google Maps (Apify) ou os dois juntos. Use os filtros para achar quem tem (ou não) Instagram, site próprio e WhatsApp, e também por seguidores, avaliações no Google e horário de funcionamento.</p>
 
         <section class="adm-cartao adm-sdr__config" data-sdr-config hidden aria-labelledby="t-sdr-config-ia">
-          <h2 id="t-sdr-config-ia">Falta ativar a busca inteligente</h2>
-          <p class="adm-sub">A busca inteligente usa o Claude (Anthropic) com pesquisa na web. Ela precisa de uma chave da sua conta da Anthropic:</p>
+          <h2 id="t-sdr-config-ia">Falta ativar uma fonte de busca</h2>
+          <p class="adm-sub">Nenhuma fonte está configurada no servidor. Ative pelo menos uma:</p>
           <ol class="adm-passos">
-            <li>No console da Anthropic (platform.claude.com), adicione saldo e crie uma chave de API.</li>
-            <li>No arquivo <code>.env</code> do servidor, adicione <code>ANTHROPIC_API_KEY=sua-chave</code> e reinicie o servidor.</li>
+            <li><strong>Claude + web:</strong> no console da Anthropic (platform.claude.com), adicione saldo, crie uma chave de API e coloque <code>ANTHROPIC_API_KEY=sua-chave</code> no <code>.env</code> do servidor.</li>
+            <li><strong>Google Maps (Apify):</strong> crie uma conta no Apify, copie o token de API e coloque <code>APIFY_API_TOKEN=seu-token</code> no <code>.env</code> do servidor.</li>
+            <li>Reinicie o servidor.</li>
           </ol>
-          <p class="adm-pequeno">A chave fica só no servidor: nunca vai para o navegador.</p>
+          <p class="adm-pequeno">As chaves ficam só no servidor: nunca vão para o navegador.</p>
         </section>
 
         <!-- 1) Busca: o que e onde. Depois de buscar ela recolhe em uma faixa ("Editar busca"). -->
         <form class="adm-cartao adm-sdr__form" data-sdr-form novalidate>
           <button class="adm-sdr__cabeca" type="button" data-sdr-alternar aria-expanded="true" aria-controls="sdr-form-corpo">
-            <span class="adm-sdr__cabeca-txt"><strong data-sdr-cab-titulo>Buscar empresas</strong><small data-sdr-cab-sub>Diga o segmento e a região; o Claude pesquisa na web.</small></span>
+            <span class="adm-sdr__cabeca-txt"><strong data-sdr-cab-titulo>Buscar empresas</strong><small data-sdr-cab-sub>Diga o segmento e a região e escolha de onde buscar.</small></span>
             <span class="adm-sdr__cabeca-acao"><span data-sdr-cab-acao>Recolher</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
           </button>
           <div class="adm-sdr__corpo" id="sdr-form-corpo" data-sdr-form-corpo>
@@ -193,6 +194,14 @@
               <label class="adm-campo"><span>Onde?</span><input name="local" type="text" maxlength="100" required autocomplete="off" placeholder="ex.: Pinheiros, São Paulo - SP"></label>
               <datalist id="sdr-segmentos" data-sdr-segmentos></datalist>
             </div>
+            <fieldset class="adm-fontes" data-sdr-fontes>
+              <legend>De onde buscar</legend>
+              <div class="adm-fontes__opcoes">
+                <label class="adm-fonte" data-sdr-fonte="ia"><input type="checkbox" name="fonteIa" value="ia" checked><span><strong>Claude + web</strong><small>Pesquisa na web: acha Instagram, seguidores e WhatsApp. Leva de 1 a 3 minutos e custa mais.</small><em data-sdr-fonte-aviso hidden></em></span></label>
+                <label class="adm-fonte" data-sdr-fonte="maps"><input type="checkbox" name="fonteMaps" value="maps"><span><strong>Google Maps (Apify)</strong><small>Lista do Maps: telefone, nota, avaliações e horário de funcionamento. Leva cerca de 30 segundos e custa pouco.</small><em data-sdr-fonte-aviso hidden></em></span></label>
+              </div>
+              <p class="adm-pequeno" data-sdr-fontes-dica role="status"></p>
+            </fieldset>
             <label class="adm-check"><input type="checkbox" name="verificarSites" checked><span>Abrir os sites das empresas para conferir <small>acha Instagram e WhatsApp dentro do site; leva alguns segundos a mais</small></span></label>
             <p class="adm-erro" data-sdr-erro role="alert"></p>
             <div class="adm-sdr__acoes">
@@ -238,7 +247,7 @@
             </div>
           </div>
           <ul class="adm-sdr__notas" data-sdr-notas hidden></ul>
-          <p class="adm-sdr__ia-aviso">Estes dados foram lidos da web por uma IA. Abra as fontes e confirme o contato antes de abordar.</p>
+          <p class="adm-sdr__ia-aviso" data-sdr-fonte-aviso-res>Estes dados foram lidos da web por uma IA. Abra as fontes e confirme o contato antes de abordar.</p>
           <div class="adm-sdr__selecao" data-sdr-selecao hidden>
             <p class="adm-sdr__selecao-txt" data-sdr-sel-txt role="status"></p>
             <div class="adm-sdr__selecao-acoes">

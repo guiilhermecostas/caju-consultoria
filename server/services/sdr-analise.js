@@ -10,7 +10,7 @@ import { formatarTelefone, numeroParaLigar } from '../../shared/ligacao.js';
 const LISTAS = {
   'rede-social': ['instagram.com', 'facebook.com', 'fb.com', 'fb.me', 'twitter.com', 'x.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'linkedin.com', 'pinterest.com', 'kwai.com', 'threads.net'],
   agregador: ['linktr.ee', 'beacons.ai', 'bio.site', 'taplink.cc', 'campsite.bio', 'linkin.bio', 'lnk.bio', 'solo.to', 'allmylinks.com', 'abre.ai', 'wa.me', 'whatsapp.com'],
-  terceiro: ['ifood.com.br', 'rappi.com.br', 'tripadvisor.com', 'tripadvisor.com.br', 'booking.com', 'airbnb.com', 'doctoralia.com.br', 'google.com', 'goo.gl', 'g.page', 'business.site', 'olx.com.br', 'mercadolivre.com.br', 'shopee.com.br', 'guiamais.com.br', 'apontador.com.br', 'anota.ai', 'cardapioweb.com', 'yelp.com', 'telelistas.net'],
+  terceiro: ['ifood.com.br', 'rappi.com.br', 'tripadvisor.com', 'tripadvisor.com.br', 'booking.com', 'airbnb.com', 'doctoralia.com.br', 'google.com', 'goo.gl', 'g.page', 'business.site', 'olx.com.br', 'mercadolivre.com.br', 'shopee.com.br', 'guiamais.com.br', 'apontador.com.br', 'anota.ai', 'cardapioweb.com', 'yelp.com', 'telelistas.net', 'trinks.com', 'booksy.com'],
 };
 const doDominio = (host, dominio) => host === dominio || host.endsWith(`.${dominio}`);
 
@@ -275,4 +275,148 @@ export function montarEmpresaIa(item, { urlVista = () => true } = {}) {
   if (numeroZap) empresa.whatsapp = { tem: true, nivel: 'confirmado', link: linkWhatsapp(numeroZap), fonte: 'ia' };
   else if (telefone?.celular) empresa.whatsapp = { tem: true, nivel: 'provavel', link: linkWhatsapp(telefone.digitos), fonte: 'telefone' };
   return empresa;
+}
+
+/* ───────── Google Maps (Apify): dados estruturados de um fornecedor, mas ainda assim passam pelos mesmos formatos estritos ───────── */
+
+const DIA_MAPS = { segunda: 'seg', terca: 'ter', quarta: 'qua', quinta: 'qui', sexta: 'sex', sabado: 'sab', domingo: 'dom', monday: 'seg', tuesday: 'ter', wednesday: 'qua', thursday: 'qui', friday: 'sex', saturday: 'sab', sunday: 'dom' };
+const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** "9", "9:30", "9 AM", "6 PM" → minutos desde a meia-noite (ou null). `meridiano` herdado quando só o outro lado o traz. */
+function minutosDoMaps(texto, meridianoPadrao = null) {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(texto.trim());
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  const mer = m[3] ?? meridianoPadrao;
+  if (min > 59 || h > 24) return null;
+  if (mer) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (mer === 'pm' ? 12 : 0);
+  }
+  return h * 60 + min;
+}
+
+/** Um dia do Maps ("10:00 to 20:00", "9 AM to 6 PM", "Fechado", "Open 24 hours") → "HH:MM-HH:MM[,…]" | "fechado" | "24h" | null. */
+function diaDoMaps(bruto) {
+  const t = semAcento(bruto).replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!t) return null;
+  if (/fechad|closed/.test(t)) return 'fechado';
+  if (/24\s*(horas|hours|h)\b/.test(t)) return '24h';
+  const faixas = [];
+  for (const parte of t.split(',')) {
+    const m = /^\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|a|as|ate|-|–|—)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*$/.exec(parte);
+    if (!m) return null; // formato que não conhecemos: melhor "não sei" do que chutar
+    const merFim = /(am|pm)$/.exec(m[2])?.[1] ?? null;
+    let ini = minutosDoMaps(m[1], /(am|pm)$/.exec(m[1])?.[1] ?? merFim);
+    let fim = minutosDoMaps(m[2]);
+    if (ini == null || fim == null) return null;
+    if (!/(am|pm)$/.test(m[1]) && merFim === 'pm' && ini > fim) ini -= 12 * 60; // "9 to 6 PM": 9h da manhã
+    if (fim === 0 && ini > 0) fim = 24 * 60; // fecha à meia-noite
+    if (ini === fim || ini < 0 || fim > 24 * 60) return null;
+    const hh = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+    faixas.push(`${hh(ini)}-${hh(fim)}`);
+  }
+  return faixas.length && faixas.length <= 4 ? faixas.join(',') : null;
+}
+
+/** `openingHours` do Maps (lista de { day, hours } em português ou inglês) → semana no formato estrito do SDR, ou null. */
+export function horariosDoMaps(lista) {
+  if (!Array.isArray(lista)) return null;
+  const semana = {};
+  for (const item of lista.slice(0, 14)) {
+    const dia = DIA_MAPS[semAcento(item?.day).split(/[-\s]/)[0]];
+    if (dia) semana[dia] = diaDoMaps(item.hours);
+  }
+  return normalizarHorarios(semana);
+}
+
+/** Por que um lugar do Maps não serve para prospectar: 'fechada' | 'anuncio' | null. */
+export const motivoDeDescarteMaps = (item) => (item.permanentlyClosed === true || item.temporarilyClosed === true ? 'fechada' : item.isAdvertisement === true ? 'anuncio' : null);
+
+/** Lugar do Maps → empresa pronta para a tela (mesmo formato da busca do Claude). null se faltar o nome. */
+export function montarEmpresaMaps(item) {
+  const nome = txt(item.title, 120);
+  if (!nome) return null;
+  const endereco = txt(item.address, 200) || null;
+  const site = item.website ? analisarSite(item.website) : { tipo: 'nenhum', url: null };
+  const usuario = site.instagram ?? null; // o Maps só tem o que a empresa pôs no campo "site"; o resto vem do site dela ou do Claude
+
+  const ligavel = numeroParaLigar(item.phoneUnformatted ?? item.phone);
+  const telefone = ligavel
+    ? analisarTelefone({ nationalPhoneNumber: formatarTelefone(ligavel.digitos), internationalPhoneNumber: `+${ligavel.digitos}` })
+    : item.phone || item.phoneUnformatted
+      ? analisarTelefone({ nationalPhoneNumber: String(item.phone ?? ''), internationalPhoneNumber: String(item.phoneUnformatted ?? '') })
+      : null;
+  const numeroZap = site.whatsapp ?? null;
+
+  const empresa = {
+    id: `maps-${createHash('sha1').update(String(item.placeId || `${nome.toLowerCase()}|${(endereco ?? '').toLowerCase()}`)).digest('hex').slice(0, 16)}`,
+    nome,
+    categoria: txt(item.categoryName ?? item.categories?.[0], 60) || null,
+    endereco,
+    telefone,
+    nota: numero(item.totalScore, 0, 5),
+    avaliacoes: Number.isInteger(item.reviewsCount) ? numero(item.reviewsCount, 0, 10_000_000) : null,
+    site: { tipo: site.tipo, url: site.url },
+    instagram: usuario ? { tem: true, usuario, url: `https://www.instagram.com/${usuario}/`, fonte: 'maps', seguidores: null } : { tem: false, usuario: null, url: null, fonte: null, seguidores: null },
+    whatsapp: { tem: false, nivel: 'nenhum', link: null, fonte: null },
+    verificacao: site.tipo === 'proprio' ? 'pendente' : 'completa',
+    origem: 'maps',
+    horarios: horariosDoMaps(item.openingHours),
+    registro: null,
+    google: { status: 'on', url: urlGoogleFicha(item.url) }, // está no Maps: a ficha existe
+    observacao: null,
+    evidencias: [urlGoogleFicha(item.url)].filter(Boolean),
+  };
+  if (numeroZap) empresa.whatsapp = { tem: true, nivel: 'confirmado', link: linkWhatsapp(numeroZap), fonte: 'maps' };
+  else if (telefone?.celular) empresa.whatsapp = { tem: true, nivel: 'provavel', link: linkWhatsapp(telefone.digitos), fonte: 'telefone' };
+  return empresa;
+}
+
+/* ───────── duas fontes juntas: a mesma empresa vinda do Maps e do Claude vira UMA ficha com o melhor de cada ───────── */
+
+const chaveNome = (n) => semAcento(n).replace(/[^a-z0-9]+/g, '');
+const digitosTelefone = (e) => {
+  const d = String(e.telefone?.digitos ?? '');
+  return d.length >= 10 ? d.slice(-10) : null; // compara os 10 últimos dígitos (ignora o 55 do país)
+};
+
+/** Duas fichas são a mesma empresa? Conservador (juntar errado é pior que repetir): telefone igual, Instagram igual ou nome igual. */
+export function mesmaEmpresa(a, b) {
+  const ta = digitosTelefone(a);
+  if (ta && ta === digitosTelefone(b)) return true;
+  if (a.instagram?.tem && b.instagram?.tem && a.instagram.usuario.toLowerCase() === b.instagram.usuario.toLowerCase()) return true;
+  const na = chaveNome(a.nome);
+  return na.length >= 4 && na === chaveNome(b.nome);
+}
+
+const NIVEL_ZAP = { nenhum: 0, provavel: 1, confirmado: 2 };
+const PESO_SITE = { proprio: 4, terceiro: 3, agregador: 2, 'rede-social': 1, nenhum: 0 };
+
+/**
+ * Funde a ficha do Maps (`m`: dado estruturado: telefone, nota, avaliações, horário) com a do Claude (`c`: Instagram, seguidores, WhatsApp).
+ * Cada campo fica com o valor mais completo; nenhum campo é inventado. Devolve uma ficha nova (as originais não mudam).
+ */
+export function mesclarEmpresas(m, c) {
+  const site = (PESO_SITE[c.site.tipo] ?? 0) > (PESO_SITE[m.site.tipo] ?? 0) ? c.site : m.site;
+  const instagram = !m.instagram.tem ? c.instagram : m.instagram.usuario.toLowerCase() === c.instagram.usuario?.toLowerCase() && c.instagram.seguidores != null && m.instagram.seguidores == null ? { ...m.instagram, seguidores: c.instagram.seguidores } : m.instagram;
+  const whatsapp = (NIVEL_ZAP[c.whatsapp.nivel] ?? 0) > (NIVEL_ZAP[m.whatsapp.nivel] ?? 0) ? c.whatsapp : m.whatsapp;
+  return {
+    ...m,
+    categoria: m.categoria ?? c.categoria,
+    endereco: m.endereco ?? c.endereco,
+    telefone: m.telefone ?? c.telefone,
+    nota: m.nota ?? c.nota,
+    avaliacoes: m.avaliacoes ?? c.avaliacoes,
+    site,
+    instagram,
+    whatsapp,
+    verificacao: site.tipo === 'proprio' ? 'pendente' : 'completa',
+    origem: 'ia+maps',
+    horarios: m.horarios ?? c.horarios,
+    google: m.google.status === 'on' ? m.google : c.google,
+    observacao: c.observacao ?? m.observacao,
+    evidencias: [...new Set([...m.evidencias, ...c.evidencias])].slice(0, 5),
+  };
 }

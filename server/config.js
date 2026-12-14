@@ -27,6 +27,12 @@ function inteiro(valor, nome, min, max) {
   return n;
 }
 
+/** Nome do ator do Apify ("usuario~ator"): vai na URL, então só aceita os caracteres que o Apify usa. */
+function nomeDeAtor(valor) {
+  if (!/^[A-Za-z0-9_.-]{1,60}(?:~|\/)[A-Za-z0-9_.-]{1,100}$/.test(valor)) throw new Error('SDR_MAPS_ATOR inválido (use o formato usuario~ator).');
+  return valor;
+}
+
 export function carregarConfig(env = process.env) {
   const producao = env.NODE_ENV === 'production';
   const ler = (nome) => (env[nome] ?? '').trim();
@@ -102,6 +108,12 @@ export function carregarConfig(env = process.env) {
       cnpjBuscasPorDia: inteiro(ler('SDR_CNPJ_BUSCAS_POR_DIA') || '40', 'SDR_CNPJ_BUSCAS_POR_DIA', 0, 500),
       cnpjMaxPesquisas: inteiro(ler('SDR_CNPJ_MAX_PESQUISAS') || '12', 'SDR_CNPJ_MAX_PESQUISAS', 1, 30),
       cnpjModelo: ler('SDR_CNPJ_MODELO') || ler('SDR_IA_MODELO') || 'claude-opus-5-5',
+      // Busca no Google Maps pelo Apify (sem IA): lugares com telefone, nota, avaliações e horário. Cobra por lugar (≈ US$ 0,004 no plano grátis).
+      // Sem APIFY_API_TOKEN a opção fica desligada na tela. O token só existe no servidor.
+      apifyToken: ler('APIFY_API_TOKEN'),
+      mapsAtor: nomeDeAtor(ler('SDR_MAPS_ATOR') || 'compass~crawler-google-places'),
+      mapsBuscasPorDia: inteiro(ler('SDR_MAPS_BUSCAS_POR_DIA') || '20', 'SDR_MAPS_BUSCAS_POR_DIA', 1, 500),
+      mapsPorBusca: inteiro(ler('SDR_MAPS_POR_BUSCA') || '20', 'SDR_MAPS_POR_BUSCA', 5, 100),
     },
     // WhatsApp conectado ao painel (aba Suporte). A sessão fica cifrada em disco: em hospedagem, aponte para um disco que não se apaga.
     whatsapp: {
