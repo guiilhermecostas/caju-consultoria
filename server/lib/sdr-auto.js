@@ -44,6 +44,27 @@ export function podeEntrarNaFila(e, extras = {}) {
   return passaFiltros(e, { ...filtrosCompletos(extras), funcionamento: 'qualquer' });
 }
 
+/**
+ * Por que NINGUÉM da busca serviu? Conta o primeiro motivo que barrou cada empresa (na ordem em que o servidor confere).
+ * Só números: vai ao log e ao aviso do painel para a dona saber o que afrouxar (nicho, "site próprio", seguidores…).
+ */
+export function motivosDeDescarte(empresas, extras = {}) {
+  const m = { semInstagram: 0, semWhatsapp: 0, semHorario: 0, foraDosFiltros: 0 };
+  for (const e of empresas) {
+    if (!usuarioDaEmpresa(e)) m.semInstagram += 1;
+    else if (!numeroDaEmpresa(e)) m.semWhatsapp += 1;
+    else if (!statusFuncionamento(e.horarios ?? null).sabe) m.semHorario += 1;
+    else if (!podeEntrarNaFila(e, extras)) m.foraDosFiltros += 1;
+  }
+  return m;
+}
+
+/** Texto curto do que barrou as empresas (omite o que for zero). */
+export function resumoDosMotivos(m) {
+  const partes = [[m.semInstagram, 'sem Instagram'], [m.semWhatsapp, 'sem WhatsApp brasileiro'], [m.semHorario, 'sem horário de funcionamento achado'], [m.foraDosFiltros, 'fora dos filtros (site próprio, seguidores, avaliações)']].filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`);
+  return partes.join(', ');
+}
+
 /** Nome da empresa pronto para entrar numa frase: sem links, e-mails, @ e números longos (telefones), curto e numa linha só. */
 export function nomeParaMensagem(nome) {
   const t = String(nome ?? '')

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { IDS_MOTIVOS_DESCARTE } from '../shared/sdr-auto.js';
 import { ErroSites, criarClienteSites, erroSitesParaHttp, nomeDoLink, urlDoSite } from '../server/lib/parceiro-sites.js';
-import { TOTAL_ABERTURAS, abertaAgora, bioParaSite, empresaParaFila, filtrosCompletos, leadDaEmpresa, montarAbertura, nomeParaMensagem, numeroDaEmpresa, podeEntrarNaFila, usuarioDaEmpresa } from '../server/lib/sdr-auto.js';
+import { TOTAL_ABERTURAS, abertaAgora, bioParaSite, empresaParaFila, filtrosCompletos, leadDaEmpresa, montarAbertura, motivosDeDescarte, nomeParaMensagem, numeroDaEmpresa, podeEntrarNaFila, resumoDosMotivos, usuarioDaEmpresa } from '../server/lib/sdr-auto.js';
 import { esquemaLeadNovo, esquemaModoSdr } from '../server/lib/validacao.js';
 
 const QUINTA_12H_SP = new Date('2026-12-10T15:00:00Z');
@@ -61,6 +61,24 @@ describe('quem entra na fila do modo SDR', () => {
     assert.equal(numeroDaEmpresa(empresa({ whatsapp: { tem: true, link: 'https://wa.me/12' } })), null);
     assert.equal(usuarioDaEmpresa(empresa()), 'barbearia.ze');
     assert.equal(usuarioDaEmpresa(empresa({ instagram: { tem: true, usuario: '../../etc' } })), null);
+  });
+});
+
+describe('por que a busca não trouxe ninguém', () => {
+  test('conta o primeiro motivo que barrou cada empresa e escreve um resumo sem repetir o que é zero', () => {
+    const lista = [
+      empresa({ instagram: { tem: false, usuario: null } }),
+      empresa({ whatsapp: { tem: false, link: null } }),
+      empresa({ horarios: null }),
+      empresa({ horarios: null }),
+      empresa({ site: { tipo: 'proprio', url: 'https://exemplo.com.br' } }),
+      empresa(),
+    ];
+    const m = motivosDeDescarte(lista, { site: 'sem' });
+    assert.deepEqual(m, { semInstagram: 1, semWhatsapp: 1, semHorario: 2, foraDosFiltros: 1 });
+    assert.equal(resumoDosMotivos(m), '1 sem Instagram, 1 sem WhatsApp brasileiro, 2 sem horário de funcionamento achado, 1 fora dos filtros (site próprio, seguidores, avaliações)');
+    assert.equal(resumoDosMotivos(motivosDeDescarte([empresa({ horarios: null })])), '1 sem horário de funcionamento achado');
+    assert.equal(resumoDosMotivos(motivosDeDescarte([])), '');
   });
 });
 

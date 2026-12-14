@@ -252,7 +252,8 @@ export function criarModoSdr({ aoSessaoExpirar }) {
 
   function desenharAndamento(d) {
     refs.fase.textContent = d.ligado ? (FASES[d.fase] ?? d.fase ?? 'Ligado') : 'Desligado';
-    refs.proximo.textContent = d.ligado && d.proximoEm ? ` · próxima empresa ${quando(d.proximoEm)} (${dataHora(d.proximoEm)})` : '';
+    const foraDoHorario = d.ligado && /^fora do horário/.test(d.fase ?? '');
+    refs.proximo.textContent = d.ligado && d.proximoEm && !foraDoHorario ? ` · próxima empresa ${quando(d.proximoEm)} (${dataHora(d.proximoEm)})` : '';
     refs.aviso.hidden = !d.aviso;
     refs.aviso.textContent = d.aviso ? `${d.aviso.texto}` : '';
     const linhas = [
@@ -284,7 +285,7 @@ export function criarModoSdr({ aoSessaoExpirar }) {
     refs.botao.setAttribute('aria-label', d.ligado ? 'Modo SDR ligado: abrir o painel' : 'Modo SDR desligado: abrir o painel');
     refs.chave.setAttribute('aria-checked', String(d.ligado));
     refs.chave.disabled = !d.podeGerir || (!d.ligado && !d.disponivel); // desligar sempre pode; ligar só com tudo configurado
-    refs.chaveEstado.textContent = d.ligado ? 'Ligado: chamando 1 empresa nova a cada 10 minutos.' : 'Desligado.';
+    refs.chaveEstado.textContent = !d.ligado ? 'Desligado.' : /^fora do horário/.test(d.fase ?? '') ? 'Ligado, mas agora é fora do horário de envio. Volta sozinho às 8h (horário de Brasília).' : 'Ligado: chamando 1 empresa nova a cada 10 minutos.';
     refs.indisponivel.hidden = d.disponivel;
     refs.indisponivel.replaceChildren(...(d.disponivel ? [] : [el('strong', { textContent: 'O modo SDR ainda não pode ser ligado:' }), el('ul', {}, ...d.pendencias.map((p) => el('li', { textContent: p })))]));
     refs.semZap.hidden = d.whatsappConectado || !d.ligado;

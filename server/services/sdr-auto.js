@@ -21,7 +21,7 @@ import { chaveZap } from '../../shared/zap.js';
 import { ErroHttp } from '../lib/erros.js';
 import { ErroSites, erroSitesParaHttp, nomeDoLink } from '../lib/parceiro-sites.js';
 import { baixarHtml as baixarHtmlSeguro } from '../lib/rede-segura.js';
-import { abertaAgora, bioParaSite, empresaParaFila, filtrosCompletos, leadDaEmpresa, montarAbertura, numeroDaEmpresa, podeEntrarNaFila, usuarioDaEmpresa } from '../lib/sdr-auto.js';
+import { abertaAgora, bioParaSite, empresaParaFila, filtrosCompletos, leadDaEmpresa, montarAbertura, motivosDeDescarte, numeroDaEmpresa, podeEntrarNaFila, resumoDosMotivos, usuarioDaEmpresa } from '../lib/sdr-auto.js';
 import { hojeSP, horaSP, localParaUtc } from '../lib/tempo.js';
 import { esquemaLeadNovo, validar } from '../lib/validacao.js';
 import { acoesVazio } from './acoes.js';
@@ -189,8 +189,9 @@ export function criarServicoSdrAuto({ repo, sdr, crm, prospeccao, links, sites, 
       const item = await repo.criarItemSdrAuto({ chave, nome: e.nome, empresa: empresaParaFila(e), nicho: c.segmento, regiao: c.regiao });
       if (item) entraram += 1;
     }
-    log.info?.(`[sdr-auto] busca: ${r.empresas.length} empresas, ${candidatas.length} servem, ${entraram} entraram na fila`);
-    if (!entraram) avisar('A busca não trouxe empresas com Instagram, WhatsApp e horário de funcionamento conhecido. Tento de novo com outros bairros.');
+    const motivos = resumoDosMotivos(motivosDeDescarte(r.empresas, c.filtros));
+    log.info?.(`[sdr-auto] busca: ${r.empresas.length} empresas, ${candidatas.length} servem, ${entraram} entraram na fila${motivos ? ` (barradas: ${motivos})` : ''}`);
+    if (!entraram) avisar(`A busca não trouxe empresa que sirva${motivos ? ` (${motivos})` : ''}. Para servir, a empresa precisa ter Instagram, WhatsApp brasileiro e horário de funcionamento achado. Se o nicho tem pouca informação pública ou se o filtro "site próprio" está restrito, vale mudar. Tento de novo com outros bairros.`);
     return entraram;
   }
 
