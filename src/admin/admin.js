@@ -20,6 +20,7 @@ import { criarMetas } from './metas.js';
 import { criarDiscador } from './discador.js';
 import { criarLigacao } from './ligacao.js';
 import { criarFaixaMetas } from './metas-faixa.js';
+import { criarPwa } from './pwa.js';
 import { criarRastro } from './rastro.js';
 import { criarAvisoRetornos } from './retornos-aviso.js';
 import { criarSdr } from './sdr.js';
@@ -629,6 +630,8 @@ const topo = $('.adm-topo');
 const medirTopo = () => document.documentElement.style.setProperty('--topo-h', `${topo.offsetHeight}px`);
 new ResizeObserver(medirTopo).observe(topo);
 medirTopo();
+
+criarPwa(); // app instalável (ícone, "Instalar app", aviso de versão nova)
 
 /* ───────── início: já existe sessão? ───────── */
 abrirPainel().catch(() => mostrar('email'));

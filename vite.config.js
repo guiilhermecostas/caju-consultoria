@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Em desenvolvimento: o Vite serve o site e repassa /api para o servidor (npm run api, porta 8787).
@@ -26,12 +28,23 @@ const rotaReuniao = {
   },
 };
 
+// Service worker do app do painel (PWA): sai em dist/admin/sw.js com a versão trocada por um hash dos arquivos do build,
+// então todo deploy muda o arquivo e quem tem o app instalado recebe o aviso "Nova versão".
+const swAdmin = {
+  name: 'sw-admin',
+  generateBundle(_opcoes, bundle) {
+    const fonte = readFileSync(resolve(import.meta.dirname, 'admin/sw.js'), 'utf8');
+    const versao = createHash('sha256').update(fonte).update(Object.keys(bundle).sort().join('|')).digest('hex').slice(0, 12);
+    this.emitFile({ type: 'asset', fileName: 'admin/sw.js', source: fonte.replace("const VERSAO = '__VERSAO__'", `const VERSAO = '${versao}'`) });
+  },
+};
+
 // Sinalização das salas de vídeo: WebSocket repassado para a API.
 const PROXY = { '/api': API, '^/l/[0-9A-Za-z]+$': API, '/ws': { target: API.replace('http', 'ws'), ws: true } };
 
 export default {
   base: '/',
-  plugins: [rotaAdmin, rotaReuniao],
+  plugins: [rotaAdmin, rotaReuniao, swAdmin],
   server: { proxy: PROXY },
   preview: { proxy: PROXY },
   build: {

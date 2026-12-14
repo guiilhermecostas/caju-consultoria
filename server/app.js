@@ -160,7 +160,13 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     const raiz = resolve(pastaSite);
     if (!existsSync(join(raiz, 'index.html'))) throw new Error(`Pasta do site não encontrada em ${raiz}. Rode "npm run build" antes.`);
     const naoIndexar = { 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' };
-    app.get(['/admin', '/admin/'], (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'admin', 'index.html')));
+    // O painel é um app instalável (PWA) com escopo /admin/: quem abre /admin (links de e-mail, favoritos) é levado para /admin/ (a #parte continua).
+    app.get('/admin', (req, res, next) => {
+      if (req.path.endsWith('/')) return next();
+      const consulta = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      res.set('Cache-Control', 'no-store').redirect(302, `/admin/${consulta}`);
+    });
+    app.get('/admin/', (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'admin', 'index.html')));
     // /reuniao/<token> abre sempre a mesma página; é ela que consulta a API para saber se a sala está aberta.
     app.get('/reuniao/:sala', (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'reuniao', 'index.html')));
     app.use(

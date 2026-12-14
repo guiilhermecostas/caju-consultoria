@@ -7,15 +7,30 @@
   <meta name="referrer" content="no-referrer">
   <title>Painel · Caju Consultoria</title>
   <link rel="icon" type="image/png" href="/logo.png">
+  <!-- app instalável (PWA): ícone da Caju na tela inicial, abre sem a barra do navegador -->
+  <link rel="manifest" href="/admin/manifest.webmanifest">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="application-name" content="Caju">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Caju">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="/admin/icones/apple-touch-icon.png">
 </head>
 <body class="admin">
   <header class="adm-topo">
-    <a class="adm-marca" href="/admin" aria-label="Painel da Caju"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>painel</b></span></a>
+    <a class="adm-marca" href="/admin/" aria-label="Painel da Caju"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>painel</b></span></a>
     <div class="adm-topo__dir" data-usuario hidden>
       <span class="adm-email" data-email-admin></span>
+      <button class="adm-btn adm-btn--fantasma adm-instalar" type="button" data-instalar hidden>Instalar app</button>
       <button class="adm-btn adm-btn--fantasma" type="button" data-sair>Sair</button>
     </div>
   </header>
+
+  <aside class="adm-pwa-dica" data-pwa-dica role="note" hidden>
+    <p><b>Instale o app no iPhone ou iPad:</b> toque em <span class="adm-pwa-dica__passo">Compartilhar</span> e depois em <span class="adm-pwa-dica__passo">Adicionar à Tela de Início</span>.</p>
+    <button type="button" class="adm-pwa-dica__fechar" data-pwa-dica-fechar aria-label="Fechar aviso">×</button>
+  </aside>
 
   <main class="adm-main" id="app">
     <p class="adm-carregando" data-tela="carregando" role="status">Carregando…</p>

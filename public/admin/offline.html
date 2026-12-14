@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#ffffff">
+  <title>Sem conexão · Caju painel</title>
+  <style>
+    :root { --ink: #0b1a33; --muted: #5a6479; --brand: #ff6a1a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); background: #fcfbf8; color: var(--ink); font: 400 16px/1.5 system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; text-align: center; }
+    main { width: min(100%, 380px); display: grid; gap: 14px; justify-items: center; }
+    img { width: 72px; height: 72px; }
+    h1 { margin: 0; font-size: 26px; line-height: 1.15; letter-spacing: -0.02em; }
+    p { margin: 0; color: var(--muted); }
+    a { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border-radius: 999px; background: var(--brand); color: #fff; font-weight: 700; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="/admin/icones/icone-192.png" width="72" height="72" alt="">
+    <h1>Sem conexão</h1>
+    <p>O painel precisa de internet para mostrar os dados mais recentes. Assim que o sinal voltar, ele abre sozinho.</p>
+    <a href="/admin/">Tentar de novo</a>
+  </main>
+  <script src="/admin/offline.js"></script>
+</body>
+</html>

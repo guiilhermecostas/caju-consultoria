@@ -24,14 +24,15 @@ describe('site em produção (dist/)', { skip: !temBuild && 'rode "npm run build
     assert.match(await r.text(), /Agende sua conversa/);
   });
 
-  test('/admin e /admin/ entregam o painel, sem cache e fora do Google', async () => {
-    for (const c of ['/admin', '/admin/']) {
-      const r = await get(c);
-      assert.equal(r.status, 200, c);
-      assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
-      assert.equal(r.headers.get('cache-control'), 'no-store');
-      assert.match(await r.text(), /Painel/);
-    }
+  test('/admin leva para /admin/ e o painel é entregue sem cache e fora do Google', async () => {
+    const ir = await get('/admin');
+    assert.equal(ir.status, 302);
+    assert.equal(ir.headers.get('location'), '/admin/');
+    const r = await get('/admin/');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.match(await r.text(), /Painel/);
   });
 
   test('/reuniao/<token> entrega a página da sala (sem cache, fora do Google, com câmera/microfone liberados só para o próprio site)', async () => {

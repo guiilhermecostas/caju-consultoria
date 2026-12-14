@@ -1,0 +1,27 @@
+{
+  "id": "/admin/",
+  "name": "Caju Consultoria · Painel",
+  "short_name": "Caju",
+  "description": "Painel da equipe da Caju: reuniões, clientes, ligações e atendimento, direto do celular.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fcfbf8",
+  "theme_color": "#ffffff",
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "/admin/icones/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icones/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icones/icone-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Overview", "short_name": "Overview", "url": "/admin/#overview", "icons": [{ "src": "/admin/icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "CRM", "short_name": "CRM", "url": "/admin/#crm", "icons": [{ "src": "/admin/icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Novos clientes", "short_name": "Novos", "url": "/admin/#sdr", "icons": [{ "src": "/admin/icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Suporte (WhatsApp)", "short_name": "Suporte", "url": "/admin/#suporte", "icons": [{ "src": "/admin/icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Reuniões", "short_name": "Reuniões", "url": "/admin/#reunioes", "icons": [{ "src": "/admin/icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}
