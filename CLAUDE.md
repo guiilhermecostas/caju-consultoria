@@ -224,5 +224,8 @@ Versões descartadas: `versoes/v2-tech/` (azul-noite), `versoes/v3-nubo/` (templ
 ## Atalho Enter na ligação (2026-12-15)
 - No painel de ligação (`src/admin/ligacao.js`, `aoApertarEnter`), **Enter (Return no Mac)** cancela a chamada (antes de atender) ou desliga (em ligação); vale também para a lista automática (cancela/pula o contato atual). Só dispara quando o foco está no corpo da página, no próprio painel ou nos botões Cancelar/Desligar: campo de texto, outro botão, janela `<dialog>` aberta, Shift/Ctrl/Alt/Cmd+Enter e tecla segurada NÃO desligam (evita desligar sem querer ao digitar). Na tela "Como foi?" não faz nada. O painel mostra a dica "Atalho: aperte Enter para cancelar/desligar" e os botões têm `aria-keyshortcuts`. E2E com SDK falso: scratchpad `e2e/enter-e2e.mjs`.
 
+## Domínio de produção (2026-12-15)
+- O endereço público agora é **https://grupocaju.cajusub.com.br** (antes `caju-consultoria.onrender.com`, que continua sendo o serviço Render por trás). O código não tem o domínio escrito em lugar nenhum: tudo vem de `SITE_URL`. Ao trocar de domínio, conferir na Render `SITE_URL` (links dos e-mails, CSP/WebSocket, **assinatura da Twilio**), e no console da Twilio o TwiML App `Caju` (`/api/twilio/voz` e `/api/twilio/fim`). Salas, links curtos `/l/…` e `/assinar/…` já enviados com o domínio antigo deixam de valer se ele sair do ar. Câmera/microfone exigem https.
+
 ## Prova social
 - Faixa "+ R$ 20 milhões em receita gerada para os clientes" logo abaixo do hero (`.prova`). O número foi informado pela dona; ter como comprovar (critério, período, clientes) é responsabilidade dela (CDC/CONAR).
