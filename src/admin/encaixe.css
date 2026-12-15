@@ -14,3 +14,4 @@
 .adm-encaixe-barra .adm-sub { margin: 0; flex: 1 1 220px; }
 .adm-dia__cab { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 .adm-selo--encaixe { background: #e9eefc; color: #1f3f9a; }
+.adm-encaixe__hora--atual:disabled { opacity: 1; background: #fff4e3; border-color: var(--brand); text-decoration: none; }

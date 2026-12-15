@@ -432,9 +432,11 @@ function cartao(a) {
 
   const rodape = el('div', { className: 'adm-item__rodape' }, el('span', { className: 'adm-pequeno', textContent: `${encaixada ? 'Encaixada' : 'Agendado'} em ${fCriado.format(new Date(a.criado_em))}${a.interesse ? ` · veio de "${a.interesse}"` : ''}` }));
   if (a.status === 'confirmado' && new Date(a.inicio) > new Date()) {
+    const remarcar = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Remarcar', title: 'Trocar o dia e o horário desta reunião' });
+    remarcar.addEventListener('click', () => encaixe.abrir(null, { remarcar: a }));
     const b = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Cancelar conversa' });
     b.addEventListener('click', () => confirmarCancelamento(a, `${dia}, ${fHora.format(new Date(a.inicio))} com ${a.nome} (${a.empresa})`));
-    rodape.append(b);
+    rodape.append(el('div', { className: 'adm-item__acoes' }, remarcar, b));
   }
 
   return el(

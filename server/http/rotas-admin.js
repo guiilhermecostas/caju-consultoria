@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
 import { lerCookie } from '../lib/seguranca.js';
-import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, esquemaRenomearConvidado, esquemaResultadoReuniao, validar } from '../lib/validacao.js';
+import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, esquemaRemarcarReuniao, esquemaRenomearConvidado, esquemaResultadoReuniao, validar } from '../lib/validacao.js';
 import { HORA, MIN, NOME_COOKIE, exigir, exigirGestor, limitar } from './middleware.js';
 import { rotasApresentacoes } from './rotas-apresentacoes.js';
 import { rotasAtividade } from './rotas-atividade.js';
@@ -19,6 +19,16 @@ export function rotasAdmin({ admin, agenda, reuniao, apresentacoes, sdr, abordag
   const r = Router();
   const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
   const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
+  const fQuando = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  /** Anota "Reunião remarcada de … para …" no cartão do cliente do CRM (achado pelo WhatsApp). Sem cliente ou com erro: só segue (vai ao log). */
+  async function anotarNoCliente(ator, { agendamento, anterior }) {
+    try {
+      const lead = agendamento.whatsapp ? await crm.leadPorTelefone(agendamento.whatsapp) : null;
+      if (lead) await crm.anotarPara(lead.id, ator.nome, `Reunião remarcada de ${fQuando.format(new Date(anterior))} para ${fQuando.format(new Date(agendamento.inicio))}`);
+    } catch (erro) {
+      log.error('[agenda] não anotei a remarcação no CRM:', erro.message);
+    }
+  }
 
   // ── público: login ──
   r.post('/codigo', limitar(15 * MIN, limites.codigo), (req, res) => {
@@ -102,6 +112,20 @@ export function rotasAdmin({ admin, agenda, reuniao, apresentacoes, sdr, abordag
     const id = validar(esquemaId, req.params.id);
     const { nome } = validar(esquemaRenomearConvidado, req.body);
     res.json({ ok: true, ...(await admin.renomear(id, nome)) });
+  });
+
+  // Remarcar: a equipe troca o dia e o horário de uma reunião que ainda não começou (mesmo link da sala, lembretes recomeçam, o cliente é avisado).
+  r.get('/agendamentos/:id/remarcar/horarios', exigir('reunioes'), async (req, res) => {
+    const id = validar(esquemaId, req.params.id);
+    const { data } = validar(esquemaDiaEncaixe, req.query);
+    res.json(await agenda.horariosParaRemarcarNoDia(id, data));
+  });
+
+  r.post('/agendamentos/:id/remarcar', exigir('reunioes'), limitar(HORA, 60, 'Muitas remarcações seguidas. Aguarde um pouco.'), async (req, res) => {
+    const id = validar(esquemaId, req.params.id);
+    const feito = await agenda.remarcarPelaEquipe(id, validar(esquemaRemarcarReuniao, req.body));
+    await anotarNoCliente(req.admin, feito); // histórico do cliente no CRM; falha aqui nunca desfaz a remarcação
+    res.json({ ok: true, ...feito });
   });
 
   r.post('/agendamentos/:id/cancelar', exigir('reunioes'), async (req, res) => {

@@ -76,6 +76,7 @@ h1 { font: 800 clamp(26px, 5vw, 34px) / 1.1 var(--display); letter-spacing: -0.0
 .adm-item details { border-top: 1px solid var(--line); padding-top: 10px; }
 .adm-item summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .adm-item details p { white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 6px; color: #26344f; }
+.adm-item__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
 .adm-item__rodape { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .adm-pequeno { font-size: 13px; color: var(--muted); }
 

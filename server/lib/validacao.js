@@ -110,6 +110,11 @@ export const esquemaReuniaoDoCliente = z.strictObject({
   observacao: textoLivre(2000),
 });
 export const esquemaDiaEncaixe = z.strictObject({ data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }) });
+/** Remarcar uma reunião pelo painel: só o dia e o horário novos (o resto da reunião não muda). As regras de negócio ficam em `agenda.remarcarPelaEquipe`. */
+export const esquemaRemarcarReuniao = z.strictObject({
+  data: z.string({ error: 'Escolha um dia.' }).regex(/^\d{4}-\d{2}-\d{2}$/, { error: 'Escolha um dia.' }),
+  hora: z.string({ error: 'Escolha um horário.' }).regex(/^\d{2}:\d{2}$/, { error: 'Escolha um horário.' }),
+});
 
 export const esquemaPedirCodigo = z.strictObject({ email });
 export const esquemaEntrar = z.strictObject({ email, codigo: z.string().regex(/^\d{6}$/, { error: 'O código tem 6 números.' }) });

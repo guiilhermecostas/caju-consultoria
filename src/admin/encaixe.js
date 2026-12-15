@@ -13,7 +13,8 @@ const somarDias = (chave, n) => {
   return `${t.getUTCFullYear()}-${dois(t.getUTCMonth() + 1)}-${dois(t.getUTCDate())}`;
 };
 const bonito = (chave) => `${chave.slice(8)}/${chave.slice(5, 7)}`;
-const ROTULO_ESTADO = { ocupado: 'ocupado', passou: 'já passou' };
+const ROTULO_ESTADO = { ocupado: 'ocupado', passou: 'já passou', atual: 'horário atual' };
+const fQuando = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 /**
  * `hoje()` devolve 'AAAA-MM-DD' no relógio de São Paulo; `aoCriar(dia)` recarrega calendário e lista.
@@ -23,14 +24,18 @@ const ROTULO_ESTADO = { ocupado: 'ocupado', passou: 'já passou' };
  * já vem com nome, empresa e WhatsApp do cadastro (e o e-mail, se o cadastro tiver) e usa as rotas do CRM
  * (quem só tem acesso ao CRM também consegue), que ainda anotam no histórico e levam o cliente para "Reunião agendada".
  * O servidor continua decidindo tudo (relógio, horário livre, dados do cliente).
+ *
+ * `abrir(null, { remarcar: reuniao })`: a mesma janela, só para TROCAR O DIA E O HORÁRIO de uma reunião já marcada (sem os dados do cliente).
+ * Usa as rotas `/admin/agendamentos/:id/remarcar`; o horário atual aparece marcado e os outros horários dela contam como livres.
  */
 export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) {
-  function abrir(diaInicial = null, { cliente = null, aoCriar = aoCriarPadrao } = {}) {
-    const rotaHorarios = cliente ? '/admin/crm/reuniao/horarios' : '/admin/encaixes/horarios';
-    const rotaCriar = cliente ? `/admin/crm/leads/${encodeURIComponent(cliente.id)}/reuniao` : '/admin/encaixes';
+  function abrir(diaInicial = null, { cliente = null, remarcar = null, aoCriar = aoCriarPadrao } = {}) {
+    const rotaHorarios = remarcar ? `/admin/agendamentos/${encodeURIComponent(remarcar.id)}/remarcar/horarios` : cliente ? '/admin/crm/reuniao/horarios' : '/admin/encaixes/horarios';
+    const rotaCriar = remarcar ? `/admin/agendamentos/${encodeURIComponent(remarcar.id)}/remarcar` : cliente ? `/admin/crm/leads/${encodeURIComponent(cliente.id)}/reuniao` : '/admin/encaixes';
     const hojeChave = hoje();
     const limite = somarDias(hojeChave, ENCAIXE.diasAFrente); // o servidor confere de novo
-    let dia = diaInicial && diaInicial >= hojeChave && diaInicial <= limite ? diaInicial : hojeChave;
+    const diaAtual = remarcar ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(remarcar.inicio)) : null;
+    let dia = diaInicial && diaInicial >= hojeChave && diaInicial <= limite ? diaInicial : diaAtual && diaAtual >= hojeChave && diaAtual <= limite ? diaAtual : hojeChave;
     let hora = '';
     let reunioesDoDia = [];
     let pedido = 0; // descarta resposta antiga se a pessoa trocou o dia no meio da consulta
@@ -50,21 +55,32 @@ export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) 
     grade.setAttribute('aria-label', 'Horário da reunião');
     const aviso = el('p', { className: 'adm-form-nota adm-encaixe__aviso', role: 'status' });
     const erro = el('p', { className: 'adm-erro', role: 'alert' });
-    const enviar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: cliente ? 'Agendar reunião' : 'Encaixar reunião' });
+    const enviar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: remarcar ? 'Remarcar reunião' : cliente ? 'Agendar reunião' : 'Encaixar reunião' });
     const fechar = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Fechar' });
     fechar.addEventListener('click', () => d.close());
 
+    const horarioBloco = el('fieldset', { className: 'adm-filtros' }, el('legend', { textContent: 'Horário (qualquer hora do dia, até de madrugada)' }), grade, campo('Ou digite o horário exato', exata, 'Vale qualquer minuto, de 00:00 a 23:59. Cada reunião dura 30 minutos e não pode encostar em outra.'), aviso);
+    const titulo = remarcar ? 'Remarcar reunião' : cliente ? 'Agendar reunião com o cliente' : 'Encaixar reunião';
+    const subtitulo = remarcar
+      ? `${remarcar.nome} (${remarcar.empresa}) está marcada para ${fQuando.format(new Date(remarcar.inicio))}. Escolha o novo dia e horário: o link da sala continua o mesmo, os lembretes recomeçam e o cliente recebe o novo horário por e-mail.`
+      : cliente
+        ? 'Dados preenchidos pelo cadastro do CRM: confira (e informe o e-mail, se faltar) para o cliente receber o link da sala e os lembretes. Ao agendar, o cliente vai para "Reunião agendada" e a reunião fica no histórico. Os lembretes saem pelo e-mail e WhatsApp.'
+        : 'Inclui uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail e os lembretes pelo e-mail e WhatsApp.';
     const form = el(
       'form',
       { className: 'adm-form-grade' },
-      el('h2', { id: 'enc-titulo', textContent: cliente ? 'Agendar reunião com o cliente' : 'Encaixar reunião' }),
-      el('p', { className: 'adm-sub', textContent: cliente ? 'Dados preenchidos pelo cadastro do CRM: confira (e informe o e-mail, se faltar) para o cliente receber o link da sala e os lembretes. Ao agendar, o cliente vai para "Reunião agendada" e a reunião fica no histórico. Os lembretes saem pelo e-mail e WhatsApp.' : 'Inclui uma reunião na agenda, inclusive para hoje. O cliente recebe o link da sala por e-mail e os lembretes pelo e-mail e WhatsApp.' }),
-      campo('Nome do cliente', nome, cliente ? 'É o nome que o cliente vê ao entrar na sala ("Bem-vindo(a), …"). Troque pelo da pessoa, se precisar.' : undefined),
-      campo('Empresa (opcional)', empresa),
-      el('div', { className: 'crm-grade2' }, campo('E-mail', email), campo('WhatsApp', whatsapp)),
-      campo('Dia', data),
-      el('fieldset', { className: 'adm-filtros' }, el('legend', { textContent: 'Horário (qualquer hora do dia, até de madrugada)' }), grade, campo('Ou digite o horário exato', exata, 'Vale qualquer minuto, de 00:00 a 23:59. Cada reunião dura 30 minutos e não pode encostar em outra.'), aviso),
-      campo('Observação (opcional)', observacao),
+      el('h2', { id: 'enc-titulo', textContent: titulo }),
+      el('p', { className: 'adm-sub', textContent: subtitulo }),
+      ...(remarcar
+        ? [campo('Novo dia', data), horarioBloco]
+        : [
+            campo('Nome do cliente', nome, cliente ? 'É o nome que o cliente vê ao entrar na sala ("Bem-vindo(a), …"). Troque pelo da pessoa, se precisar.' : undefined),
+            campo('Empresa (opcional)', empresa),
+            el('div', { className: 'crm-grade2' }, campo('E-mail', email), campo('WhatsApp', whatsapp)),
+            campo('Dia', data),
+            horarioBloco,
+            campo('Observação (opcional)', observacao),
+          ]),
       erro,
       el('div', { className: 'adm-dialogo__acoes' }, fechar, enviar),
     );
@@ -137,21 +153,24 @@ export function criarEncaixe({ hoje, aoCriar: aoCriarPadrao, aoSessaoExpirar }) 
           const corpo = { nome: nome.value, email: email.value, whatsapp: whatsapp.value, data: dia, hora };
           if (empresa.value.trim()) corpo.empresa = empresa.value;
           if (observacao.value.trim()) corpo.observacao = observacao.value;
-          const r = await chamar(rotaCriar, { metodo: 'POST', corpo });
+          const r = await chamar(rotaCriar, { metodo: 'POST', corpo: remarcar ? { data: dia, hora } : corpo });
           d.close();
-          const feita = cliente ? 'Reunião agendada' : 'Reunião encaixada';
-          avisar(r.emailEnviado ? `${feita}: ${bonito(dia)} às ${hora}. O cliente recebeu o link por e-mail.` : `${feita}: ${bonito(dia)} às ${hora}, mas o e-mail não saiu. Mande o link pelo WhatsApp (Reuniões → Copiar link).`, r.emailEnviado ? 'ok' : 'erro');
+          const feita = remarcar ? 'Reunião remarcada' : cliente ? 'Reunião agendada' : 'Reunião encaixada';
+          if (remarcar && r.semEmail) avisar(`${feita} para ${bonito(dia)} às ${hora}. Esse cliente não tem e-mail: avise o novo horário pelo WhatsApp (o link da sala é o mesmo).`, 'erro');
+          else if (remarcar) avisar(r.emailEnviado ? `${feita} para ${bonito(dia)} às ${hora}. O cliente recebeu o novo horário por e-mail.` : `${feita} para ${bonito(dia)} às ${hora}, mas o e-mail não saiu. Avise o cliente pelo WhatsApp (o link da sala é o mesmo).`, r.emailEnviado ? 'ok' : 'erro');
+          else avisar(r.emailEnviado ? `${feita}: ${bonito(dia)} às ${hora}. O cliente recebeu o link por e-mail.` : `${feita}: ${bonito(dia)} às ${hora}, mas o e-mail não saiu. Mande o link pelo WhatsApp (Reuniões → Copiar link).`, r.emailEnviado ? 'ok' : 'erro');
           await aoCriar(dia);
         } catch (err) {
           if (aoSessaoExpirar(err)) return;
           erro.textContent = textoDoErro(err);
-          if (err.codigo === 'HORARIO_INDISPONIVEL' || err.codigo === 'HORARIO_PASSOU') carregarHoras(); // o quadro de horários mudou: atualiza
+          if (err.codigo === 'HORARIO_INDISPONIVEL' || err.codigo === 'HORARIO_PASSOU') carregarHoras();
+          if (remarcar && (err.codigo === 'REUNIAO_JA_COMECOU' || err.codigo === 'REUNIAO_CANCELADA')) setTimeout(() => d.close(), 2500); // o quadro de horários mudou: atualiza
         }
       });
     });
 
     d.showModal();
-    (cliente && !cliente.email ? email : nome).focus(); // do cliente, só falta o e-mail (quando o cadastro ainda não tem)
+    (remarcar ? data : cliente && !cliente.email ? email : nome).focus(); // do cliente, só falta o e-mail (quando o cadastro ainda não tem)
     carregarHoras();
   }
 
