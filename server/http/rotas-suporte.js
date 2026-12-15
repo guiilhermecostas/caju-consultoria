@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
 import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
 import { chaveZap } from '../../shared/zap.js';
-import { MIN, exigirGestor, limitar } from './middleware.js';
+import { MIN, exigirGestor, limitar, limitarPorPessoa } from './middleware.js';
 
 // Aba Suporte (WhatsApp conectado). Já dentro do roteador do admin: exige sessão E acesso à área "suporte".
 // Conectar e desconectar o número são ações do time todo, então ficam com quem tem acesso total.
@@ -32,14 +32,14 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, li
     res.json(await prospeccao.assumir(req.admin, id));
   });
   r.post('/conversas/:id/ler', (req, res) => res.json(whatsapp.marcarLida(validar(esquemaChatId, req.params.id))));
-  r.post('/conversas/:id/mensagens', limitar(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {
+  r.post('/conversas/:id/mensagens', limitarPorPessoa(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {
     const id = validar(esquemaChatId, req.params.id);
     const { texto } = validar(esquemaEnviarMensagem, req.body);
     res.status(201).json(await whatsapp.enviar(id, texto));
   });
 
   // Ligar para o cliente da conversa. O número vem da conversa NO SERVIDOR (o navegador só diz qual conversa).
-  r.post('/ligacoes', limitar(MIN, limites.ligacoes, 'Muitas ligações em pouco tempo. Aguarde um minuto.'), async (req, res) => {
+  r.post('/ligacoes', limitarPorPessoa(MIN, limites.ligacoes, 'Muitas ligações em pouco tempo. Aguarde um minuto.'), async (req, res) => {
     const { conversa } = validar(esquemaLigar, req.body);
     const c = whatsapp.conversa(conversa);
     if (!c.numero) throw new ErroHttp(422, 'NUMERO_INVALIDO', 'Esta conversa não mostra o telefone do contato, então não dá para ligar por aqui.');
@@ -54,10 +54,10 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, li
   // Compatibilidade: antes do deploy que moveu estas duas rotas para /api/admin/ligacoes, o painel já aberto num navegador continua
   // chamando os caminhos antigos (a ligação em andamento perdia o "Como foi?" com "Recurso não encontrado"). Mesmas regras e
   // mesmo serviço; a área Suporte continua obrigatória aqui. Podem sair quando não houver mais painel aberto da versão antiga.
-  r.post('/ligacoes/:id/resultado', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
+  r.post('/ligacoes/:id/resultado', limitarPorPessoa(MIN, limites.ligacoes * 4), async (req, res) => {
     res.json(await ligacoes.registrarResultado(req.admin, validar(esquemaId, req.params.id), validar(esquemaResultadoLigacao, req.body)));
   });
-  r.get('/ligacoes/:id', limitar(MIN, limites.ligacoes * 4), async (req, res) => {
+  r.get('/ligacoes/:id', limitarPorPessoa(MIN, limites.ligacoes * 4), async (req, res) => {
     res.json(await ligacoes.obter(req.admin, validar(esquemaId, req.params.id)));
   });
 

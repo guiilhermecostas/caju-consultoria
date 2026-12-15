@@ -390,17 +390,17 @@ function suite(nome, criar) {
       const a = await repo.criarConversaSdrIa({ titulo: 'Primeira', criadaPorEmail: 'ana@exemplo.com', criadaPorNome: 'Ana' });
       const b = await repo.criarConversaSdrIa({ titulo: 'Segunda', criadaPorEmail: 'bia@exemplo.com' });
       for (let i = 1; i <= 5; i += 1) {
-        await repo.registrarMensagemSdrIa({ conversaId: a.id, autorEmail: i % 2 ? 'ana@exemplo.com' : 'sdr-ia@caju', autorNome: 'x', papel: i % 2 ? 'equipe' : 'ia', texto: `m${i}`, em: `2026-12-1${i}T12:00:00Z` });
+        await repo.registrarMensagemSdrIa({ conversaId: a.id, autorEmail: i % 2 ? 'ana@exemplo.com' : 'sdr-ia@caju', autorNome: 'x', papel: i % 2 ? 'equipe' : 'ia', texto: `m${i}`, em: `2099-12-1${i}T12:00:00Z` });
       }
       await repo.registrarMensagemSdrIa({ conversaId: b.id, autorEmail: 'bia@exemplo.com', papel: 'equipe', texto: 'da outra conversa', em: '2026-12-10T12:00:00Z' });
       assert.deepEqual((await repo.listarMensagensSdrIa({ conversaId: a.id, limite: 3 })).map((m) => m.texto), ['m3', 'm4', 'm5']);
       assert.deepEqual((await repo.listarMensagensSdrIa({ conversaId: b.id })).map((m) => m.texto), ['da outra conversa'], 'uma conversa não vê as mensagens da outra');
-      assert.equal((await repo.listarMensagensSdrIa({ conversaId: a.id }))[0].criado_em, '2026-12-11T12:00:00.000Z');
+      assert.equal((await repo.listarMensagensSdrIa({ conversaId: a.id }))[0].criado_em, '2099-12-11T12:00:00.000Z');
       assert.deepEqual((await repo.listarConversasSdrIa()).map((c) => c.titulo), ['Primeira', 'Segunda'], 'a que recebeu mensagem mais tarde vem primeiro');
-      assert.equal((await repo.obterConversaSdrIa(a.id)).atualizada_em, '2026-12-15T12:00:00.000Z');
+      assert.equal((await repo.obterConversaSdrIa(a.id)).atualizada_em, '2099-12-15T12:00:00.000Z');
       assert.equal((await repo.obterConversaSdrIa(a.id)).criada_por_nome, 'Ana');
       assert.equal(await repo.obterConversaSdrIa('00000000-0000-4000-8000-000000000000'), null);
-      assert.equal(await repo.contarMensagensSdrIaDesde('2026-12-13T00:00:00Z'), 2, 'm3 e m5 são da equipe (m4 é da IA)');
+      assert.equal(await repo.contarMensagensSdrIaDesde('2099-12-13T00:00:00Z'), 2, 'm3 e m5 são da equipe (m4 é da IA)');
       assert.equal(await repo.contarMensagensSdrIaDesde('2026-12-01T00:00:00Z', 'bia@exemplo.com'), 1);
       assert.equal(await repo.contarMensagensSdrIaDesde('2026-12-01T00:00:00Z', 'ana@exemplo.com'), 3);
     });

@@ -47,6 +47,21 @@ export const limitar = (janelaMs, maximo, mensagem = 'Muitas tentativas. Aguarde
     handler: (req, res) => res.status(429).json({ codigo: 'MUITAS_TENTATIVAS', mensagem }),
   });
 
+/**
+ * Igual ao `limitar`, mas a conta é de CADA PESSOA logada (e-mail da sessão), não do endereço de internet. Serve para o que a equipe faz o
+ * dia todo (ligações): vários atendentes no mesmo escritório saem pelo MESMO IP, e um limite por IP faria um atrapalhar o outro.
+ * Sem sessão (não deveria acontecer aqui) cai no IP.
+ */
+export const limitarPorPessoa = (janelaMs, maximo, mensagem = 'Muitas tentativas. Aguarde um pouco e tente de novo.') =>
+  rateLimit({
+    windowMs: janelaMs,
+    limit: maximo,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) => (req.admin?.email ? `pessoa:${String(req.admin.email).toLowerCase()}` : ipKeyGenerator(req.ip ?? req.socket?.remoteAddress ?? 'sem-ip')),
+    handler: (req, res) => res.status(429).json({ codigo: 'MUITAS_TENTATIVAS', mensagem }),
+  });
+
 export const MIN = 60_000;
 export const HORA = 60 * MIN;
 
