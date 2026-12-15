@@ -28,6 +28,17 @@ const rotaReuniao = {
   },
 };
 
+// /assinar/<token> abre sempre assinar/index.html (a página lê o token do endereço).
+const rotaAssinar = {
+  name: 'rota-assinar',
+  configureServer(servidor) {
+    servidor.middlewares.use((req, res, next) => {
+      if (/^\/assinar\/[A-Za-z0-9_-]+\/?(\?.*)?$/.test(req.url ?? '')) req.url = '/assinar/index.html';
+      next();
+    });
+  },
+};
+
 // Service worker do app do painel (PWA): sai em dist/admin/sw.js com a versão trocada por um hash dos arquivos do build,
 // então todo deploy muda o arquivo e quem tem o app instalado recebe o aviso "Nova versão".
 const swAdmin = {
@@ -44,12 +55,12 @@ const PROXY = { '/api': API, '^/l/[0-9A-Za-z]+$': API, '/ws': { target: API.repl
 
 export default {
   base: '/',
-  plugins: [rotaAdmin, rotaReuniao, swAdmin],
+  plugins: [rotaAdmin, rotaReuniao, rotaAssinar, swAdmin],
   server: { proxy: PROXY },
   preview: { proxy: PROXY },
   build: {
     rollupOptions: {
-      input: { site: resolve(import.meta.dirname, 'index.html'), admin: resolve(import.meta.dirname, 'admin/index.html'), reuniao: resolve(import.meta.dirname, 'reuniao/index.html') },
+      input: { site: resolve(import.meta.dirname, 'index.html'), admin: resolve(import.meta.dirname, 'admin/index.html'), reuniao: resolve(import.meta.dirname, 'reuniao/index.html'), assinar: resolve(import.meta.dirname, 'assinar/index.html') },
     },
   },
 };

@@ -7,9 +7,10 @@ import helmet from 'helmet';
 import { podeAcessar } from '../shared/acesso.js';
 import { ErroHttp } from './lib/erros.js';
 import { lerCookie } from './lib/seguranca.js';
-import { NOME_COOKIE, protegerEscrita, semCache } from './http/middleware.js';
+import { MIN, NOME_COOKIE, limitar, protegerEscrita, semCache } from './http/middleware.js';
 import { rotasAdmin } from './http/rotas-admin.js';
 import { rotasAgenda } from './http/rotas-agenda.js';
+import { rotasContrato } from './http/rotas-contrato.js';
 import { rotasReuniao } from './http/rotas-reuniao.js';
 import { rotasTwilio } from './http/rotas-twilio.js';
 import { criarServicoAdmin } from './services/admin.js';
@@ -17,6 +18,7 @@ import { criarServicoAbordagem } from './services/abordagem.js';
 import { criarServicoAgenda } from './services/agenda.js';
 import { criarServicoAtividade } from './services/atividade.js';
 import { criarServicoCrm } from './services/crm.js';
+import { criarServicoContratos } from './services/contratos.js';
 import { criarServicoEquipe } from './services/equipe.js';
 import { criarServicoReuniao } from './services/reuniao.js';
 import { criarServicoSdr } from './services/sdr.js';
@@ -42,9 +44,11 @@ import { criarServicoKpi } from './services/kpi.js';
 import { criarServicoSdrIa } from './services/sdr-ia.js';
 
 const LIMITE_JSON_SDRIA = '512kb'; // 100 000 letras (cirílico = 2 bytes, emoji = 4) + escapes do JSON
-const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, twilio: 600, kpi: 60, desempenho: 60, sdrIa: 12 };
+const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, contratos: 40, contratoPublico: 60, contratoAssinar: 8, twilio: 600, kpi: 60, desempenho: 60, sdrIa: 12 };
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
+const LIMITE_JSON_CONTRATO = '8500kb'; // PDF do contrato (até 6 MB) em base64
+const LIMITE_JSON_ASSINATURA = '6mb'; // 3 fotos (até 1,3 MB cada) + a assinatura desenhada, em base64
 
 export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {}, sdrIaDeps = {}, followupDeps = {}, sdrAutoDeps = {} }) {
   const lim = { ...LIMITES_PADRAO, ...limites };
@@ -56,6 +60,7 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   const equipe = criarServicoEquipe({ repo, mailer, config, relogio, log });
   const acoes = criarServicoAcoes({ repo, relogio, log }); // registro das ações da equipe (base do KPI)
   const crm = criarServicoCrm({ repo, equipe, agenda, acoes, relogio, log });
+  const contratos = criarServicoContratos({ repo, crm, mailer, config, relogio, log }); // contrato digital: anexar ao cliente, enviar por e-mail, assinatura do representante legal
   const kpi = criarServicoKpi({ repo, equipe, relogio });
   const desempenho = criarServicoDesempenho({ repo, equipe, relogio }); // Overview do dia e desempenho por pessoa/nicho
   const sdria = criarServicoSdrIa({ repo, config, kpi, relogio, log, ...sdrIaDeps }); // o chat da equipe com a IA do SDR e o conhecimento dela
@@ -123,15 +128,23 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   api.use('/twilio', rotasTwilio({ ligacoes, config, limites: lim })); // avisos da Twilio: formulário assinado, sem cookie (por isso antes do filtro de CSRF)
   api.use(protegerEscrita(config.origensPermitidas));
   // Envio de arquivo do CRM: confere a sessão ANTES de ler o corpo grande (quem não está logado não consegue nem fazer o servidor processar 7 MB).
+  const exigirCrmAntesDoCorpo = async (req, res, next) => {
+    const u = await admin.sessao(lerCookie(req.get('cookie'), NOME_COOKIE));
+    if (!u) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
+    if (!podeAcessar(u, 'crm')) return next(new ErroHttp(403, 'SEM_PERMISSAO', 'Você não tem acesso a esta área.'));
+    next();
+  };
+  api.post('/admin/crm/leads/:id/arquivos', exigirCrmAntesDoCorpo, express.json({ limit: LIMITE_JSON_ARQUIVO }));
+  api.post('/admin/crm/leads/:id/contratos', exigirCrmAntesDoCorpo, express.json({ limit: LIMITE_JSON_CONTRATO }));
+  // Assinatura do contrato (pública, só com o link): limite por IP, depois confere que o link ainda aceita assinatura, e só então lê o corpo grande.
   api.post(
-    '/admin/crm/leads/:id/arquivos',
+    '/contrato/:token/assinar',
+    limitar(15 * MIN, lim.contratoAssinar, 'Muitas tentativas de assinatura. Aguarde alguns minutos e tente de novo.'),
     async (req, res, next) => {
-      const u = await admin.sessao(lerCookie(req.get('cookie'), NOME_COOKIE));
-      if (!u) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
-      if (!podeAcessar(u, 'crm')) return next(new ErroHttp(403, 'SEM_PERMISSAO', 'Você não tem acesso a esta área.'));
+      await contratos.podeAssinar(req.params.token);
       next();
     },
-    express.json({ limit: LIMITE_JSON_ARQUIVO }),
+    express.json({ limit: LIMITE_JSON_ASSINATURA }),
   );
   // Mensagem para a SDR IA: pode trazer a legenda de um vídeo (até LIMITES_SDRIA.mensagem letras, em qualquer idioma).
   // Mesma ideia do envio de arquivo: confere a sessão ANTES de ler o corpo maior.
@@ -147,7 +160,8 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   api.use(express.json({ limit: '16kb' })); // quem já foi lido acima é pulado pelo body-parser
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites: lim, log }));
+  api.use('/contrato', rotasContrato({ contratos, limites: lim }));
+  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, contratos, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites: lim, log }));
   api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);
@@ -169,13 +183,15 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     app.get('/admin/', (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'admin', 'index.html')));
     // /reuniao/<token> abre sempre a mesma página; é ela que consulta a API para saber se a sala está aberta.
     app.get('/reuniao/:sala', (req, res) => res.set(naoIndexar).sendFile(join(raiz, 'reuniao', 'index.html')));
+    // /assinar/<token>: a página de assinatura do contrato (o link do e-mail). Abre sempre o mesmo HTML; é ele que consulta a API.
+    app.get('/assinar/:token', (req, res) => res.set({ ...naoIndexar, 'Referrer-Policy': 'no-referrer' }).sendFile(join(raiz, 'assinar', 'index.html')));
     app.use(
       express.static(raiz, {
         dotfiles: 'ignore',
         setHeaders(res, caminho) {
           if (caminho.includes(`${sep}assets${sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); // nome com hash
           else res.setHeader('Cache-Control', 'no-cache');
-          if (caminho.includes(`${sep}admin${sep}`) || caminho.includes(`${sep}reuniao${sep}`)) res.set(naoIndexar);
+          if (caminho.includes(`${sep}admin${sep}`) || caminho.includes(`${sep}reuniao${sep}`) || caminho.includes(`${sep}assinar${sep}`)) res.set(naoIndexar);
         },
       }),
     );
@@ -190,10 +206,10 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     }
     if (erro.type === 'entity.too.large') return res.status(413).json({ codigo: 'MUITO_GRANDE', mensagem: 'Dados grandes demais.' });
     if (erro.type === 'entity.parse.failed' || erro.status === 400) return res.status(400).json({ codigo: 'REQUISICAO_INVALIDA', mensagem: 'Requisição inválida.' });
-    log.error(`[erro] ${req.method} ${req.path}:`, erro.message);
+    log.error(`[erro] ${req.method} ${req.path.replace(/(\/contrato\/)[^/]+/, '$1…')}:`, erro.message); // o link do contrato é segredo: nunca vai para o log
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, sdrAuto, links, acoes };
+  app.locals.servicos = { reuniao, admin, contratos, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, sdrAuto, links, acoes };
   return app;
 }

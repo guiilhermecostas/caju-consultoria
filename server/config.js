@@ -48,6 +48,10 @@ export function carregarConfig(env = process.env) {
   const segredoSessao = exigir('SESSION_SECRET');
   if (segredoSessao.length < 32) throw new Error('SESSION_SECRET precisa ter 32+ caracteres (use: openssl rand -hex 32).');
 
+  const contratosSegredo = ler('CONTRATOS_SEGREDO') || segredoSessao;
+  if (contratosSegredo.length < 32) throw new Error('CONTRATOS_SEGREDO precisa ter 32+ caracteres (use: openssl rand -hex 32).');
+  if (producao && contratosSegredo === segredoSessao) console.warn('[config] CONTRATOS_SEGREDO não definido: os documentos dos contratos usam a chave da sessão. Defina uma chave própria antes do primeiro contrato assinado.');
+
   const adminEmail = exigir('ADMIN_EMAIL').toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) throw new Error('ADMIN_EMAIL inválido.');
 
@@ -70,6 +74,9 @@ export function carregarConfig(env = process.env) {
     // Origens extras aceitas em POST (só para o Vite em desenvolvimento). Em produção deixe vazio.
     origensPermitidas: ler('ORIGENS_PERMITIDAS').split(',').map((o) => o.trim()).filter(Boolean),
     segredoSessao,
+    // Contrato digital: chave que cifra o RG, a selfie e a assinatura desenhada no banco. Separada da sessão de propósito: trocar o
+    // SESSION_SECRET (o que se faz ao suspeitar de vazamento) NÃO pode deixar os documentos de contratos assinados ilegíveis.
+    contratos: { segredo: contratosSegredo },
     sessaoHoras: 12,
     codigoMinutos: 10,
     codigosPorHora: 5,

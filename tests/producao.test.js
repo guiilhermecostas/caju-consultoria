@@ -46,6 +46,19 @@ describe('site em produção (dist/)', { skip: !temBuild && 'rode "npm run build
     assert.match(await r.text(), /Pronto para/);
   });
 
+  test('/assinar/<token> entrega a página de assinatura do contrato (sem cache, fora do Google, sem referrer, câmera só para o próprio site)', async () => {
+    const r = await get('/assinar/' + 'a'.repeat(43));
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(r.headers.get('permissions-policy'), /camera=\(self\)/);
+    const html = await r.text();
+    assert.match(html, /data-tela="leitura"/);
+    assert.match(html, /name="robots" content="noindex, nofollow"/);
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, 'a política de segurança não aceita script dentro da página');
+  });
+
   test('arquivos com hash no nome são cacheados por 1 ano', async () => {
     const html = await (await get('/')).text();
     const js = html.match(/src="(\/assets\/[^"]+\.js)"/)[1];
@@ -58,6 +71,7 @@ describe('site em produção (dist/)', { skip: !temBuild && 'rode "npm run build
     const t = await (await get('/robots.txt')).text();
     assert.match(t, /Disallow: \/admin/);
     assert.match(t, /Disallow: \/api\//);
+    assert.match(t, /Disallow: \/assinar\//);
   });
 
   test('não expõe arquivos do projeto (.env, package.json, server/) nem aceita path traversal', async () => {

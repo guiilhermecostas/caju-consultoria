@@ -1,0 +1,38 @@
+/* Aba "Contrato" do cartão do cliente. Reaproveita .crm-painel, .adm-btn, .adm-dialogo e .adm-campo; aqui só o que é próprio. */
+.ctr-caju { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 14px; background: var(--bg); }
+.ctr-caju__texto { margin: 0; font-size: 14px; }
+.ctr-caju__img { max-width: 100%; height: auto; border-radius: 8px; background: #fff; border: 1px solid var(--line); padding: 4px; }
+.ctr-lista { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.ctr-item { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); min-width: 0; }
+.ctr-item--assinado { border-color: rgba(26, 127, 75, 0.5); background: #f3fbf6; }
+.ctr-item--cancelado { opacity: 0.8; }
+.ctr-item__topo { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ctr-item__nome { overflow-wrap: anywhere; min-width: 0; flex: 1 1 180px; }
+.ctr-item .adm-pequeno { margin: 0; overflow-wrap: anywhere; }
+.ctr-situacao { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.ctr-selo { font-size: 12.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; border: 1.5px solid var(--ink); background: var(--amarelo); white-space: nowrap; }
+.ctr-selo--assinado { background: #c9f0d8; border-color: #1a7f4b; color: #0f5a33; }
+.ctr-selo--rascunho { background: #fff; }
+.ctr-selo--expirado, .ctr-selo--cancelado { background: #fde4e1; border-color: var(--perigo); color: var(--perigo); }
+.ctr-acoes { flex-wrap: wrap; }
+.ctr-trilha { font-size: 14px; }
+.ctr-trilha summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--muted); font-weight: 600; }
+.ctr-trilha ol { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+.ctr-trilha li { overflow-wrap: anywhere; }
+.ctr-trilha li > span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* janelas (assinatura da Caju, enviar, link, documentos) */
+.ctr-janela form { display: grid; gap: 12px; }
+.ctr-janela .adm-campo input { font-size: 16px; }
+.ctr-link { display: grid; gap: 8px; }
+.ctr-link input { width: 100%; min-height: 48px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 16px; }
+@media (min-width: 520px) { .ctr-link { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
+.ctr-pad { display: grid; gap: 8px; justify-items: start; }
+.ctr-pad__rotulo { font-weight: 600; font-size: 14px; }
+.pad-assinatura { width: 100%; aspect-ratio: 3 / 1; height: auto; border: 1.5px dashed var(--ink); border-radius: 14px; background: #fff; cursor: crosshair; display: block; }
+.ctr-docs { width: min(94vw, 760px); max-height: 92dvh; overflow: auto; }
+.ctr-docs__grade { display: grid; gap: 12px; grid-template-columns: 1fr; }
+@media (min-width: 560px) { .ctr-docs__grade { grid-template-columns: 1fr 1fr; } }
+.ctr-doc { margin: 0; display: grid; gap: 4px; min-width: 0; }
+.ctr-doc img { width: 100%; height: auto; max-height: 340px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #f4f4f4; }
+.ctr-doc figcaption { font-size: 13px; color: var(--muted); font-weight: 600; }

@@ -5,8 +5,9 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 
 const PREFIXO = 'v1.';
 
-export function criarCofre(segredo) {
-  const chave = Buffer.from(hkdfSync('sha256', Buffer.from(segredo, 'utf8'), Buffer.from('caju-zap-mensagens-v1'), Buffer.from('aes-256-gcm'), 32));
+// `dominio` separa as chaves: o que se cifra para um fim (conversas, documentos do contrato) nunca decifra com a chave do outro.
+export function criarCofre(segredo, dominio = 'caju-zap-mensagens-v1') {
+  const chave = Buffer.from(hkdfSync('sha256', Buffer.from(segredo, 'utf8'), Buffer.from(dominio), Buffer.from('aes-256-gcm'), 32));
 
   return {
     cifrar(texto, rotulo) {

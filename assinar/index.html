@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#fcfbf8">
+  <title>Assinatura de contrato · Caju Consultoria</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+</head>
+<body class="as">
+  <main id="app">
+    <p class="as-carregando" data-tela="carregando" role="status">Abrindo o contrato…</p>
+
+    <!-- aviso: link inválido, vencido ou contrato que já foi assinado -->
+    <section class="as-pagina" data-tela="aviso" hidden aria-labelledby="as-aviso-titulo">
+      <a class="as-marca" href="/"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>Consultoria</b></span></a>
+      <div class="as-cartao">
+        <h1 id="as-aviso-titulo" data-aviso-titulo tabindex="-1"></h1>
+        <p data-aviso-texto></p>
+        <a class="as-btn as-btn--laranja" data-aviso-baixar href="#" download hidden>Baixar o contrato assinado</a>
+        <a class="as-btn as-btn--escuro" href="/">Voltar ao site</a>
+      </div>
+    </section>
+
+    <!-- abertura: tela preta, três frases e a marca. Decorativa: o texto abaixo é o que o leitor de tela lê. -->
+    <section class="as-escuro" data-tela="intro" hidden aria-label="Abertura">
+      <p class="as-sr">Você está a 1 passo de uma nova jornada na sua empresa. Caju Consultoria.</p>
+      <div class="as-palco" data-as-palco aria-hidden="true">
+        <div class="as-cena as-cena--logo" data-as-logo data-estado="">
+          <span class="as-logo__aro"></span>
+          <img class="as-logo__img" src="/logo.png" width="112" height="112" alt="">
+          <p class="as-logo__txt">Caju Consultoria</p>
+        </div>
+      </div>
+      <button class="as-pular" type="button" data-as-pular>Pular</button>
+    </section>
+
+    <!-- leitura do contrato -->
+    <section class="as-pagina as-pagina--larga" data-tela="leitura" hidden aria-labelledby="as-leitura-titulo">
+      <header class="as-topo">
+        <a class="as-marca" href="/"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>Consultoria</b></span></a>
+        <p class="as-codigo" data-codigo></p>
+      </header>
+      <div class="as-intro">
+        <h1 id="as-leitura-titulo" tabindex="-1">Leia o contrato</h1>
+        <p class="as-sub" data-resumo></p>
+        <p class="as-sub">Role até o final do documento. Depois você informa seus dados e assina em poucos minutos, direto aqui.</p>
+      </div>
+      <div class="as-aviso-leitor" data-leitor-falhou hidden>
+        <p><strong>Não conseguimos mostrar o contrato aqui.</strong> Baixe o PDF, leia com calma e volte para continuar.</p>
+        <a class="as-btn as-btn--escuro" data-baixar-leitura href="#" download>Baixar o contrato (PDF)</a>
+      </div>
+      <p class="as-carregando-leitor" data-leitor-carregando role="status">Carregando o documento…</p>
+      <div class="as-folhas" data-folhas></div>
+      <div class="as-barra" data-barra-leitura>
+        <p class="as-barra__dica" data-dica-leitura role="status">Role até o final do contrato para continuar.</p>
+        <label class="as-check"><input type="checkbox" data-li disabled><span>Li o contrato e concordo com os termos.</span></label>
+        <button class="as-btn as-btn--laranja" type="button" data-continuar-leitura disabled>Continuar para assinar</button>
+      </div>
+    </section>
+
+    <!-- assinatura em etapas -->
+    <section class="as-pagina" data-tela="assinar" hidden aria-labelledby="as-etapa-titulo">
+      <header class="as-topo">
+        <a class="as-marca" href="/"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>Consultoria</b></span></a>
+        <p class="as-codigo" data-codigo></p>
+      </header>
+      <div class="as-progresso" aria-hidden="true"><span data-barra-progresso></span></div>
+      <p class="as-passo" data-passo role="status"></p>
+
+      <form class="as-etapa" data-etapa="0" novalidate autocomplete="on">
+        <h1 id="as-etapa-titulo" tabindex="-1">Quem assina pela empresa</h1>
+        <p class="as-sub">Informe os dados do <strong>representante legal</strong> da empresa (quem tem poder para assinar contratos), exatamente como constam no RG.</p>
+        <label class="as-campo"><span>Nome completo</span><input name="nome" type="text" autocomplete="name" maxlength="120" required><small data-erro-campo="nome"></small></label>
+        <label class="as-campo"><span>CPF</span><input name="cpf" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00" required><small data-erro-campo="cpf"></small></label>
+        <label class="as-campo"><span>Qualidade na empresa</span><select name="cargo" required></select><small data-erro-campo="cargo"></small></label>
+        <label class="as-check as-check--caixa"><input type="checkbox" name="consentimento" required><span>Autorizo a Caju Consultoria a tratar meu nome, CPF, a foto do meu RG e a imagem do meu rosto <strong>somente</strong> para comprovar minha identidade e a autoria desta assinatura, e a guardá-los junto ao contrato (Lei Geral de Proteção de Dados).</span></label>
+        <small class="as-erro" data-erro-campo="consentimento"></small>
+        <div class="as-acoes"><button class="as-btn as-btn--laranja" type="submit">Continuar</button></div>
+      </form>
+
+      <div class="as-etapa" data-etapa="1" hidden>
+        <h1 tabindex="-1">Fotos do seu RG</h1>
+        <p class="as-sub">Tire uma foto da <strong>frente</strong> e uma do <strong>verso</strong>. Deixe o documento inteiro na foto, sobre uma superfície plana, com boa luz e sem reflexo.</p>
+        <div class="as-docs">
+          <div class="as-doc" data-doc="rgFrente">
+            <p class="as-doc__titulo">RG · frente</p>
+            <div class="as-doc__previa" data-previa><span>Nenhuma foto</span></div>
+            <input type="file" accept="image/*" capture="environment" class="as-oculto" data-arquivo tabindex="-1">
+            <button class="as-btn as-btn--contorno" type="button" data-escolher>Tirar foto da frente</button>
+            <small class="as-erro" data-erro-doc role="alert"></small>
+          </div>
+          <div class="as-doc" data-doc="rgVerso">
+            <p class="as-doc__titulo">RG · verso</p>
+            <div class="as-doc__previa" data-previa><span>Nenhuma foto</span></div>
+            <input type="file" accept="image/*" capture="environment" class="as-oculto" data-arquivo tabindex="-1">
+            <button class="as-btn as-btn--contorno" type="button" data-escolher>Tirar foto do verso</button>
+            <small class="as-erro" data-erro-doc role="alert"></small>
+          </div>
+        </div>
+        <div class="as-acoes"><button class="as-btn as-btn--fantasma" type="button" data-voltar>Voltar</button><button class="as-btn as-btn--laranja" type="button" data-avancar>Continuar</button></div>
+        <small class="as-erro" data-erro-etapa role="alert"></small>
+      </div>
+
+      <div class="as-etapa" data-etapa="2" hidden>
+        <h1 tabindex="-1">Verificação facial</h1>
+        <p class="as-sub">Para confirmar que é você mesmo, tire uma foto do seu rosto agora, com a câmera. Fique de frente, em um lugar claro, sem óculos escuros nem boné.</p>
+        <div class="as-camera" data-camera>
+          <video data-video playsinline muted autoplay></video>
+          <img data-foto-rosto alt="Foto do seu rosto" hidden>
+          <div class="as-camera__moldura" aria-hidden="true"></div>
+          <p class="as-camera__vazio" data-camera-vazio>A câmera está desligada.</p>
+        </div>
+        <p class="as-erro" data-erro-camera role="alert"></p>
+        <div class="as-acoes as-acoes--centro">
+          <button class="as-btn as-btn--escuro" type="button" data-abrir-camera>Abrir a câmera</button>
+          <button class="as-btn as-btn--laranja" type="button" data-tirar-rosto hidden>Tirar a foto</button>
+          <button class="as-btn as-btn--contorno" type="button" data-refazer-rosto hidden>Tirar outra</button>
+        </div>
+        <div class="as-acoes"><button class="as-btn as-btn--fantasma" type="button" data-voltar>Voltar</button><button class="as-btn as-btn--laranja" type="button" data-avancar>Continuar</button></div>
+        <small class="as-erro" data-erro-etapa role="alert"></small>
+      </div>
+
+      <div class="as-etapa" data-etapa="3" hidden>
+        <h1 tabindex="-1">Sua assinatura</h1>
+        <p class="as-sub">Desenhe a sua assinatura no quadro, com o dedo (ou o mouse). Ela será colocada no contrato.</p>
+        <div class="as-pad" data-pad></div>
+        <div class="as-acoes as-acoes--centro"><button class="as-btn as-btn--contorno" type="button" data-limpar-pad>Limpar e refazer</button></div>
+        <div class="as-acoes"><button class="as-btn as-btn--fantasma" type="button" data-voltar>Voltar</button><button class="as-btn as-btn--laranja" type="button" data-avancar>Continuar</button></div>
+        <small class="as-erro" data-erro-etapa role="alert"></small>
+      </div>
+
+      <div class="as-etapa" data-etapa="4" hidden>
+        <h1 tabindex="-1">Confira e assine</h1>
+        <p class="as-sub">Revise os dados. Ao assinar, o contrato é concluído e <strong>não pode ser assinado de novo</strong>.</p>
+        <dl class="as-resumo" data-resumo-dados></dl>
+        <div class="as-miniaturas" data-miniaturas></div>
+        <p class="as-legal">Ao clicar em “Assinar contrato”, declaro que li o contrato, que sou o representante legal da empresa com poderes para assiná-lo e que as informações e os documentos enviados são verdadeiros. Esta é uma assinatura eletrônica: ficam registrados nome, CPF, documentos, imagem do rosto, data, hora e endereço IP (MP 2.200-2/2001, art. 10, § 2º).</p>
+        <p class="as-erro" data-erro-final role="alert"></p>
+        <div class="as-acoes"><button class="as-btn as-btn--fantasma" type="button" data-voltar>Voltar</button><button class="as-btn as-btn--laranja" type="button" data-assinar>Assinar contrato</button></div>
+      </div>
+    </section>
+
+    <!-- sucesso -->
+    <section class="as-pagina" data-tela="sucesso" hidden aria-labelledby="as-sucesso-titulo">
+      <a class="as-marca" href="/"><img src="/logo.png" width="36" height="36" alt=""><span>Caju <b>Consultoria</b></span></a>
+      <div class="as-cartao as-cartao--ok">
+        <span class="as-ok" aria-hidden="true">✓</span>
+        <h1 id="as-sucesso-titulo" tabindex="-1">Contrato assinado!</h1>
+        <p data-sucesso-texto></p>
+        <a class="as-btn as-btn--laranja" data-baixar-assinado href="#" download>Baixar o contrato assinado</a>
+        <p class="as-legal" data-sucesso-email></p>
+        <a class="as-btn as-btn--escuro" href="/">Ir para o site</a>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/src/assinar/assinar.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@ import { candidatosDaFuncao, podeAcessar, podeGerirEquipe } from '../../shared/a
 import { ETAPAS } from '../../shared/crm.js';
 import { chamar } from '../lib/http.js';
 import { painelAnexos } from './crm-anexos.js';
+import { painelContrato } from './crm-contrato.js';
 import { painelChecklists } from './crm-checklists.js';
 import { formNovaEtiqueta } from './crm-etiquetas.js';
 import { painelVendas } from './crm-vendas.js';
@@ -163,10 +164,10 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
   pintarChips();
 
   /* ───────── abas ───────── */
-  const contagem = { retornos: dados.retornos.filter((r) => !r.feitoEm).length, comentarios: dados.comentarios.length, arquivos: dados.arquivos.length, checklists: '', vendas: dados.vendas.length };
+  const contagem = { retornos: dados.retornos.filter((r) => !r.feitoEm).length, comentarios: dados.comentarios.length, arquivos: dados.arquivos.length, contrato: dados.contratos?.length ?? 0, checklists: '', vendas: dados.vendas.length };
   const tarefas = dados.checklists.reduce((s, c) => s + c.itens.length, 0);
   if (tarefas) contagem.checklists = `${dados.checklists.reduce((s, c) => s + c.itens.filter((t) => t.feito).length, 0)}/${tarefas}`;
-  const NOMES = { resumo: 'Dados', retornos: 'Retornos', comentarios: 'Comentários', arquivos: 'Arquivos', checklists: 'Checklists', vendas: 'Vendas', historico: 'Histórico' };
+  const NOMES = { resumo: 'Dados', retornos: 'Retornos', comentarios: 'Comentários', arquivos: 'Arquivos', contrato: 'Contrato', checklists: 'Checklists', vendas: 'Vendas', historico: 'Histórico' };
   const rotulo = (k) => (contagem[k] ? `${NOMES[k]} (${contagem[k]})` : NOMES[k]); // 0, '' e indefinido ficam sem número
   const contar = (k) => (n) => {
     contagem[k] = n;
@@ -180,6 +181,7 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
     retornos: () => painelRetornos({ leadId: id, retornos: dados.retornos, ctx, contar: contar('retornos') }),
     comentarios: painelComentarios,
     arquivos: () => painelAnexos({ leadId: id, arquivos: dados.arquivos, ctx, contar: contar('arquivos') }),
+    contrato: () => painelContrato({ leadId: id, emailDoCliente: () => lead.email, ctx, contar: contar('contrato') }),
     checklists: () => painelChecklists({ leadId: id, checklists: dados.checklists, ctx, contar: contar('checklists') }),
     vendas: () =>
       painelVendas({
@@ -297,7 +299,7 @@ export async function abrirDetalhe(ctx, id, { aba = 'resumo' } = {}) {
     if (gestor) {
       const apagar = el('button', { className: 'adm-btn adm-btn--fantasma adm-btn--mini crm-perigo', type: 'button', textContent: 'Apagar cliente' });
       apagar.addEventListener('click', async () => {
-        if (!(await confirmar({ titulo: `Apagar ${lead.nome}?`, texto: 'Some do CRM junto com comentários, arquivos, checklists e vendas. Não dá para desfazer.', ok: 'Apagar cliente', perigo: true }))) return;
+        if (!(await confirmar({ titulo: `Apagar ${lead.nome}?`, texto: 'Some do CRM junto com comentários, arquivos, contratos não assinados, checklists e vendas. Não dá para desfazer.', ok: 'Apagar cliente', perigo: true }))) return;
         try {
           await chamar(`/admin/crm/leads/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
           avisar('Cliente apagado.');

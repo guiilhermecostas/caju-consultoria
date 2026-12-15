@@ -352,3 +352,60 @@ export function emailConviteEquipe({ nome, convidadoPor, papel, secoes, url }) {
   const texto = `Olá, ${primeiroNome(nome)}. ${convidadoPor} liberou para você ${acesso} no painel da Caju.\nAbra: ${url}\nNão existe senha: digite este mesmo e-mail e enviaremos um código de 6 números.\nSe você não esperava este convite, ignore a mensagem.\n${AVISO_MONITORAMENTO}`;
   return { assunto: 'Você foi convidado(a) para o painel da Caju', html, texto };
 }
+
+// ───────── contrato digital ─────────
+const dataLonga = (instante) => formatarSP(instante, { day: 'numeric', month: 'long', year: 'numeric' });
+const dataEHora = (instante) => `${formatarSP(instante, { day: '2-digit', month: '2-digit', year: 'numeric' })}, às ${hora(instante)}`;
+const botao = (href, rotuloBotao) => `<p style="margin:0 0 16px;"><a href="${e(href)}" style="display:inline-block;background:${TINTA};color:#ffffff;text-decoration:none;font-weight:700;padding:14px 26px;border-radius:999px;">${e(rotuloBotao)}</a></p>`;
+
+/** Para o cliente: o link para ler e assinar o contrato. O link vale uma única assinatura e tem prazo. */
+export function emailContrato({ empresa, arquivo, link, expiraEm }) {
+  const html = moldura(
+    'Contrato para assinatura',
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;">Seu contrato com a Caju está pronto para assinar</h1>
+     <p style="margin:0 0 12px;">A Caju Consultoria enviou o contrato da empresa <strong>${e(empresa)}</strong> para ser assinado de forma digital. A assinatura leva poucos minutos e pode ser feita pelo celular.</p>
+     ${botao(link, 'Ler e assinar o contrato')}
+     ${caixa(`<p style="margin:0 0 6px;font-weight:700;">Quem assina é o representante legal da empresa. Tenha em mãos:</p>
+       <p style="margin:0 0 4px;">• seu nome completo e CPF;</p>
+       <p style="margin:0 0 4px;">• o RG (frente e verso), para fotografar;</p>
+       <p style="margin:0;">• uma câmera para a verificação facial.</p>`)}
+     <p style="margin:0 0 6px;color:#5b6577;font-size:14px;">Documento: ${e(arquivo)}. O link vale até ${e(dataLonga(expiraEm))} e permite uma única assinatura. Se o botão não abrir, copie este endereço:<br>${e(link)}</p>
+     <p style="margin:0;color:#5b6577;font-size:14px;">Não esperava este contrato? Ignore este e-mail: nada é assinado sem a sua ação.</p>`,
+  );
+  const texto = [
+    `A Caju Consultoria enviou o contrato da empresa ${empresa} para assinatura digital.`,
+    '',
+    `Ler e assinar: ${link}`,
+    '',
+    'Quem assina é o representante legal da empresa. Tenha em mãos: nome completo e CPF, o RG (frente e verso) para fotografar e uma câmera para a verificação facial.',
+    `Documento: ${arquivo}. O link vale até ${dataLonga(expiraEm)} e permite uma única assinatura.`,
+    'Não esperava este contrato? Ignore este e-mail: nada é assinado sem a sua ação.',
+  ].join('\n');
+  return { assunto: 'Contrato para assinatura · Caju Consultoria', html, texto };
+}
+
+/** Para o cliente, depois de assinar (e para quem receber uma cópia): o PDF assinado vai anexado. */
+export function emailContratoAssinado({ empresa, arquivo, codigo, assinadoEm, copia = false }) {
+  const html = moldura(
+    'Contrato assinado',
+    `<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;">${copia ? 'Cópia do contrato assinado' : 'Contrato assinado com sucesso'}</h1>
+     <p style="margin:0 0 12px;">${copia ? 'Segue em anexo a cópia' : 'Segue em anexo a sua cópia'} do contrato da empresa <strong>${e(empresa)}</strong> com a Caju Consultoria, já assinado pelas duas partes.</p>
+     ${caixa(rotulo('Documento', arquivo) + rotulo('Código', codigo) + rotulo('Assinado em', dataEHora(assinadoEm)))}
+     <p style="margin:0;color:#5b6577;font-size:14px;">A última página do PDF traz a folha de assinaturas com a data, o horário e o código de integridade do documento. Guarde este arquivo.</p>`,
+  );
+  const texto = [`${copia ? 'Cópia do contrato assinado' : 'Contrato assinado com sucesso'}: ${empresa}.`, `Documento: ${arquivo}`, `Código: ${codigo}`, `Assinado em: ${dataEHora(assinadoEm)}`, '', 'O PDF assinado segue em anexo. A última página traz a folha de assinaturas.'].join('\n');
+  return { assunto: `${copia ? 'Cópia do contrato assinado' : 'Contrato assinado'} · Caju Consultoria`, html, texto };
+}
+
+/** Para a equipe: o cliente assinou. */
+export function emailContratoAssinadoEquipe({ empresa, signatario, cpfMascarado, assinadoEm, codigo, url }) {
+  const html = moldura(
+    'Contrato assinado',
+    `<h1 style="margin:0 0 12px;font-size:22px;line-height:1.25;">${e(empresa)} assinou o contrato</h1>
+     ${caixa(rotulo('Assinou', `${signatario} · CPF ${cpfMascarado}`) + rotulo('Quando', dataEHora(assinadoEm)) + rotulo('Código', codigo))}
+     ${botao(url, 'Abrir o cliente no painel')}
+     <p style="margin:0;color:#5b6577;font-size:14px;">No CRM, aba Contrato, você baixa o PDF assinado e confere o RG e a verificação facial.</p>`,
+  );
+  const texto = [`${empresa} assinou o contrato.`, `Assinou: ${signatario} · CPF ${cpfMascarado}`, `Quando: ${dataEHora(assinadoEm)}`, `Código: ${codigo}`, '', `Abrir no painel: ${url}`].join('\n');
+  return { assunto: `Contrato assinado: ${empresa.slice(0, 80)}`, html, texto };
+}

@@ -35,6 +35,10 @@ const prospeccao = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_e
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
 const tempo = (v) => (v ? iso(v) : null);
+// Contrato digital: as colunas "leves" (sem os PDFs nem o hash do link) que as listas e a API usam.
+const SELECT_CONTRATO = `id, lead_id, nome, pdf_sha256, tamanho, paginas, status, caju_nome, caju_cargo, caju_assinou_em, enviado_para, enviado_em, expira_em, envios, aberto_em, signatario_nome, signatario_cpf, signatario_cargo, assinado_em, assinado_ip, assinado_agente, pdf_assinado_sha256, copias, criado_por, criado_por_nome, criado_em, atualizado_em`;
+const contrato = (r) => (r ? { ...r, caju_assinou_em: iso(r.caju_assinou_em), enviado_em: tempo(r.enviado_em), expira_em: tempo(r.expira_em), aberto_em: tempo(r.aberto_em), assinado_em: tempo(r.assinado_em), criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) } : null);
+const bufferOuNulo = (v) => (v ? Buffer.from(v) : null);
 const membro = (r) => (r ? { ...r, criado_em: iso(r.criado_em), ultimo_acesso: tempo(r.ultimo_acesso) } : null);
 const tempos = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v instanceof Date ? v.toISOString() : v]));
 const venda = (r) => ({ ...tempos(r), valor_centavos: Number(r.valor_centavos), vendido_em: String(r.vendido_em) });
@@ -1103,6 +1107,140 @@ export function criarRepoPostgres(db) {
 
     async removerArquivo(id) {
       return (await q('removerArquivo', 'delete from public.caju_crm_arquivos where id = $1', [id])).rowCount > 0;
+    },
+
+    // ───────── contratos (PDF anexado ao cliente, enviado por e-mail e assinado pelo representante legal) ─────────
+    async criarContrato({ leadId, nome, pdf, sha256, paginas, cajuNome, cajuCargo, cajuAssinatura, cajuAssinouEm, criadoPor, criadoPorNome = '' }) {
+      try {
+        const r = await q(
+          'criarContrato',
+          `insert into public.caju_contratos (lead_id, nome, pdf, pdf_sha256, tamanho, paginas, caju_nome, caju_cargo, caju_assinatura, caju_assinou_em, criado_por, criado_por_nome)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning ${SELECT_CONTRATO}`,
+          [leadId, nome, pdf, sha256, pdf.length, paginas, cajuNome, cajuCargo, cajuAssinatura, new Date(cajuAssinouEm ?? Date.now()).toISOString(), criadoPor, criadoPorNome],
+        );
+        return contrato(r.rows[0]);
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null; // cliente que não existe
+        throw erro;
+      }
+    },
+
+    async listarContratos(leadId) {
+      return (await q('listarContratos', `select ${SELECT_CONTRATO} from public.caju_contratos where lead_id = $1 order by criado_em desc limit 50`, [leadId])).rows.map(contrato);
+    },
+
+    async obterContrato(id, { completo = false } = {}) {
+      const colunas = completo ? `${SELECT_CONTRATO}, pdf, caju_assinatura, pdf_assinado, token_hash` : SELECT_CONTRATO;
+      const r = (await q('obterContrato', `select ${colunas} from public.caju_contratos where id = $1`, [id])).rows[0];
+      return r && completo ? { ...contrato(r), pdf: bufferOuNulo(r.pdf), caju_assinatura: bufferOuNulo(r.caju_assinatura), pdf_assinado: bufferOuNulo(r.pdf_assinado), token_hash: r.token_hash } : contrato(r);
+    },
+
+    async obterContratoPorToken(tokenHash, { completo = false } = {}) {
+      const colunas = completo ? `${SELECT_CONTRATO}, pdf, caju_assinatura, pdf_assinado, token_hash` : SELECT_CONTRATO;
+      const r = (await q('obterContratoPorToken', `select ${colunas} from public.caju_contratos where token_hash = $1`, [tokenHash])).rows[0];
+      return r && completo ? { ...contrato(r), pdf: bufferOuNulo(r.pdf), caju_assinatura: bufferOuNulo(r.caju_assinatura), pdf_assinado: bufferOuNulo(r.pdf_assinado), token_hash: r.token_hash } : contrato(r);
+    },
+
+    async enviarContrato(id, { tokenHash, para, em, expiraEm }) {
+      return contrato(
+        (
+          await q(
+            'enviarContrato',
+            `update public.caju_contratos set status = 'enviado', token_hash = $2, enviado_para = $3, enviado_em = $4, expira_em = $5, envios = envios + 1, aberto_em = null, atualizado_em = now()
+             where id = $1 and status in ('rascunho', 'enviado') returning ${SELECT_CONTRATO}`,
+            [id, tokenHash, para, new Date(em).toISOString(), new Date(expiraEm).toISOString()],
+          )
+        ).rows[0],
+      );
+    },
+
+    async desfazerEnvioContrato(id) {
+      return contrato(
+        (
+          await q(
+            'desfazerEnvioContrato',
+            `update public.caju_contratos set status = 'rascunho', token_hash = null, enviado_para = null, enviado_em = null, expira_em = null, envios = 0, aberto_em = null, atualizado_em = now()
+             where id = $1 and status = 'enviado' and envios = 1 returning ${SELECT_CONTRATO}`,
+            [id],
+          )
+        ).rows[0],
+      );
+    },
+
+    async registrarAberturaContrato(id, em) {
+      return (await q('registrarAberturaContrato', `update public.caju_contratos set aberto_em = $2 where id = $1 and status = 'enviado' and aberto_em is null`, [id, new Date(em).toISOString()])).rowCount > 0;
+    },
+
+    /** A assinatura, num comando só: o contrato vira "assinado" e as provas são gravadas junto, ou nada acontece (a segunda tentativa recebe null). */
+    async assinarContrato(id, { em, nome, cpf, cargo, ip, agente, pdfAssinado, sha256Assinado, baixarAte, provas }) {
+      const instante = new Date(em).toISOString();
+      const r = await q(
+        'assinarContrato',
+        `with c as (
+           update public.caju_contratos
+              set status = 'assinado', assinado_em = $2::timestamptz, signatario_nome = $3, signatario_cpf = $4, signatario_cargo = $5, assinado_ip = $6, assinado_agente = $7,
+                  pdf_assinado = $8, pdf_assinado_sha256 = $9, expira_em = $10::timestamptz, atualizado_em = $2::timestamptz
+            where id = $1 and status = 'enviado' and expira_em > $2::timestamptz
+            returning ${SELECT_CONTRATO}
+         ), p as (
+           insert into public.caju_contrato_provas (contrato_id, rg_frente, rg_verso, selfie, assinatura) select id, $11, $12, $13, $14 from c
+         )
+         select * from c`,
+        [id, instante, nome, cpf, cargo, ip ?? null, agente ?? null, pdfAssinado, sha256Assinado, new Date(baixarAte).toISOString(), provas.rgFrente, provas.rgVerso, provas.selfie, provas.assinatura],
+      );
+      return contrato(r.rows[0]);
+    },
+
+    async cancelarContrato(id) {
+      return contrato((await q('cancelarContrato', `update public.caju_contratos set status = 'cancelado', token_hash = null, atualizado_em = now() where id = $1 and status in ('rascunho', 'enviado') returning ${SELECT_CONTRATO}`, [id])).rows[0]);
+    },
+
+    async removerContrato(id) {
+      return (await q('removerContrato', `delete from public.caju_contratos where id = $1 and status in ('rascunho', 'cancelado')`, [id])).rowCount > 0;
+    },
+
+    async obterProvasContrato(id) {
+      return (await q('obterProvasContrato', 'select rg_frente, rg_verso, selfie, assinatura, criado_em from public.caju_contrato_provas where contrato_id = $1', [id])).rows[0] ?? null;
+    },
+
+    async registrarEventoContrato({ contratoId, tipo, por = null, ip = null, detalhes = {}, em }) {
+      try {
+        const r = await q('registrarEventoContrato', 'insert into public.caju_contrato_eventos (contrato_id, tipo, por, ip, detalhes, em) values ($1, $2, $3, $4, $5::jsonb, $6) returning contrato_id, tipo, por, ip, detalhes, em', [contratoId, tipo, por, ip, JSON.stringify(detalhes ?? {}), new Date(em ?? Date.now()).toISOString()]);
+        return { ...r.rows[0], em: iso(r.rows[0].em) };
+      } catch (erro) {
+        if (erro.cause?.code === '23503') return null;
+        throw erro;
+      }
+    },
+
+    async listarEventosContrato(contratoId) {
+      return (await q('listarEventosContrato', 'select contrato_id, tipo, por, ip, detalhes, em from public.caju_contrato_eventos where contrato_id = $1 order by em asc, id asc limit 200', [contratoId])).rows.map((e) => ({ ...e, em: iso(e.em) }));
+    },
+
+    async somarCopiaContrato(id, maximo) {
+      return contrato((await q('somarCopiaContrato', `update public.caju_contratos set copias = copias + 1 where id = $1 and status = 'assinado' and copias < $2 returning ${SELECT_CONTRATO}`, [id, maximo])).rows[0]);
+    },
+
+    async temContratoAssinado(leadId) {
+      return (await q('temContratoAssinado', `select 1 from public.caju_contratos where lead_id = $1 and status = 'assinado' limit 1`, [leadId])).rowCount > 0;
+    },
+
+    async obterConfigContrato() {
+      const r = (await q('obterConfigContrato', 'select nome, cargo, assinatura, atualizado_por, atualizado_em from public.caju_contrato_config where id = 1', [])).rows[0];
+      return r ? { ...r, assinatura: Buffer.from(r.assinatura), atualizado_em: iso(r.atualizado_em) } : null;
+    },
+
+    async salvarConfigContrato({ nome, cargo, assinatura, por }) {
+      const r = (
+        await q(
+          'salvarConfigContrato',
+          `insert into public.caju_contrato_config (id, nome, cargo, assinatura, atualizado_por) values (1, $1, $2, $3, $4)
+           on conflict (id) do update set nome = excluded.nome, cargo = excluded.cargo, assinatura = excluded.assinatura, atualizado_por = excluded.atualizado_por, atualizado_em = now()
+           returning nome, cargo, assinatura, atualizado_por, atualizado_em`,
+          [nome, cargo, assinatura, por],
+        )
+      ).rows[0];
+      return { ...r, assinatura: Buffer.from(r.assinatura), atualizado_em: iso(r.atualizado_em) };
     },
 
     // ───────── conversas do WhatsApp (aba Suporte; o texto chega aqui JÁ cifrado, ver lib/cofre.js) ─────────

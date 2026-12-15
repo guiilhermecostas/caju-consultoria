@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { esquemaAnexo, esquemaChecklist, esquemaComentario, esquemaDiaEncaixe, esquemaReuniaoDoCliente, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaFiltroRetornos, esquemaPagarParcela, esquemaRetornoEditar, esquemaRetornoFeito, esquemaRetornoNovo, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
+import { esquemaAnexo, esquemaBaixarContrato, esquemaContratoConfig, esquemaContratoEnvio, esquemaContratoNovo, esquemaProvaContrato, esquemaChecklist, esquemaComentario, esquemaDiaEncaixe, esquemaReuniaoDoCliente, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaFiltroRetornos, esquemaPagarParcela, esquemaRetornoEditar, esquemaRetornoFeito, esquemaRetornoNovo, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
 import { HORA, MIN, limitar } from './middleware.js';
 
 // CRM. Já dentro do roteador do admin: exige sessão E acesso à área "crm". Cada rota valida o id (uuid) e o corpo (zod strict).
 // O envio de arquivo (POST .../arquivos) é lido antes, em app.js, com limite maior e só para quem já tem sessão.
-export function rotasCrm({ crm, agenda, limites }) {
+export function rotasCrm({ crm, agenda, contratos, limites }) {
   const r = Router();
   const id = (req, nome = 'id') => validar(esquemaId, req.params[nome]);
 
@@ -44,6 +44,33 @@ export function rotasCrm({ crm, agenda, limites }) {
     res.end(a.conteudo);
   });
   r.delete('/arquivos/:id', async (req, res) => res.json(await crm.removerArquivo(req.admin, id(req))));
+
+  // contrato digital: PDF anexado ao cliente, enviado por e-mail e assinado pelo representante legal (o envio do PDF é lido antes, em app.js)
+  const cabecalhosDeArquivo = (res, tipo, nome, tamanho, disposicao) =>
+    res.set({
+      'Content-Type': tipo,
+      'Content-Disposition': `${disposicao}; filename="arquivo"; filename*=UTF-8''${encodeURIComponent(nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+      'Content-Length': String(tamanho),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'private, no-store',
+    });
+  r.get('/contratos/configuracao', async (req, res) => res.json(await contratos.configuracao(req.admin)));
+  r.put('/contratos/configuracao', limitar(MIN, limites.contratos), async (req, res) => res.json(await contratos.configurar(req.admin, validar(esquemaContratoConfig, req.body))));
+  r.get('/leads/:id/contratos', async (req, res) => res.json(await contratos.listar(req.admin, id(req))));
+  r.post('/leads/:id/contratos', limitar(HORA, limites.crmArquivos, 'Muitos contratos anexados. Aguarde um pouco.'), async (req, res) => res.status(201).json(await contratos.criar(req.admin, id(req), validar(esquemaContratoNovo, req.body))));
+  r.post('/contratos/:id/enviar', limitar(HORA, limites.contratos, 'Muitos envios seguidos. Aguarde um pouco.'), async (req, res) => res.json(await contratos.enviar(req.admin, id(req), validar(esquemaContratoEnvio, req.body))));
+  r.post('/contratos/:id/copia', limitar(HORA, limites.contratos, 'Muitos envios seguidos. Aguarde um pouco.'), async (req, res) => res.json(await contratos.enviarCopia(req.admin, id(req), validar(esquemaContratoEnvio, req.body))));
+  r.post('/contratos/:id/cancelar', limitar(MIN, limites.contratos), async (req, res) => res.json(await contratos.cancelar(req.admin, id(req))));
+  r.delete('/contratos/:id', limitar(MIN, limites.contratos), async (req, res) => res.json(await contratos.remover(req.admin, id(req))));
+  r.get('/contratos/:id/pdf', limitar(MIN, limites.contratos), async (req, res) => {
+    const a = await contratos.baixar(req.admin, id(req), validar(esquemaBaixarContrato, req.query));
+    cabecalhosDeArquivo(res, 'application/pdf', a.nome, a.conteudo.length, 'attachment').end(a.conteudo);
+  });
+  r.get('/contratos/:id/provas/:qual', limitar(MIN, limites.contratos), async (req, res) => {
+    const p = await contratos.prova(req.admin, id(req), validar(esquemaProvaContrato, req.params.qual));
+    cabecalhosDeArquivo(res, p.tipo, 'documento', p.conteudo.length, 'inline').end(p.conteudo);
+  });
 
   // etiquetas
   r.get('/etiquetas', async (req, res) => res.json({ etiquetas: await crm.etiquetas() }));

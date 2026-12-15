@@ -8,6 +8,7 @@ import { podeAcessar, podeGerirEquipe } from '../../shared/acesso.js';
 import { ETAPA_INICIAL, LIMITES_ETIQUETAS, chaveLead, rotuloEtapa, semEmailReal } from '../../shared/crm.js';
 import { AVISO_RETORNO, FASES_DE_HOJE, FASES_RETORNO, FASES_URGENTES, LIMITES_RETORNO, rotuloQuando, situacaoRetorno, tentativaDoRetorno } from '../../shared/retornos.js';
 import { LIMITES_VENDA, formatarReais, resumirVendas } from '../../shared/vendas.js';
+import { situacaoContrato } from '../../shared/contrato.js';
 import { LIMITE_ARQUIVOS_POR_LEAD, LIMITE_TOTAL_POR_LEAD, inspecionarArquivo } from '../lib/anexos.js';
 import { ErroHttp } from '../lib/erros.js';
 import { esquemaEncaixe, validar } from '../lib/validacao.js';
@@ -217,7 +218,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
 
   async function detalhe(id) {
     const l = await leadOuErro(id);
-    const [porLead, todas, comentarios, arquivos, checklists, vendas, pendentes, feitos, pessoas] = await Promise.all([repo.etiquetasPorLead(), repo.listarEtiquetas(), repo.listarComentarios(id), repo.listarArquivos(id), repo.listarChecklists(id), repo.listarVendas(id), repo.listarRetornos({ feito: false, leadId: id }), repo.listarRetornos({ feito: true, leadId: id, limite: 10 }), equipe.pessoas()]);
+    const [porLead, todas, comentarios, arquivos, checklists, vendas, pendentes, feitos, pessoas, contratos] = await Promise.all([repo.etiquetasPorLead(), repo.listarEtiquetas(), repo.listarComentarios(id), repo.listarArquivos(id), repo.listarChecklists(id), repo.listarVendas(id), repo.listarRetornos({ feito: false, leadId: id }), repo.listarRetornos({ feito: true, leadId: id, limite: 10 }), equipe.pessoas(), repo.listarContratos(id)]);
     const nomes = new Map(pessoas.map((p) => [p.email, p.nome]));
     const agora = agoraIso();
     const tentativas = await tentativasDosRetornos(pendentes);
@@ -229,6 +230,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
       arquivos: arquivos.map(arquivoApi),
       checklists: checklists.map(checklistApi),
       vendas: vendas.map(vendaApi),
+      contratos: contratos.map((c) => ({ id: c.id, nome: c.nome, status: situacaoContrato(c, agora) })), // só para o selo da aba; a aba Contrato busca o resto
     };
   }
 
@@ -403,6 +405,7 @@ export function criarServicoCrm({ repo, equipe, agenda = null, acoes = acoesVazi
   async function removerLead(ator, id) {
     exigirGestor(ator, 'apagar clientes do CRM');
     await leadOuErro(id);
+    if (await repo.temContratoAssinado(id)) throw new ErroHttp(409, 'CONTRATO_ASSINADO', 'Este cliente tem um contrato assinado e não pode ser apagado, para o contrato (e as provas da assinatura) não se perderem.');
     await repo.removerLead(id);
     return { ok: true };
   }

@@ -16,6 +16,7 @@ import { IDS_RESULTADOS, LIMITES_LIGACAO } from '../../shared/ligacao.js';
 import { IDS_PERIODOS_DESEMPENHO } from '../../shared/desempenho.js';
 import { IDS_PERIODOS_KPI, LIMITES_KPI } from '../../shared/kpi.js';
 import { IDS_TIPOS_CONHECIMENTO, LIMITES_SDRIA } from '../../shared/sdr-ia.js';
+import { IDS_CARGOS, LIMITES_CONTRATO, PROVAS, cpfValido, nomeCompletoValido, soDigitos } from '../../shared/contrato.js';
 import { IDS_MOTIVOS_CLIENTE, LIMITES_RESULTADO, IDS_RESULTADOS as IDS_RESULTADOS_REUNIAO } from '../../shared/resultados.js';
 
 // Remove caracteres de controle e os que invertem o sentido do texto (spoofing). `quebras` mantém \n.
@@ -386,6 +387,35 @@ export const esquemaEtiquetasDoLead = z.strictObject({ ids: z.array(idUuid).max(
 export const esquemaAnexo = z.strictObject({
   nome: z.string({ error: 'Arquivo sem nome.' }).min(1, { error: 'Arquivo sem nome.' }).max(300, { error: 'Nome do arquivo longo demais.' }),
   conteudo: z.string({ error: 'Arquivo vazio.' }).min(4, { error: 'Arquivo vazio.' }).regex(/^[A-Za-z0-9+/]+={0,2}$/, { error: 'Arquivo inválido.' }),
+});
+
+// ───────── contrato digital ─────────
+const base64 = (max, vazio) => z.string({ error: vazio }).min(4, { error: vazio }).max(Math.ceil((max * 4) / 3) + 8, { error: 'Arquivo grande demais.' }).regex(/^[A-Za-z0-9+/]+={0,2}$/, { error: 'Arquivo inválido.' });
+const emailDestino = z
+  .string({ error: 'Informe o e-mail.' })
+  .transform((s) => limpar(s).toLowerCase())
+  .pipe(z.string().min(1, { error: 'Informe o e-mail.' }).max(254, { error: 'E-mail longo demais.' }).pipe(z.email({ error: 'Esse e-mail não parece válido.' })).refine((v) => !semEmailReal(v), { error: 'Esse e-mail não parece válido.' }));
+/** Anexar o contrato: mesmo formato do anexo comum (nome + PDF em base64). */
+export const esquemaContratoNovo = esquemaAnexo;
+export const esquemaContratoEnvio = z.strictObject({ email: emailDestino });
+export const esquemaContratoConfig = z.strictObject({
+  nome: texto(3, 120, { vazio: 'Informe o nome de quem assina pela Caju.', curto: 'O nome precisa ter ao menos 3 letras.', longo: 'Nome longo demais (até 120 letras).' }),
+  cargo: texto(2, 80, { vazio: 'Informe o cargo.', curto: 'Informe o cargo.', longo: 'Cargo longo demais (até 80 letras).' }),
+  assinatura: base64(LIMITES_CONTRATO.assinaturaBytes, 'Desenhe a assinatura.'),
+});
+export const esquemaProvaContrato = z.enum(PROVAS, { error: 'Documento inválido.' });
+export const esquemaBaixarContrato = z.object({ tipo: z.enum(['original']).optional() });
+/** O que o representante legal manda ao assinar (rota pública): tudo é conferido de novo no servidor. */
+export const esquemaAssinarContrato = z.strictObject({
+  nome: z.string({ error: 'Informe o nome completo.' }).transform((s) => limpar(s)).refine(nomeCompletoValido, { error: 'Informe o nome completo, como está no documento.' }),
+  cpf: z.string({ error: 'Informe o CPF.' }).transform(soDigitos).refine(cpfValido, { error: 'Esse CPF não é válido. Confira os números.' }),
+  cargo: z.enum(IDS_CARGOS, { error: 'Escolha a sua qualidade na empresa.' }),
+  aceite: z.literal(true, { error: 'Confirme que leu o contrato.' }),
+  consentimento: z.literal(true, { error: 'Autorize o uso dos seus dados para assinar.' }),
+  rgFrente: base64(LIMITES_CONTRATO.imagemBytes, 'Envie a foto da frente do RG.'),
+  rgVerso: base64(LIMITES_CONTRATO.imagemBytes, 'Envie a foto do verso do RG.'),
+  selfie: base64(LIMITES_CONTRATO.imagemBytes, 'Faça a verificação facial.'),
+  assinatura: base64(LIMITES_CONTRATO.assinaturaBytes, 'Desenhe a sua assinatura.'),
 });
 
 export const esquemaChecklist = z.strictObject({ titulo: texto(1, 60, { vazio: 'Dê um título à lista.', curto: 'Dê um título à lista.', longo: 'Título longo demais (até 60 letras).' }) });

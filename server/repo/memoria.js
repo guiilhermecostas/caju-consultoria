@@ -48,6 +48,10 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const linksCurtos = new Map(); // código → { codigo, destino, cliques, ultimo_clique, criado_em }
   const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
+  const contratos = new Map(); // id → linha (com os PDFs e o hash do token)
+  const provasContrato = new Map(); // contrato_id → { rg_frente, rg_verso, selfie, assinatura } (textos já cifrados)
+  const eventosContrato = []; // trilha do contrato, só inclusão
+  let configContrato = null; // quem assina pela Caju (linha única)
   const etiquetas = new Map(); // id → linha
   const vinculos = new Map(); // leadId → Set de etiquetaId
   const checklists = new Map(); // id → linha
@@ -62,6 +66,14 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
     for (const [k, t] of tarefas) if (t.checklist_id === id) tarefas.delete(k); // mesmo efeito do "on delete cascade"
     return checklists.delete(id);
   };
+  const apagarContrato = (id) => {
+    provasContrato.delete(id);
+    for (let i = eventosContrato.length - 1; i >= 0; i -= 1) if (eventosContrato[i].contrato_id === id) eventosContrato.splice(i, 1);
+    return contratos.delete(id);
+  };
+  /** O contrato sem os PDFs nem o hash do link (é o que as listas e a API usam). */
+  const contratoLeve = ({ pdf, pdf_assinado, caju_assinatura, token_hash, ...resto }) => ({ ...resto });
+  const lerContrato = (c, completo) => (!c ? null : completo ? { ...c, pdf: Buffer.from(c.pdf), caju_assinatura: Buffer.from(c.caju_assinatura), pdf_assinado: c.pdf_assinado ? Buffer.from(c.pdf_assinado) : null } : contratoLeve(c));
   const comItens = (c) => ({ ...c, itens: [...tarefas.values()].filter((t) => t.checklist_id === c.id).sort((a, b) => a.criado_em.localeCompare(b.criado_em)).map((t) => ({ ...t })) });
 
   return {
@@ -350,6 +362,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       for (const [k, r] of retornos) if (r.lead_id === id) retornos.delete(k);
       for (const l of ligacoes.values()) if (l.lead_id === id) l.lead_id = null; // a ligação fica no registro, sem o cliente
       for (const [k, a] of arquivos) if (a.lead_id === id) arquivos.delete(k);
+      for (const [k, c] of contratos) if (c.lead_id === id) apagarContrato(k);
       vinculos.delete(id);
       for (const [k, v] of vendas) if (v.lead_id === id) vendas.delete(k);
       for (const [k, c] of checklists) if (c.lead_id === id) apagarChecklist(k);
@@ -1101,6 +1114,122 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
 
     async removerArquivo(id) {
       return arquivos.delete(id);
+    },
+
+    // ───────── contratos (PDF anexado ao cliente, enviado por e-mail e assinado pelo representante legal) ─────────
+    async criarContrato({ leadId, nome, pdf, sha256, paginas, cajuNome, cajuCargo, cajuAssinatura, cajuAssinouEm, criadoPor, criadoPorNome = '' }) {
+      if (!leads.has(leadId)) return null;
+      const agoraIsoStr = new Date(agora()).toISOString();
+      const linha = {
+        id: randomUUID(), lead_id: leadId, nome, pdf: Buffer.from(pdf), pdf_sha256: sha256, tamanho: pdf.length, paginas, status: 'rascunho',
+        caju_nome: cajuNome, caju_cargo: cajuCargo, caju_assinatura: Buffer.from(cajuAssinatura), caju_assinou_em: new Date(cajuAssinouEm ?? agora()).toISOString(),
+        token_hash: null, enviado_para: null, enviado_em: null, expira_em: null, envios: 0, aberto_em: null,
+        signatario_nome: null, signatario_cpf: null, signatario_cargo: null, assinado_em: null, assinado_ip: null, assinado_agente: null, pdf_assinado: null, pdf_assinado_sha256: null, copias: 0,
+        criado_por: criadoPor, criado_por_nome: criadoPorNome, criado_em: agoraIsoStr, atualizado_em: agoraIsoStr,
+      };
+      contratos.set(linha.id, linha);
+      return contratoLeve(linha);
+    },
+
+    async listarContratos(leadId) {
+      return [...contratos.values()].filter((c) => c.lead_id === leadId).sort((a, b) => b.criado_em.localeCompare(a.criado_em)).map(contratoLeve);
+    },
+
+    /** `completo`: junta os PDFs, a assinatura da Caju e o hash do link (só o serviço pede). */
+    async obterContrato(id, { completo = false } = {}) {
+      return lerContrato(contratos.get(id), completo);
+    },
+
+    async obterContratoPorToken(tokenHash, { completo = false } = {}) {
+      return lerContrato([...contratos.values()].find((x) => x.token_hash && x.token_hash === tokenHash), completo);
+    },
+
+    /** Marca como enviado com um link novo (o anterior deixa de valer). Só rascunho ou enviado; assinado/cancelado → null. */
+    async enviarContrato(id, { tokenHash, para, em, expiraEm }) {
+      const c = contratos.get(id);
+      if (!c || !['rascunho', 'enviado'].includes(c.status)) return null;
+      Object.assign(c, { status: 'enviado', token_hash: tokenHash, enviado_para: para, enviado_em: new Date(em).toISOString(), expira_em: new Date(expiraEm).toISOString(), envios: c.envios + 1, aberto_em: null, atualizado_em: agoraIso() });
+      return contratoLeve(c);
+    },
+
+    /** O e-mail do primeiro envio não saiu: volta a rascunho (só quando era o primeiro envio). */
+    async desfazerEnvioContrato(id) {
+      const c = contratos.get(id);
+      if (!c || c.status !== 'enviado' || c.envios !== 1) return null;
+      Object.assign(c, { status: 'rascunho', token_hash: null, enviado_para: null, enviado_em: null, expira_em: null, envios: 0, aberto_em: null, atualizado_em: agoraIso() });
+      return contratoLeve(c);
+    },
+
+    /** Guarda a primeira abertura do link. Devolve true só na primeira vez. */
+    async registrarAberturaContrato(id, em) {
+      const c = contratos.get(id);
+      if (!c || c.status !== 'enviado' || c.aberto_em) return false;
+      c.aberto_em = new Date(em).toISOString();
+      return true;
+    },
+
+    /** A assinatura. Atômica: só vale se o contrato está enviado e o prazo não passou; a segunda tentativa recebe null. */
+    async assinarContrato(id, { em, nome, cpf, cargo, ip, agente, pdfAssinado, sha256Assinado, baixarAte, provas }) {
+      const c = contratos.get(id);
+      const t = new Date(em).getTime();
+      if (!c || c.status !== 'enviado' || !c.expira_em || new Date(c.expira_em).getTime() <= t) return null;
+      Object.assign(c, {
+        status: 'assinado', assinado_em: new Date(t).toISOString(), signatario_nome: nome, signatario_cpf: cpf, signatario_cargo: cargo, assinado_ip: ip ?? null, assinado_agente: agente ?? null,
+        pdf_assinado: Buffer.from(pdfAssinado), pdf_assinado_sha256: sha256Assinado, expira_em: new Date(baixarAte).toISOString(), atualizado_em: new Date(t).toISOString(),
+      });
+      provasContrato.set(id, { rg_frente: provas.rgFrente, rg_verso: provas.rgVerso, selfie: provas.selfie, assinatura: provas.assinatura, criado_em: new Date(t).toISOString() });
+      return contratoLeve(c);
+    },
+
+    async cancelarContrato(id) {
+      const c = contratos.get(id);
+      if (!c || !['rascunho', 'enviado'].includes(c.status)) return null;
+      Object.assign(c, { status: 'cancelado', token_hash: null, atualizado_em: agoraIso() });
+      return contratoLeve(c);
+    },
+
+    /** Só rascunho ou cancelado se apaga. Contrato enviado precisa ser cancelado antes; assinado nunca. */
+    async removerContrato(id) {
+      const c = contratos.get(id);
+      if (!c || !['rascunho', 'cancelado'].includes(c.status)) return false;
+      return apagarContrato(id);
+    },
+
+    async obterProvasContrato(id) {
+      const p = provasContrato.get(id);
+      return p ? { ...p } : null;
+    },
+
+    async registrarEventoContrato({ contratoId, tipo, por = null, ip = null, detalhes = {}, em }) {
+      if (!contratos.has(contratoId)) return null;
+      const e = { contrato_id: contratoId, tipo, por, ip, detalhes: structuredClone(detalhes), em: new Date(em ?? agora()).toISOString() };
+      eventosContrato.push(e);
+      return { ...e };
+    },
+
+    async listarEventosContrato(contratoId) {
+      return eventosContrato.filter((e) => e.contrato_id === contratoId).map((e) => structuredClone(e));
+    },
+
+    /** Conta mais uma cópia enviada por e-mail, respeitando o teto. */
+    async somarCopiaContrato(id, maximo) {
+      const c = contratos.get(id);
+      if (!c || c.status !== 'assinado' || c.copias >= maximo) return null;
+      c.copias += 1;
+      return contratoLeve(c);
+    },
+
+    async temContratoAssinado(leadId) {
+      return [...contratos.values()].some((c) => c.lead_id === leadId && c.status === 'assinado');
+    },
+
+    async obterConfigContrato() {
+      return configContrato ? { ...configContrato, assinatura: Buffer.from(configContrato.assinatura) } : null;
+    },
+
+    async salvarConfigContrato({ nome, cargo, assinatura, por }) {
+      configContrato = { nome, cargo, assinatura: Buffer.from(assinatura), atualizado_por: por, atualizado_em: agoraIso() };
+      return { ...configContrato, assinatura: Buffer.from(assinatura) };
     },
 
     // ───────── conversas do WhatsApp (aba Suporte; o texto chega aqui JÁ cifrado) ─────────
