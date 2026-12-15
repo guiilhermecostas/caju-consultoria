@@ -367,6 +367,12 @@ export const esquemaLeadMover = z.strictObject({
 
 // ───────── WhatsApp (Suporte) ─────────
 export const esquemaChatId = z.string({ error: 'Conversa inválida.' }).regex(/^\d{5,20}-[sl]$/, { error: 'Conversa inválida.' });
+// Recado de voz gravado no navegador (WebM/Opus ou Ogg/Opus em base64; o servidor confere os bytes de verdade, ver lib/audio-ogg.js).
+export const esquemaEnviarAudio = z.strictObject({
+  audio: z.string({ error: 'Áudio inválido.' }).min(100, { error: 'Áudio inválido.' }).max(4_200_000, { error: 'Áudio grande demais.' }).regex(/^[A-Za-z0-9+/]+={0,2}$/, { error: 'Áudio inválido.' }),
+  ondas: z.array(z.number().int().min(0).max(100)).max(64).optional(),
+});
+export const esquemaMsgId = z.string({ error: 'Mensagem inválida.' }).regex(/^[\w.:-]{1,64}$/, { error: 'Mensagem inválida.' });
 export const esquemaEnviarMensagem = z.strictObject({
   texto: z.string({ error: 'Escreva a mensagem.' }).transform((s) => limpar(s, true)).pipe(z.string().min(1, { error: 'Escreva a mensagem.' }).max(4000, { error: 'Mensagem longa demais (até 4000 letras).' })),
 });

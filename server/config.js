@@ -133,6 +133,8 @@ export function carregarConfig(env = process.env) {
       maxMensagens: 200,
       // Por quanto tempo as conversas ficam guardadas no banco (texto cifrado). Passou disso, o servidor apaga (LGPD: guarda só o necessário).
       retencaoDias: inteiro(ler('WHATSAPP_RETENCAO_DIAS') || '90', 'WHATSAPP_RETENCAO_DIAS', 1, 365),
+      // Áudios das conversas (ouvir e enviar na aba Suporte): guardados cifrados, junto com a mensagem. 0 = não guarda (só aparece "[Áudio]").
+      audiosMaxMb: inteiro(ler('WHATSAPP_AUDIOS_MAX_MB') || '300', 'WHATSAPP_AUDIOS_MAX_MB', 0, 5000),
     },
     // Prospecção automática por WhatsApp depois de ligação não atendida (SDR automático). PROSPECCAO_AUTO=0 desliga tudo.
     // A conversa usa o Claude (mesma ANTHROPIC_API_KEY do SDR); sem chave, ou com PROSPECCAO_IA_POR_DIA=0, usa frases prontas.

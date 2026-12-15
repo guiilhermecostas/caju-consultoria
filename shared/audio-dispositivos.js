@@ -32,6 +32,19 @@ export function separarDispositivos(infos) {
   return { entradas, saidas };
 }
 
+/** Câmeras (`videoinput`) com a mesma limpeza dos aparelhos de áudio: ids estranhos e repetidos caem; sem nome vira "Câmera 2". */
+export function separarCameras(infos) {
+  const cameras = [];
+  const vistos = new Set();
+  for (const d of Array.isArray(infos) ? infos : []) {
+    const id = typeof d?.deviceId === 'string' ? d.deviceId : '';
+    if (d?.kind !== 'videoinput' || !idValido(id) || vistos.has(id)) continue;
+    vistos.add(id);
+    cameras.push({ id, rotulo: limpar(d.label) || `Câmera ${cameras.length + 1}` });
+  }
+  return cameras;
+}
+
 /** O id guardado só vale se o aparelho ainda existe; senão, '' (padrão do sistema). */
 export const idDisponivel = (id, lista) => (typeof id === 'string' && lista.some((d) => d.id === id) ? id : '');
 

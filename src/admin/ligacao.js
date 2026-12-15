@@ -5,6 +5,7 @@ import { DICA_STATUS_LIGACAO, RESULTADOS_LIGACAO, LIMITES_LIGACAO, formatarDurac
 import { ErroApi, chamar } from '../lib/http.js';
 import { el } from './dom.js';
 import { criarAudio } from './ligacao-audio.js';
+import { criarColinha } from './ligacao-script.js';
 import { avisar, comTrava, textoDoErro } from './ui.js';
 import './ligacao.css';
 
@@ -64,6 +65,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     ui.tempo.hidden = !(nova === 'em-ligacao' || (nova === 'encerrada' && ctx?.atendeu));
     ui.dica.hidden = !(nova === 'preparando' || nova === 'chamando' || nova === 'em-ligacao');
     ui.dicaAcao.textContent = nova === 'em-ligacao' ? 'desligar' : 'cancelar';
+    ui.colinha.mostrar(nova === 'preparando' || nova === 'chamando' || nova === 'em-ligacao'); // a colinha do script só serve durante a chamada
   };
 
   const pintarTempo = () => (ui.tempo.textContent = formatarDuracao((Date.now() - ctx.aceitaEm) / 1000));
@@ -189,6 +191,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     const minha = { nome, telefone, aoFim, auto, atendeu: false, cancelou: false, semResposta: false, aceitaEm: 0, toqueDesde: 0 };
     ctx = minha;
     ui.nome.textContent = nome || 'Contato';
+    ui.colinha.empresa(nome);
     ui.numero.textContent = telefone ? formatarTelefone(telefone) : '';
     ui.erro.textContent = '';
     ui.resumo.textContent = '';
@@ -383,6 +386,7 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     );
 
     const audio = criarAudio();
+    const colinha = criarColinha();
     const raiz = el(
       'section',
       { className: 'adm-lig', hidden: true, tabIndex: -1, role: 'region', 'aria-label': 'Ligação' },
@@ -392,13 +396,14 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       erro,
       el('div', { className: 'adm-lig__acoes' }, cancelar, silenciar, desl, fechar),
       dica,
+      colinha.raiz,
       audio.raiz,
       resultadoBox,
     );
     raiz.dataset.ligacao = '';
     estado.setAttribute('aria-live', 'polite');
     document.body.append(raiz);
-    ui = { raiz, audio, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota, dica, dicaAcao };
+    ui = { raiz, audio, colinha, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota, dica, dicaAcao };
     document.addEventListener('keydown', aoApertarEnter); // a tela é montada uma vez só (`if (ui) return`), então o ouvinte também
   }
 

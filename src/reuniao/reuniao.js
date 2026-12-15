@@ -5,6 +5,7 @@ import './reuniao.css';
 import { ErroApi, chamar } from '../lib/http.js';
 import { efeitoDeEntrada, tocarAbertura } from './abertura.js';
 import { criarApresentacao } from './apresentacao.js';
+import { criarAparelhos } from './aparelhos.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -24,11 +25,12 @@ const ICONES = {
   apresentacao: '<rect x="3" y="3.5" width="18" height="13" rx="2"/><path d="M12 16.5V21M8 21h8M7.5 12.5l3-3.2 2.4 2 3.6-4"/>',
   vendeu: '<circle cx="12" cy="12" r="9"/><path d="M14.6 9.3c-.5-.8-1.4-1.3-2.6-1.3-1.5 0-2.6.8-2.6 2 0 3 5.200 1.500 5.200 4.300 0 1.200-1.100 2-2.600 2-1.200 0-2.100-.5-2.700-1.300M12 6.500V8m0 8v1.500"/>',
   enviar: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  aparelhos: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const ic = (nome) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome]}</svg>`;
 
 /* ── estado ──────────────────────────────────────────────────────────────────────────────────────────────── */
-const midia = { audio: null, video: null, tela: null, micLigado: true, camLigada: true, erroAudio: '', erroVideo: '', micId: '', camId: '' };
+const midia = { audio: null, video: null, tela: null, micLigado: true, camLigada: true, erroAudio: '', erroVideo: '', micId: '', camId: '', saidaId: '' };
 const S = { ws: null, id: '', papel: 'convidado', nome: '', convidado: '', aberturaVista: false, entrando: false, iceServers: [], turn: true, max: 4, alertas: new Map(), pares: new Map(), tentativas: 0, saindo: false, motivoFim: '', erroSala: '', naoLidas: 0, painel: '', tile: null, reiniciar: 0 };
 let anfitriaoPeloServidor = false;
 let temporizador = null;
@@ -167,10 +169,14 @@ async function listarDispositivos() {
   };
   const nMic = preencher($('[data-sel-mic]'), 'audioinput', midia.audio?.getSettings().deviceId);
   const nCam = preencher($('[data-sel-cam]'), 'videoinput', midia.video?.getSettings().deviceId);
-  $('[data-dispositivos]').hidden = nMic < 2 && nCam < 2;
+  const nSaida = aparelhos.pintarSaguao(lista); // saída de som: dá para escolher (e testar) antes de entrar
+  $('[data-dispositivos]').hidden = nMic < 2 && nCam < 2 && nSaida < 1;
 }
 
 const trilhaDeVideoEnviada = () => midia.tela ?? midia.video;
+
+// Trocar microfone/câmera/saída de som no meio da reunião (botão "Aparelhos" no topo da sala).
+const aparelhos = criarAparelhos({ midia, restricaoAudio: () => restricaoAudio(), restricaoVideo: () => restricaoVideo(), aplicarEstado: () => aplicarEstado(), vigiarMicrofone: (t) => vigiarMicrofone(t), limparAlerta: (c) => limparAlerta(c), toast: (t) => toast(t) });
 
 /* ── saguão ──────────────────────────────────────────────────────────────────────────────────────────────── */
 let saguaoPronto = false;
@@ -326,6 +332,7 @@ function ligarSaguao() {
     await alternarCam();
     pintarPrevia();
   });
+  aparelhos.ligarSaguao();
   $('[data-form-entrar] input[name=nome]').addEventListener('input', pintarInicial);
   $('[data-sel-mic]').addEventListener('change', async (e) => {
     midia.micId = e.target.value;
@@ -705,6 +712,7 @@ function criarTile({ id, nome, papel }, eu = false) {
   v.playsInline = true;
   v.autoplay = true;
   v.muted = eu; // a própria voz nunca volta pelo alto-falante
+  aparelhos.aplicarSaida(v); // saída de som escolhida em "Aparelhos" (só vale para quem não é você)
   const av = document.createElement('div');
   av.className = 'reu-tile__avatar';
   const bola = document.createElement('span');
@@ -803,6 +811,7 @@ function montarBarra() {
     $('.reu-ctl__ic', b).innerHTML = ic(nome);
   });
   $('[data-fechar-painel]').innerHTML = ic('fechar');
+  $('.reu-aparelhos__ic').innerHTML = ic('aparelhos');
   $('[data-enviar]').innerHTML = ic('enviar');
   const telaOk = !!navigator.mediaDevices?.getDisplayMedia;
   const bt = $('[data-ctl=tela]');
@@ -973,6 +982,7 @@ function ligarSala() {
   if (ligarSala.feito) return;
   ligarSala.feito = true;
   apresentacao.ligar();
+  aparelhos.ligar();
   $('[data-form-chat]').addEventListener('submit', (e) => {
     e.preventDefault();
     const campo = e.currentTarget.texto;
@@ -1100,6 +1110,7 @@ function pedirSaida() {
 }
 
 function liberarMidia() {
+  aparelhos.fechar();
   pararTela();
   pararTrilha('audio');
   pararTrilha('video');

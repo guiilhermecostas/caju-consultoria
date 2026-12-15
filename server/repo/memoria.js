@@ -1275,6 +1275,25 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
       zapConversas.set(c.id, c);
     },
 
+    /** Áudio da mensagem (bytes JÁ cifrados). Só entra se a mensagem existe (como a chave estrangeira do banco) e uma vez só. */
+    async zapGravarAudio({ chatId, msgId, mime, segundos, dados }) {
+      const m = zapConversas.get(chatId)?.mensagens.get(msgId);
+      if (!m || m.audio) return false;
+      m.audio = { mime, segundos, dados: Buffer.from(dados) };
+      return true;
+    },
+
+    async zapObterAudio(chatId, msgId) {
+      const a = zapConversas.get(chatId)?.mensagens.get(msgId)?.audio;
+      return a ? { mime: a.mime, segundos: a.segundos, dados: Buffer.from(a.dados) } : null;
+    },
+
+    async zapBytesDeAudios() {
+      let n = 0;
+      for (const c of zapConversas.values()) for (const m of c.mensagens.values()) n += m.audio?.dados.length ?? 0;
+      return n;
+    },
+
     async zapAtualizarConversa(id, { nome = null, naoLidas = null } = {}) {
       const c = zapConversas.get(id);
       if (!c) return;
@@ -1296,7 +1315,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
         .filter((c) => c.ultimoEm >= desdeMs)
         .sort((a, b) => b.ultimoEm - a.ultimoEm)
         .slice(0, maxConversas)
-        .map((c) => ({ id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.donoNumero, naoLidas: c.naoLidas, ultimoEm: c.ultimoEm, mensagens: [...c.mensagens.values()].filter((m) => m.em >= desdeMs).sort((a, b) => a.em - b.em).slice(-porConversa).map((m) => ({ ...m })) }));
+        .map((c) => ({ id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.donoNumero, naoLidas: c.naoLidas, ultimoEm: c.ultimoEm, mensagens: [...c.mensagens.values()].filter((m) => m.em >= desdeMs).sort((a, b) => a.em - b.em).slice(-porConversa).map(({ audio, ...m }) => ({ ...m, ...(audio ? { audio: { mime: audio.mime, segundos: audio.segundos } } : {}) })) }));
     },
 
     async zapExpirar(antesMs) {

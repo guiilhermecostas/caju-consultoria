@@ -5,10 +5,11 @@
 // E são gravadas no banco com o TEXTO CIFRADO (lib/cofre.js), por `retencaoDias` (90 por padrão): assim sobrevivem a
 // reinícios e deploys, e o servidor apaga o que passou do prazo. Texto vindo do WhatsApp é tratado como não confiável
 // (saneado aqui e mostrado com textContent no painel). Falha ao gravar no banco nunca derruba o atendimento: só vai para o log.
+import { AUDIO_SUPORTE } from '../../shared/audio-suporte.js';
 import { criarCofre } from '../lib/cofre.js';
 import { ErroHttp } from '../lib/erros.js';
 import { ErroAuth, apagarSessaoEmDisco, credsPareadas, existeSessao } from '../lib/auth-cifrada.js';
-import { abrirAuthReal, criarSocketReal, qrParaMatriz } from './whatsapp-baileys.js';
+import { abrirAuthReal, baixarMidiaReal, criarSocketReal, qrParaMatriz } from './whatsapp-baileys.js';
 
 export const ESTADOS = Object.freeze(['desconectado', 'aguardando-qr', 'conectando', 'conectado']);
 const ESPERAS_RECONEXAO = [1_000, 3_000, 8_000, 20_000, 60_000];
@@ -37,21 +38,34 @@ export function jidDoId(id) {
   return m ? `${m[1]}@${m[2] === 'l' ? 'lid' : 's.whatsapp.net'}` : null;
 }
 
-/** Texto para mostrar de uma mensagem. Reações, protocolo e afins viram null (não aparecem). */
-export function textoDaMensagem(message) {
+/** Tira os "embrulhos" (mensagem temporária, visualização única, editada…) e devolve o conteúdo de verdade. */
+function desembrulhar(message) {
   let m = message;
   for (let i = 0; i < 4 && m; i++) {
     const dentro = m.ephemeralMessage?.message ?? m.viewOnceMessage?.message ?? m.viewOnceMessageV2?.message ?? m.documentWithCaptionMessage?.message ?? m.editedMessage?.message?.protocolMessage?.editedMessage;
     if (!dentro) break;
     m = dentro;
   }
+  return m ?? null;
+}
+
+const MIMES_AUDIO = new Set(['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/webm', 'audio/x-m4a', 'audio/amr', 'audio/wav', 'audio/x-wav']);
+/** `audio/ogg; codecs=opus` → `audio/ogg`; fora da lista → null (nunca guardamos nem servimos um tipo que não conhecemos). */
+export const mimeDeAudio = (m) => {
+  const base = String(m ?? '').split(';')[0].trim().toLowerCase();
+  return MIMES_AUDIO.has(base) ? base : null;
+};
+
+/** Texto para mostrar de uma mensagem. Reações, protocolo e afins viram null (não aparecem). */
+export function textoDaMensagem(message) {
+  const m = desembrulhar(message);
   if (!m) return null;
   if (typeof m.conversation === 'string') return { texto: m.conversation, midia: false };
   if (typeof m.extendedTextMessage?.text === 'string') return { texto: m.extendedTextMessage.text, midia: false };
   const legenda = (rotulo, c) => ({ texto: c?.caption ? `${rotulo} ${c.caption}` : rotulo, midia: true });
   if (m.imageMessage) return legenda('[Imagem]', m.imageMessage);
   if (m.videoMessage) return legenda('[Vídeo]', m.videoMessage);
-  if (m.audioMessage) return { texto: '[Áudio]', midia: true, audio: true };
+  if (m.audioMessage) return { texto: '[Áudio]', midia: true, audio: true, segundos: Math.max(0, Math.min(Math.round(Number(m.audioMessage.seconds) || 0), 3600)) };
   if (m.stickerMessage) return { texto: '[Figurinha]', midia: true };
   if (m.documentMessage) return { texto: `[Documento] ${sanear(m.documentMessage.fileName, 80)}`.trim(), midia: true };
   if (m.locationMessage || m.liveLocationMessage) return { texto: '[Localização]', midia: true };
@@ -66,6 +80,7 @@ export function criarServicoWhatsapp({
   log = console,
   abrirAuth = () => abrirAuthReal({ pasta: config.whatsapp.pasta, segredo: config.segredoSessao }),
   criarSocket = criarSocketReal,
+  baixarMidia = baixarMidiaReal, // ({ msg, sock }) → Buffer; trocável nos testes (nunca toca a rede)
   gerarQr = qrParaMatriz,
   temSessaoGuardada = () => existeSessao(config.whatsapp.pasta),
   apagarEmDisco = () => apagarSessaoEmDisco(config.whatsapp.pasta),
@@ -86,6 +101,11 @@ export function criarServicoWhatsapp({
   const lidParaTelefone = new Map(); // id "-l" → id "-s" (quando o WhatsApp informa os dois)
   let envios = []; // instantes dos envios do último minuto
   const cofre = criarCofre(config.segredoSessao);
+  const cofreAudio = criarCofre(config.segredoSessao, 'caju-zap-audios-v1'); // chave própria: o que se cifra para um fim não decifra com a do outro
+  const audiosMaxBytes = lim.audiosMaxMb * 1024 * 1024;
+  let bytesAudios = 0; // espaço usado pelos áudios no banco (conta aproximada, refeita na faxina)
+  const cacheAudios = new Map(); // 'chat|msg' → { mime, segundos, bytes }: o que acabou de chegar/sair, para tocar sem ir ao banco
+  let bytesCache = 0;
   let fila = Promise.resolve(); // gravações no banco, uma de cada vez e na ordem em que aconteceram (nunca rejeita)
   let carregou = null; // promessa do carregamento inicial (só guarda se deu certo)
   let faxina = null;
@@ -111,12 +131,21 @@ export function criarServicoWhatsapp({
       for (const m of r.mensagens) {
         const texto = cofre.decifrar(m.textoCifrado, rotulo(r.id, m.id));
         if (texto === null) ilegiveis += 1; // segredo do servidor mudou ou linha adulterada: pula só essa mensagem
-        else mensagens.push({ id: m.id, deMim: m.deMim, texto: sanear(texto, MAX_TEXTO), em: m.em, midia: m.midia });
+        else mensagens.push({ id: m.id, deMim: m.deMim, texto: sanear(texto, MAX_TEXTO), em: m.em, midia: m.midia, ...(m.audio ? { audio: { segundos: m.audio.segundos, ok: true } } : {}) });
       }
       chats.set(r.id, { id: r.id, jid: jidDoId(r.id), numero: r.id.endsWith('-s') ? r.id.slice(0, -2) : null, nome: r.nome ? sanear(r.nome, 80) : null, donoNumero: r.donoNumero, mensagens, naoLidas: r.naoLidas, ultimoEm: r.ultimoEm });
     }
     if (ilegiveis) log.warn(`[whatsapp] ${ilegiveis} mensagem(ns) guardada(s) não puderam ser lidas (SESSION_SECRET mudou?).`);
     if (lista.length) log.info(`[whatsapp] ${lista.length} conversa(s) restaurada(s) do banco`);
+    await renovarBytesDeAudios();
+  }
+
+  async function renovarBytesDeAudios() {
+    try {
+      bytesAudios = await repo.zapBytesDeAudios();
+    } catch (e) {
+      log.error('[whatsapp] não consegui medir o espaço dos áudios:', e.message);
+    }
   }
 
   /** Lê as conversas do banco na primeira vez; se o banco falhar, tenta de novo na próxima conexão. */
@@ -137,6 +166,7 @@ export function criarServicoWhatsapp({
     await persistir('expirar', async () => {
       resultado = await repo.zapExpirar(antes);
     });
+    await renovarBytesDeAudios();
     return resultado;
   }
 
@@ -232,7 +262,7 @@ export function criarServicoWhatsapp({
     const c = chatDe(id, msg.key.fromMe ? null : msg.pushName);
     const msgId = sanear(msg.key.id, 64);
     if (c.mensagens.some((m) => m.id === msgId)) return null; // eco/duplicada
-    const nova = { id: msgId, deMim: !!msg.key.fromMe, texto: sanear(conteudo.texto, MAX_TEXTO), em, midia: conteudo.midia, ...(auto ? { auto: true } : {}) };
+    const nova = { id: msgId, deMim: !!msg.key.fromMe, texto: sanear(conteudo.texto, MAX_TEXTO), em, midia: conteudo.midia, ...(conteudo.audio ? { audio: { segundos: conteudo.segundos, ok: false } } : {}), ...(auto ? { auto: true } : {}) };
     c.mensagens.push(nova);
     c.mensagens.sort((a, b) => a.em - b.em);
     const saiu = c.mensagens.length > lim.maxMensagens ? c.mensagens.splice(0, c.mensagens.length - lim.maxMensagens) : [];
@@ -248,6 +278,73 @@ export function criarServicoWhatsapp({
     const antigas = saiu.filter((m) => m !== nova).map((m) => m.id);
     if (antigas.length && !podadas.includes(c.id)) persistir('aparar', () => repo.zapApagarMensagens(c.id, antigas));
     return { chat: c, msg: nova };
+  }
+
+  // ───────── áudios (ouvir o que o cliente mandou e o que a equipe enviou) ─────────
+  const rotuloAudio = (chatId, msgId) => `audio|${chatId}|${msgId}`;
+
+  function lembrarNoCache(chave, item) {
+    if (cacheAudios.has(chave)) bytesCache -= cacheAudios.get(chave).bytes.length;
+    cacheAudios.delete(chave);
+    cacheAudios.set(chave, item);
+    bytesCache += item.bytes.length;
+    while (cacheAudios.size > AUDIO_SUPORTE.cacheItens || bytesCache > AUDIO_SUPORTE.cacheBytes) {
+      const [velha, v] = cacheAudios.entries().next().value;
+      cacheAudios.delete(velha);
+      bytesCache -= v.bytes.length;
+    }
+  }
+
+  /** Cifra e grava o áudio da mensagem. Só marca "pronto para ouvir" depois de o banco confirmar. Devolve true/false (nunca lança). */
+  async function guardarAudio(chat, msg, { mime, segundos, bytes }) {
+    if (!audiosMaxBytes || !mimeDeAudio(mime) || !bytes?.length || bytes.length > AUDIO_SUPORTE.maxBytesGuardado) return false;
+    if (bytesAudios + bytes.length > audiosMaxBytes) {
+      log.warn('[whatsapp] espaço dos áudios do Suporte esgotado (WHATSAPP_AUDIOS_MAX_MB): este áudio não foi guardado.');
+      return false;
+    }
+    bytesAudios += bytes.length; // reserva já, para dois áudios ao mesmo tempo não furarem o teto
+    let gravado = false;
+    await persistir('audio', async () => {
+      gravado = await repo.zapGravarAudio({ chatId: chat.id, msgId: msg.id, mime, segundos, dados: cofreAudio.cifrarBytes(bytes, rotuloAudio(chat.id, msg.id)) });
+    });
+    if (!gravado) {
+      bytesAudios -= bytes.length;
+      return false;
+    }
+    lembrarNoCache(`${chat.id}|${msg.id}`, { mime, segundos, bytes });
+    msg.audio = { segundos, ok: true };
+    return true;
+  }
+
+  /** Áudio recebido: baixa pelo WhatsApp (já decifrado pela biblioteca), confere tipo/tamanho/duração e guarda. */
+  async function baixarAudioRecebido(entrada, msg, s) {
+    try {
+      if (!audiosMaxBytes) return;
+      const conteudo = desembrulhar(msg.message)?.audioMessage;
+      const mime = mimeDeAudio(conteudo?.mimetype);
+      const segundos = entrada.msg.audio.segundos;
+      if (!mime || segundos > AUDIO_SUPORTE.maxSegundosRecebido || Number(conteudo.fileLength) > AUDIO_SUPORTE.maxBytesGuardado) return;
+      const bytes = await Promise.race([baixarMidia({ msg, sock: s }), new Promise((_, no) => setTimeout(() => no(new Error('tempo esgotado')), 30_000).unref?.())]);
+      if (!Buffer.isBuffer(bytes)) return;
+      await guardarAudio(entrada.chat, entrada.msg, { mime, segundos, bytes });
+    } catch (e) {
+      log.warn('[whatsapp] não consegui baixar o áudio recebido:', e.message); // o cartão fica "[Áudio]" sem player, nada mais
+    }
+  }
+
+  /** Bytes do áudio de uma mensagem desta conversa (memória recente ou banco). 404 se não existe/ficou ilegível. */
+  async function obterAudio(chatId, msgId) {
+    const msg = chats.get(chatId)?.mensagens.find((m) => m.id === msgId);
+    if (!msg?.audio?.ok) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Áudio não disponível.');
+    const chave = `${chatId}|${msgId}`;
+    const quente = cacheAudios.get(chave);
+    if (quente) return quente;
+    const r = await repo.zapObterAudio(chatId, msgId);
+    const bytes = r ? cofreAudio.decifrarBytes(r.dados, rotuloAudio(chatId, msgId)) : null;
+    if (!bytes) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Áudio não disponível.');
+    const item = { mime: r.mime, segundos: r.segundos, bytes };
+    lembrarNoCache(chave, item);
+    return item;
   }
 
   // ───────── atendimento automático (quem recebe as mensagens novas dos clientes) ─────────
@@ -439,6 +536,7 @@ export function criarServicoWhatsapp({
         for (const m of messages) {
           const entrada = registrar(m, { historico: type !== 'notify' });
           if (type === 'notify') avisarOuvintes(entrada, m);
+          if (type === 'notify' && entrada?.msg.audio && !m.key?.fromMe) baixarAudioRecebido(entrada, m, s); // em segundo plano: nunca atrasa nem derruba o atendimento
         }
         for (const id of new Set(messages.map((m) => idDoJid(m?.key?.remoteJid)))) if (id?.endsWith('-l') && chats.has(id)) descobrirTelefone(minha, s, id);
       });
@@ -502,6 +600,9 @@ export function criarServicoWhatsapp({
     auth = null;
     if (apagarConversas) {
       chats.clear();
+      cacheAudios.clear();
+      bytesCache = 0;
+      bytesAudios = 0;
       lidParaTelefone.clear();
       persistir('apagar-tudo', () => repo.zapApagarTudo()); // reforço: o `desconectar` já apagou antes e conferiu
     }
@@ -613,6 +714,23 @@ export function criarServicoWhatsapp({
     return { id, msgId };
   }
 
+  /** Manda um recado de voz (OGG/Opus já conferido pela rota) para a conversa. Conta no teto de envios como qualquer mensagem. */
+  async function enviarAudio(id, { ogg, segundos, ondas }) {
+    exigirConectado();
+    const c = chats.get(id);
+    if (!c) throw new ErroHttp(404, 'NAO_ENCONTRADO', 'Conversa não encontrada.');
+    reservarEnvio();
+    const conteudo = { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: segundos, ...(ondas?.length ? { waveform: Uint8Array.from(ondas) } : {}) };
+    const resp = await Promise.race([sock.sendMessage(c.jid, conteudo), new Promise((_, no) => setTimeout(() => no(new Error('tempo esgotado')), 45_000).unref?.())]).catch((e) => {
+      log.error('[whatsapp] falha ao enviar áudio:', e.message);
+      throw new ErroHttp(502, 'ENVIO_FALHOU', 'Não foi possível enviar o áudio agora. Confira se o celular está com internet e tente de novo.');
+    });
+    const msgId = resp?.key?.id ?? `local-${agora()}-${Math.random().toString(36).slice(2, 8)}`;
+    const entrada = registrar({ key: { remoteJid: c.jid, fromMe: true, id: msgId }, message: { audioMessage: { seconds: segundos, ptt: true } }, messageTimestamp: Math.floor(agora() / 1000) });
+    if (entrada) await guardarAudio(entrada.chat, entrada.msg, { mime: 'audio/ogg', segundos, bytes: ogg });
+    return conversa(id);
+  }
+
   /** Responde numa conversa que já existe. */
   async function enviar(id, texto) {
     exigirConectado();
@@ -664,5 +782,5 @@ export function criarServicoWhatsapp({
   /** O cartão da conversa para o número, se já existe uma. */
   const idPorNumero = (numero) => (chats.has(`${numero}-s`) ? `${numero}-s` : null);
 
-  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, responder, digitando, escrevendo, acompanhar, aoReceber, aoLer, iniciarConversa, idPorNumero };
+  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, enviarAudio, obterAudio, responder, digitando, escrevendo, acompanhar, aoReceber, aoLer, iniciarConversa, idPorNumero };
 }

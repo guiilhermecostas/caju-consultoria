@@ -70,9 +70,12 @@
             </label>
             <div class="reu-nivel" data-nivel hidden><span id="rot-nivel">Seu microfone</span><div class="reu-nivel__barra" role="meter" aria-labelledby="rot-nivel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-nivel-barra></i></div><small>Fale algo: a barra deve se mexer.</small></div>
             <details class="reu-disp" data-dispositivos hidden>
-              <summary>Trocar câmera ou microfone</summary>
+              <summary>Trocar câmera, microfone ou saída de som</summary>
               <label class="reu-campo"><span>Microfone</span><select data-sel-mic></select></label>
               <label class="reu-campo"><span>Câmera</span><select data-sel-cam></select></label>
+              <label class="reu-campo" data-sel-saida-campo><span>Saída de som (alto-falante ou fone)</span><select data-sel-saida></select></label>
+              <p class="reu-dica" data-sel-saida-nao hidden>Este navegador não deixa escolher a saída de som por aqui; ela segue a configuração de som do seu aparelho.</p>
+              <button type="button" class="reu-btn reu-btn--contorno reu-disp__testar" data-lobby-testar>Testar som</button>
             </details>
             <p class="reu-erro" data-lobby-erro role="alert"></p>
             <button class="reu-btn reu-btn--laranja reu-btn--grande" type="submit" data-btn-entrar>Entrar agora</button>
@@ -87,6 +90,7 @@
       <header class="reu-sala__topo">
         <a class="reu-marca reu-marca--clara" href="/" target="_blank" rel="noopener"><img src="/logo.png" width="30" height="30" alt=""><span>Caju</span></a>
         <p class="reu-sala__info"><span data-relogio>--:--</span><i aria-hidden="true">·</i><span>Reunião Caju</span></p>
+        <button class="reu-aparelhos" type="button" data-aparelhos aria-haspopup="dialog" aria-label="Aparelhos: microfone, câmera e saída de som"><span class="reu-aparelhos__ic" aria-hidden="true"></span><span class="reu-aparelhos__rot">Aparelhos</span></button>
         <p class="reu-aviso-rede" data-rede role="status" hidden>Reconectando…</p>
       </header>
 
@@ -160,6 +164,22 @@
         <div class="reu-dialogo__acoes">
           <button type="button" class="reu-btn reu-btn--perigo" data-apres-parar-dialogo hidden>Parar apresentação</button>
           <button type="button" class="reu-btn reu-btn--contorno" data-apres-fechar>Fechar</button>
+        </div>
+      </dialog>
+
+      <!-- trocar microfone, câmera e saída de som com a reunião rolando (só você vê; nada vai ao servidor) -->
+      <dialog class="reu-dialogo reu-dialogo--aparelhos" data-dialogo-aparelhos aria-labelledby="t-aparelhos">
+        <h2 id="t-aparelhos">Aparelhos</h2>
+        <p>Troque na hora, sem sair da reunião.</p>
+        <label class="reu-campo"><span>Microfone</span><select data-ap-mic></select></label>
+        <div class="reu-ap-nivel" aria-hidden="true"><i data-ap-nivel></i></div>
+        <label class="reu-campo"><span>Câmera</span><select data-ap-cam></select></label>
+        <label class="reu-campo" data-ap-saida-campo><span>Saída de som (alto-falante ou fone)</span><select data-ap-saida></select></label>
+        <p class="reu-dica" data-ap-saida-nao hidden>Este navegador não deixa escolher a saída de som por aqui. Para trocar, mude a saída nas configurações de som do seu aparelho. No Chrome, Edge e Firefox do computador dá para escolher aqui.</p>
+        <p class="reu-dica" data-ap-dica role="status"></p>
+        <div class="reu-dialogo__acoes">
+          <button type="button" class="reu-btn reu-btn--contorno" data-ap-testar>Testar som</button>
+          <button type="button" class="reu-btn reu-btn--escuro" data-ap-fechar>Pronto</button>
         </div>
       </dialog>
 

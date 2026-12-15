@@ -72,6 +72,7 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-
 .reu-disp[open] { padding-bottom: 14px; }
 .reu-disp summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 12px 0; min-height: 44px; }
 .reu-disp .reu-campo { margin-top: 10px; }
+.reu-disp__testar { width: 100%; margin-top: 12px; }
 @media (max-width: 820px) {
   .reu-lobby__grade { grid-template-columns: 1fr; gap: 28px; }
   .reu-previa { aspect-ratio: 4 / 3; }
@@ -178,7 +179,9 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-
 }
 @media (max-height: 460px) and (orientation: landscape) {
   .reu-ctl__rot { display: none; }
-  .reu-sala__topo { display: none; }
+  .reu-sala__topo { position: absolute; top: 6px; right: max(8px, env(safe-area-inset-right)); z-index: 6; padding: 0; gap: 0; }
+  .reu-sala__topo .reu-marca, .reu-sala__info, .reu-aviso-rede { display: none; }
+  .reu-aparelhos__rot { display: none; }
   .reu-ctl__ic { width: 42px; height: 42px; }
   .reu-barra { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 }
@@ -378,3 +381,15 @@ body.na-escuro { background: #000; color: #fff; overflow: hidden; }
   .reu-barra.com-apres .reu-ctl__ic { width: 34px; height: 34px; }
   .reu-barra.com-apres .reu-ctl--sair .reu-ctl__ic { width: 42px; }
 }
+
+/* trocar aparelhos durante a reunião */
+.reu-aparelhos { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 999px; background: var(--noite-3); color: #fff; border: 2px solid rgba(255, 255, 255, 0.28); font-size: 14px; font-weight: 600; }
+.reu-aparelhos:hover { background: #2a4170; }
+.reu-aparelhos__ic svg { width: 20px; height: 20px; }
+@media (max-width: 480px) { .reu-aparelhos { padding: 0 12px; } .reu-aparelhos__rot { display: none; } .reu-aparelhos { min-width: 44px; justify-content: center; } }
+.reu-dialogo--aparelhos { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.reu-dialogo--aparelhos .reu-campo { margin-top: 12px; }
+.reu-ap-nivel { height: 8px; margin-top: 8px; border-radius: 999px; background: #e9e4da; overflow: hidden; }
+.reu-ap-nivel i { display: block; height: 100%; width: 100%; background: var(--brand); transform: scaleX(0); transform-origin: left; transition: transform 0.08s linear; }
+.reu-dica { margin-top: 10px; font-size: 14px; color: var(--muted); }
+.reu-dica:empty { display: none; }

@@ -47,6 +47,7 @@ import { criarServicoSdrIa } from './services/sdr-ia.js';
 const LIMITE_JSON_SDRIA = '512kb'; // 100 000 letras (cirílico = 2 bytes, emoji = 4) + escapes do JSON
 const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, contratos: 40, contratoPublico: 60, contratoAssinar: 8, apresentacoes: 60, apresentacoesEnvio: 20, apresentacaoPagina: 240, twilio: 600, kpi: 60, desempenho: 60, sdrIa: 12 };
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
+const LIMITE_JSON_AUDIO = '4400kb'; // recado de voz (até 3 MB) em base64
 const LIMITE_JSON_ARQUIVO = '7200kb';
 const LIMITE_JSON_CONTRATO = '8500kb'; // PDF do contrato (até 6 MB) em base64
 const LIMITE_JSON_APRESENTACAO = '20600kb'; // PDF da apresentação (até 15 MB) em base64
@@ -149,6 +150,17 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
       next();
     },
     express.json({ limit: LIMITE_JSON_APRESENTACAO }),
+  );
+  // Recado de voz no Suporte: sessão e acesso à área ANTES de ler o corpo (até ~4 MB em base64).
+  api.post(
+    '/admin/suporte/conversas/:id/audios',
+    async (req, res, next) => {
+      const u = await admin.sessao(lerCookie(req.get('cookie'), NOME_COOKIE));
+      if (!u) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
+      if (!podeAcessar(u, 'suporte')) return next(new ErroHttp(403, 'SEM_PERMISSAO', 'Você não tem acesso a esta área.'));
+      next();
+    },
+    express.json({ limit: LIMITE_JSON_AUDIO }),
   );
   // Assinatura do contrato (pública, só com o link): limite por IP, depois confere que o link ainda aceita assinatura, e só então lê o corpo grande.
   api.post(

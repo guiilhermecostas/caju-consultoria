@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
-import { esquemaChatId, esquemaEnviarMensagem, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
+import { prepararAudioParaEnvio } from '../lib/audio-ogg.js';
+import { esquemaChatId, esquemaEnviarAudio, esquemaEnviarMensagem, esquemaMsgId, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
+import { AUDIO_SUPORTE } from '../../shared/audio-suporte.js';
 import { chaveZap } from '../../shared/zap.js';
 import { MIN, exigirGestor, limitar, limitarPorPessoa } from './middleware.js';
 
@@ -36,6 +38,31 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, li
     const id = validar(esquemaChatId, req.params.id);
     const { texto } = validar(esquemaEnviarMensagem, req.body);
     res.status(201).json(await whatsapp.enviar(id, texto));
+  });
+
+  // Recados de voz. O corpo grande (até ~4 MB em base64) só é lido DEPOIS de conferir sessão e acesso a Suporte (ver app.js).
+  r.post('/conversas/:id/audios', limitarPorPessoa(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {
+    const id = validar(esquemaChatId, req.params.id);
+    const { audio, ondas } = validar(esquemaEnviarAudio, req.body);
+    const bytes = Buffer.from(audio, 'base64');
+    if (bytes.length > AUDIO_SUPORTE.maxBytesEnvio) throw new ErroHttp(413, 'AUDIO_GRANDE', 'O áudio é grande demais. Grave um recado mais curto.');
+    const { ogg, segundos } = prepararAudioParaEnvio(bytes);
+    if (segundos > AUDIO_SUPORTE.maxSegundos + 2) throw new ErroHttp(422, 'AUDIO_LONGO', 'O áudio passa de 5 minutos. Grave um recado mais curto.');
+    res.status(201).json(await whatsapp.enviarAudio(id, { ogg, segundos, ondas }));
+  });
+  // Tocar o áudio de uma mensagem (do cliente ou da equipe). Aceita `Range` para o navegador poder avançar/voltar.
+  r.get('/conversas/:id/mensagens/:msgId/audio', async (req, res) => {
+    const id = validar(esquemaChatId, req.params.id);
+    const msgId = validar(esquemaMsgId, req.params.msgId);
+    const { mime, bytes } = await whatsapp.obterAudio(id, msgId);
+    res.set({ 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store', 'Content-Disposition': 'inline; filename="audio"', 'Accept-Ranges': 'bytes' });
+    const faixa = /^bytes=(\d*)-(\d*)$/.exec(req.get('range') ?? '');
+    if (!faixa || (faixa[1] === '' && faixa[2] === '')) return res.status(200).set('Content-Length', String(bytes.length)).end(bytes);
+    const total = bytes.length;
+    const ini = faixa[1] === '' ? Math.max(0, total - Number(faixa[2])) : Number(faixa[1]);
+    const fim = faixa[1] === '' || faixa[2] === '' ? total - 1 : Math.min(Number(faixa[2]), total - 1);
+    if (ini > fim || ini >= total) return res.status(416).set('Content-Range', `bytes */${total}`).end();
+    res.status(206).set({ 'Content-Range': `bytes ${ini}-${fim}/${total}`, 'Content-Length': String(fim - ini + 1) }).end(bytes.subarray(ini, fim + 1));
   });
 
   // Ligar para o cliente da conversa. O número vem da conversa NO SERVIDOR (o navegador só diz qual conversa).

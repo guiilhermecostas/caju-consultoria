@@ -1,5 +1,7 @@
 // Aplica supabase/migrations/*.sql no projeto Supabase (via Management API) e imprime um relatório.
 // Uso: npm run db:migrar            (precisa de SUPABASE_ACCESS_TOKEN e SUPABASE_PROJECT_REF no .env)
+// Uso: npm run db:migrar -- --projeto-compartilhado --a-partir-de=0027   (só as migrações novas; refazer as antigas pode falhar quando uma
+//      restrição foi alargada depois e já existem linhas no formato novo, ex.: 0023 contra linhas da 0026)
 // Segurança: se o projeto já tiver tabelas de OUTRO sistema, aborta, a menos que você passe --projeto-compartilhado.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,7 +48,12 @@ if (estranhas.length && !process.argv.includes('--projeto-compartilhado')) {
 }
 
 const pasta = new URL('../supabase/migrations/', import.meta.url);
-for (const arquivo of readdirSync(pasta).filter((f) => f.endsWith('.sql')).sort()) {
+const aPartirDe = process.argv.find((a) => a.startsWith('--a-partir-de='))?.split('=')[1] ?? '';
+if (aPartirDe && !/^\d{4}$/.test(aPartirDe)) {
+  console.error('--a-partir-de espera 4 dígitos, ex.: --a-partir-de=0027.');
+  process.exit(1);
+}
+for (const arquivo of readdirSync(pasta).filter((f) => f.endsWith('.sql') && f.slice(0, 4) >= (aPartirDe || '0000')).sort()) {
   await sql(readFileSync(join(fileURLToPath(pasta), arquivo), 'utf8'));
   console.info(`✓ ${arquivo}`);
 }

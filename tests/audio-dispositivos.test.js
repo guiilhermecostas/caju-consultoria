@@ -1,7 +1,7 @@
 // Microfone e alto-falante da ligação: regras puras de lista e de preferência guardada.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { CHAVE_AUDIO, ROTULO_PADRAO, idDisponivel, lerPreferencia, separarDispositivos, textoPreferencia } from '../shared/audio-dispositivos.js';
+import { CHAVE_AUDIO, ROTULO_PADRAO, idDisponivel, lerPreferencia, separarCameras, separarDispositivos, textoPreferencia } from '../shared/audio-dispositivos.js';
 
 const info = (kind, deviceId, label = '') => ({ kind, deviceId, label, groupId: 'g' });
 
@@ -78,5 +78,23 @@ describe('preferência guardada', () => {
   test('constantes usadas na tela', () => {
     assert.equal(CHAVE_AUDIO, 'caju_lig_audio');
     assert.equal(ROTULO_PADRAO, 'Padrão do sistema');
+  });
+});
+
+describe('separarCameras', () => {
+  test('só câmeras, sem repetidas nem ids estranhos; sem nome vira "Câmera N"', () => {
+    const r = separarCameras([
+      info('videoinput', 'cam-1', 'Câmera do MacBook'),
+      info('videoinput', 'cam-1', 'repetida'),
+      info('videoinput', 'cam-2', ''),
+      info('videoinput', '../etc', 'id com sequência de caminho'),
+      info('videoinput', '', 'sem id'),
+      info('audioinput', 'mic-1', 'microfone não entra'),
+    ]);
+    assert.deepEqual(r, [{ id: 'cam-1', rotulo: 'Câmera do MacBook' }, { id: 'cam-2', rotulo: 'Câmera 2' }]);
+  });
+  test('lixo no lugar da lista vira lista vazia e o rótulo perde caracteres de controle', () => {
+    assert.deepEqual(separarCameras(null), []);
+    assert.deepEqual(separarCameras([info('videoinput', 'c', 'Webcam\u202E\u0007 HD')]), [{ id: 'c', rotulo: 'Webcam HD' }]);
   });
 });

@@ -1297,6 +1297,25 @@ export function criarRepoPostgres(db) {
       );
     },
 
+    /** Áudio da mensagem (bytes JÁ cifrados). Uma vez só; sem a mensagem (apagada nesse meio tempo) a chave estrangeira recusa e vira `false`. */
+    async zapGravarAudio({ chatId, msgId, mime, segundos, dados }) {
+      try {
+        return ((await q('zapGravarAudio', 'insert into public.caju_zap_audios (chat_id, msg_id, mime, segundos, dados) values ($1, $2, $3, $4, $5) on conflict (chat_id, msg_id) do nothing', [chatId, msgId, mime, segundos, dados])).rowCount ?? 0) > 0;
+      } catch (e) {
+        if (e?.cause?.code === '23503') return false; // a mensagem já não existe
+        throw e;
+      }
+    },
+
+    async zapObterAudio(chatId, msgId) {
+      const r = (await q('zapObterAudio', 'select mime, segundos, dados from public.caju_zap_audios where chat_id = $1 and msg_id = $2', [chatId, msgId])).rows[0];
+      return r ? { mime: r.mime, segundos: Number(r.segundos), dados: Buffer.from(r.dados) } : null;
+    },
+
+    async zapBytesDeAudios() {
+      return Number((await q('zapBytesDeAudios', 'select coalesce(sum(octet_length(dados)), 0)::bigint as n from public.caju_zap_audios', [])).rows[0].n);
+    },
+
     /** Só o que muda sem mensagem nova: nome do contato e contagem de não lidas. */
     async zapAtualizarConversa(id, { nome = null, naoLidas = null } = {}) {
       await q('zapAtualizarConversa', 'update public.caju_zap_conversas set nome = coalesce($2::text, nome), nao_lidas = coalesce($3::int, nao_lidas) where id = $1', [id, nome, naoLidas]);
@@ -1320,15 +1339,16 @@ export function criarRepoPostgres(db) {
       const ms = (
         await q(
           'zapCarregarMensagens',
-          `select chat_id, msg_id, de_mim, texto_cifrado, midia, em from (
+          `select t.chat_id, t.msg_id, t.de_mim, t.texto_cifrado, t.midia, t.em, a.mime as audio_mime, a.segundos as audio_segundos from (
              select m.*, row_number() over (partition by chat_id order by em desc) as rn
              from public.caju_zap_mensagens m where chat_id = any($1::text[]) and em >= $2
-           ) t where rn <= $3 order by chat_id, em asc`,
+           ) t left join public.caju_zap_audios a on a.chat_id = t.chat_id and a.msg_id = t.msg_id
+           where t.rn <= $3 order by t.chat_id, t.em asc`,
           [cs.map((c) => c.id), desde, porConversa],
         )
       ).rows;
       const porChat = new Map(cs.map((c) => [c.id, []]));
-      for (const m of ms) porChat.get(m.chat_id)?.push({ id: m.msg_id, deMim: m.de_mim, textoCifrado: m.texto_cifrado, midia: m.midia, em: new Date(m.em).getTime() });
+      for (const m of ms) porChat.get(m.chat_id)?.push({ id: m.msg_id, deMim: m.de_mim, textoCifrado: m.texto_cifrado, midia: m.midia, em: new Date(m.em).getTime(), ...(m.audio_mime ? { audio: { mime: m.audio_mime, segundos: Number(m.audio_segundos) } } : {}) });
       return cs.map((c) => ({ id: c.id, jid: c.jid, numero: c.numero, nome: c.nome, donoNumero: c.dono_numero, naoLidas: Number(c.nao_lidas), ultimoEm: new Date(c.ultimo_em).getTime(), mensagens: porChat.get(c.id) }));
     },
 

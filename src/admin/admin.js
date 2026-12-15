@@ -638,4 +638,7 @@ medirTopo();
 criarPwa(); // app instalável (ícone, "Instalar app", aviso de versão nova)
 
 /* ───────── início: já existe sessão? ───────── */
-abrirPainel().catch(() => mostrar('email'));
+abrirPainel().catch((e) => {
+  if (!(e instanceof ErroApi && e.status === 401)) console.error('painel: não consegui abrir', e); // sem sessão é o caso normal (mostra o login); qualquer outro erro fica visível no console
+  mostrar('email');
+});

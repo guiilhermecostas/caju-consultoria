@@ -37,6 +37,12 @@ export async function criarSocketReal({ state }) {
   });
 }
 
+/** Baixa e decifra a mídia de uma mensagem recebida (a biblioteca fala com os servidores do WhatsApp). */
+export async function baixarMidiaReal({ msg, sock }) {
+  const b = await carregarBaileys();
+  return b.downloadMediaMessage(msg, 'buffer', {}, { logger: loggerMudo, reuploadRequest: sock.updateMediaMessage });
+}
+
 /** QR → grade de 0/1 (uma string por linha). O navegador desenha num <canvas>: nada de HTML/SVG vindo de fora. */
 export async function qrParaMatriz(texto) {
   const { default: QRCode } = await import('qrcode');

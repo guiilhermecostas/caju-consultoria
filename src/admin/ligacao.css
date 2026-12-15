@@ -69,3 +69,21 @@ body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--top
 .adm-lig__dica { margin: 8px 0 0; color: var(--muted); }
 .adm-lig__dica[hidden] { display: none; }
 .adm-tecla { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1.5px solid currentColor; border-radius: 5px; font: inherit; font-weight: 700; font-size: 0.85em; text-align: center; line-height: 1.4; }
+
+/* Colinha do script: fechada por padrão (oculta); abre com um toque durante a chamada. */
+.adm-lig__script { border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); }
+.adm-lig__script[hidden] { display: none; }
+.adm-lig__script summary { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-weight: 700; font-size: 14.5px; cursor: pointer; list-style: none; }
+.adm-lig__script summary::-webkit-details-marker { display: none; }
+.adm-lig__script summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg) translateY(-2px); transition: transform 0.15s; }
+.adm-lig__script[open] summary::after { transform: rotate(-135deg); }
+.adm-lig__script summary:focus-visible { outline: 3px solid var(--azul); outline-offset: -3px; border-radius: 12px; }
+.adm-lig__script-corpo { padding: 0 14px 14px; }
+.adm-lig__passos { margin: 0; padding-left: 20px; display: grid; gap: 14px; }
+.adm-lig__passos li::marker { font-weight: 800; color: var(--brand); }
+.adm-lig__passos strong { display: block; margin-bottom: 4px; font-size: 14.5px; }
+.adm-lig__fala { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--brand); font-size: 15px; line-height: 1.45; }
+.adm-lig__campo-script { padding: 0 3px; border-radius: 4px; background: #fff0a8; color: var(--ink); } /* marca-texto amarelo da marca */
+.adm-lig__campo-script--cheio { background: #ffe066; font-weight: 700; }
+.adm-lig__script-dica { margin: 0; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .adm-lig__script summary::after { transition: none; } }

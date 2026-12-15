@@ -46,6 +46,22 @@
 .adm-sup__msg time { display: block; text-align: right; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 .adm-sup__envio { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: #fff; align-items: end; }
 .adm-sup__texto-envio { min-height: 48px; max-height: 140px; }
+.adm-sup__acoes { display: flex; gap: 8px; align-items: center; }
+.adm-sup__mic { min-width: 48px; min-height: 48px; padding: 0; display: inline-grid; place-items: center; }
+.adm-sup__envio[data-gravando='sim'] .adm-sup__texto-envio, .adm-sup__envio[data-gravando='sim'] .adm-sup__acoes { display: none; }
+.adm-sup__gravacao { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.adm-sup__gravacao[hidden] { display: none; }
+.adm-sup__grav-linha { display: flex; gap: 10px; align-items: center; flex: 1 1 260px; min-width: 0; }
+.adm-sup__grav-linha[hidden] { display: none; }
+.adm-sup__grav-linha .adm-btn { min-height: 48px; }
+.adm-sup__grav-tempo { font-variant-numeric: tabular-nums; font-weight: 700; flex: 1; }
+.adm-sup__grav-ponto { width: 12px; height: 12px; border-radius: 50%; background: var(--perigo, #c52f22); animation: adm-sup-pulsa 1.1s ease-in-out infinite; }
+@keyframes adm-sup-pulsa { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .adm-sup__grav-ponto { animation: none; } }
+.adm-sup__audio { width: min(100%, 280px); height: 44px; }
+.adm-sup__audio-caixa { display: grid; gap: 2px; }
+.adm-sup__msg--audio { min-width: min(260px, 82%); }
+.adm-sup__audio-off { color: var(--muted); font-size: 14px; }
 
 @media (max-width: 860px) {
   .adm-sup__painel { grid-template-columns: 1fr; height: calc(100dvh - 164px - var(--barra-h, 86px)); min-height: 380px; }

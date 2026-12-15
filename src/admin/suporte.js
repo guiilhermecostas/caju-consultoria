@@ -6,6 +6,7 @@ import { STATUS_LIGACAO, formatarDuracao, numeroParaLigar, rotuloResultado } fro
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, el } from './dom.js';
 import { avisar, chipEtiqueta, comTrava, confirmar, dataHora, diaMes, hora, textoDoErro } from './ui.js';
+import { conteudoDoAudio, criarGravador, suportaGravacao } from './suporte-audio.js';
 import './suporte.css';
 
 const MOTIVOS = {
@@ -56,6 +57,8 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
   let selecionada = null;
   let ultimaVista = ''; // assinatura da conversa aberta: só redesenha quando muda
   let conversaAberta = null; // dados da conversa que está na tela (para o botão "Ligar")
+  let gravador = null; // gravador de áudio da caixa de resposta (null se o navegador não grava)
+  const bolhasDeAudio = new Map(); // 'conversa|mensagem' → bolha já montada: o player não é refeito (senão a reprodução corta a cada atualização)
   let ligacoesAtivas = null; // null = ainda não sabemos; false = o servidor ainda não tem a Twilio configurada
   const q = (s) => $(s, raiz);
 
@@ -157,7 +160,27 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
             (() => {
               const area = el('textarea', { className: 'adm-area adm-sup__texto-envio', rows: 2, maxLength: 4000, placeholder: 'Escreva a resposta…', 'aria-label': 'Mensagem' });
               const enviar = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: 'Enviar' });
-              const f = el('form', { className: 'adm-sup__envio' }, area, enviar);
+              let formulario = null;
+              if (suportaGravacao()) {
+                gravador = criarGravador({
+                  aoEnviar: async ({ audio, ondas }) => {
+                    if (!selecionada) throw new Error('Abra uma conversa para enviar o áudio.');
+                    try {
+                      await chamar(`/admin/suporte/conversas/${encodeURIComponent(selecionada)}/audios`, { metodo: 'POST', corpo: { audio, ...(ondas ? { ondas } : {}) }, tempoMs: 60_000 });
+                    } catch (err) {
+                      if (aoSessaoExpirar(err)) throw new Error('Sua sessão venceu. Entre de novo.');
+                      throw new Error(textoDoErro(err));
+                    }
+                    ultimaVista = '';
+                    await carregarConversa(true);
+                  },
+                  aoMudar: (ativo) => formulario && (formulario.dataset.gravando = ativo ? 'sim' : ''), // o gravador chama isto já na criação, antes de o formulário existir
+                  aviso: (t) => avisar(t, 'erro'),
+                });
+              }
+              const acoes = el('div', { className: 'adm-sup__acoes' }, ...(gravador ? [gravador.botao] : []), enviar);
+              const f = el('form', { className: 'adm-sup__envio' }, area, acoes, ...(gravador ? [gravador.painel] : []));
+              formulario = f;
               f.noValidate = true;
               f.addEventListener('submit', (e) => {
                 e.preventDefault();
@@ -251,6 +274,8 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
   function selecionar(id) {
     selecionada = id;
     ultimaVista = '';
+    gravador?.cancelar(); // trocar de conversa descarta a gravação que estava na tela
+    bolhasDeAudio.clear();
     const painel = q('.adm-sup__painel');
     painel.dataset.aberta = id ? 'sim' : 'nao';
     q('.adm-sup__conversa').hidden = !id;
@@ -325,7 +350,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
       const c = await chamar(`/admin/suporte/conversas/${encodeURIComponent(id)}`);
       if (id !== selecionada) return;
       conversaAberta = c;
-      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${c.numero ?? ''}:${chaveEtiquetas(c)}:${c.prospeccao?.estado ?? ''}`;
+      const assinatura = `${c.mensagens.length}:${c.mensagens.at(-1)?.id ?? ''}:${c.nome ?? ''}:${c.numero ?? ''}:${chaveEtiquetas(c)}:${c.prospeccao?.estado ?? ''}:${c.mensagens.filter((m) => m.audio?.ok).length}`;
       const caixa = q('.adm-sup__msgs');
       if (assinatura !== ultimaVista) {
         const noFim = rolarFim || caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 80;
@@ -349,7 +374,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
               dia = d;
               partes.push(el('p', { className: 'adm-sup__dia', textContent: d }));
             }
-            partes.push(el('div', { className: `adm-sup__msg${m.deMim ? ' adm-sup__msg--minha' : ''}` }, el('p', { textContent: m.texto }), el('time', { textContent: m.auto ? `Mensagem automática · ${hora(m.em)}` : hora(m.em) })));
+            partes.push(bolha(id, m));
             return partes;
           }),
         );
@@ -365,6 +390,17 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
       if (err instanceof ErroApi && err.status === 404) selecionar(null);
       else if (!aoSessaoExpirar(err)) return;
     }
+  }
+
+  /** Bolha de uma mensagem. As de áudio ficam guardadas: refazer o player no meio da reprodução cortaria o som. */
+  function bolha(idConversa, m) {
+    const chave = m.audio?.ok ? `${idConversa}|${m.id}` : null;
+    if (chave && bolhasDeAudio.has(chave)) return bolhasDeAudio.get(chave);
+    const url = `/api/admin/suporte/conversas/${encodeURIComponent(idConversa)}/mensagens/${encodeURIComponent(m.id)}/audio`;
+    const corpo = m.audio ? conteudoDoAudio(m, url) : el('p', { textContent: m.texto });
+    const b = el('div', { className: `adm-sup__msg${m.deMim ? ' adm-sup__msg--minha' : ''}${m.audio ? ' adm-sup__msg--audio' : ''}` }, corpo, el('time', { textContent: m.auto ? `Mensagem automática · ${hora(m.em)}` : hora(m.em) }));
+    if (chave) bolhasDeAudio.set(chave, b);
+    return b;
   }
 
   async function enviarMensagem(area, botao) {
@@ -425,6 +461,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
     },
     fechar() {
       aberto = false;
+      gravador?.cancelar();
       clearTimeout(timer);
       rodada += 1; // resposta que chegar depois de sair da tela é descartada
     },
