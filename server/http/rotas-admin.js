@@ -3,6 +3,7 @@ import { ErroHttp } from '../lib/erros.js';
 import { lerCookie } from '../lib/seguranca.js';
 import { esquemaDiaEncaixe, esquemaEncaixe, esquemaEntrar, esquemaFiltro, esquemaId, esquemaPedirCodigo, esquemaRenomearConvidado, esquemaResultadoReuniao, validar } from '../lib/validacao.js';
 import { HORA, MIN, NOME_COOKIE, exigir, exigirGestor, limitar } from './middleware.js';
+import { rotasApresentacoes } from './rotas-apresentacoes.js';
 import { rotasAtividade } from './rotas-atividade.js';
 import { rotasCrm } from './rotas-crm.js';
 import { rotasDesempenho } from './rotas-desempenho.js';
@@ -14,7 +15,7 @@ import { rotasSdr } from './rotas-sdr.js';
 import { rotasSuporte } from './rotas-suporte.js';
 import { rotasMetas } from './rotas-metas.js';
 
-export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, contratos, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites, log = console }) {
+export function rotasAdmin({ admin, agenda, reuniao, apresentacoes, sdr, abordagem, crm, contratos, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites, log = console }) {
   const r = Router();
   const opcoesCookie = { httpOnly: true, secure: config.producao, sameSite: 'strict', path: '/' };
   const token = (req) => lerCookie(req.get('cookie'), NOME_COOKIE);
@@ -45,6 +46,7 @@ export function rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, contra
   r.use(limitar(MIN, limites.painel));
 
   // Cada área exige a permissão dela (o menu escondido no navegador é só conforto; quem recusa é o servidor).
+  r.use('/apresentacoes', rotasApresentacoes({ apresentacoes, limites })); // PDFs da reunião: ler = anfitrião (Meet ou Reuniões); subir/apagar = área Apresentação (dentro do roteador)
   r.use('/sdr', exigir('sdr'), rotasSdr({ sdr, abordagem, crm, acoes, limites }));
   r.use('/suporte', exigir('suporte'), rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, limites }));
   r.use('/crm', exigir('crm'), rotasCrm({ crm, agenda, contratos, limites }));

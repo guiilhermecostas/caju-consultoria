@@ -18,6 +18,7 @@ import { criarServicoAbordagem } from './services/abordagem.js';
 import { criarServicoAgenda } from './services/agenda.js';
 import { criarServicoAtividade } from './services/atividade.js';
 import { criarServicoCrm } from './services/crm.js';
+import { criarServicoApresentacoes } from './services/apresentacoes.js';
 import { criarServicoContratos } from './services/contratos.js';
 import { criarServicoEquipe } from './services/equipe.js';
 import { criarServicoReuniao } from './services/reuniao.js';
@@ -44,10 +45,11 @@ import { criarServicoKpi } from './services/kpi.js';
 import { criarServicoSdrIa } from './services/sdr-ia.js';
 
 const LIMITE_JSON_SDRIA = '512kb'; // 100 000 letras (cirílico = 2 bytes, emoji = 4) + escapes do JSON
-const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, contratos: 40, contratoPublico: 60, contratoAssinar: 8, twilio: 600, kpi: 60, desempenho: 60, sdrIa: 12 };
+const LIMITES_PADRAO = { consulta: 60, reservas: 10, codigo: 5, entrar: 10, painel: 240, sdr: 8, abordagem: 6, conexaoWhatsapp: 6, envioWhatsapp: 30, crmEscrita: 90, crmArquivos: 40, atividade: 40, ligacoes: 12, contratos: 40, contratoPublico: 60, contratoAssinar: 8, apresentacoes: 60, apresentacoesEnvio: 20, apresentacaoPagina: 240, twilio: 600, kpi: 60, desempenho: 60, sdrIa: 12 };
 // O envio de arquivo vai em base64 dentro do JSON: 5 MB de arquivo = ~7 MB de texto. Só esta rota aceita corpo grande (e só com sessão).
 const LIMITE_JSON_ARQUIVO = '7200kb';
 const LIMITE_JSON_CONTRATO = '8500kb'; // PDF do contrato (até 6 MB) em base64
+const LIMITE_JSON_APRESENTACAO = '20600kb'; // PDF da apresentação (até 15 MB) em base64
 const LIMITE_JSON_ASSINATURA = '6mb'; // 3 fotos (até 1,3 MB cada) + a assinatura desenhada, em base64
 
 export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => new Date(), log = console, pastaSite = null, limites = {}, sdrDeps = {}, whatsappDeps = {}, atendimentoDeps = {}, prospeccaoDeps = {}, sdrIaDeps = {}, followupDeps = {}, sdrAutoDeps = {} }) {
@@ -60,6 +62,7 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   const equipe = criarServicoEquipe({ repo, mailer, config, relogio, log });
   const acoes = criarServicoAcoes({ repo, relogio, log }); // registro das ações da equipe (base do KPI)
   const crm = criarServicoCrm({ repo, equipe, agenda, acoes, relogio, log });
+  const apresentacoes = criarServicoApresentacoes({ repo, log }); // PDFs que o anfitrião mostra na sala + o palco de cada sala
   const contratos = criarServicoContratos({ repo, crm, mailer, config, relogio, log }); // contrato digital: anexar ao cliente, enviar por e-mail, assinatura do representante legal
   const kpi = criarServicoKpi({ repo, equipe, relogio });
   const desempenho = criarServicoDesempenho({ repo, equipe, relogio }); // Overview do dia e desempenho por pessoa/nicho
@@ -136,6 +139,17 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   };
   api.post('/admin/crm/leads/:id/arquivos', exigirCrmAntesDoCorpo, express.json({ limit: LIMITE_JSON_ARQUIVO }));
   api.post('/admin/crm/leads/:id/contratos', exigirCrmAntesDoCorpo, express.json({ limit: LIMITE_JSON_CONTRATO }));
+  // PDF da apresentação: mesma ideia (sessão e permissão ANTES de ler o corpo grande).
+  api.post(
+    '/admin/apresentacoes',
+    async (req, res, next) => {
+      const u = await admin.sessao(lerCookie(req.get('cookie'), NOME_COOKIE));
+      if (!u) return next(new ErroHttp(401, 'NAO_AUTENTICADO', 'Faça login para continuar.'));
+      if (!podeAcessar(u, 'apresentacao')) return next(new ErroHttp(403, 'SEM_PERMISSAO', 'Você não tem acesso a esta área.'));
+      next();
+    },
+    express.json({ limit: LIMITE_JSON_APRESENTACAO }),
+  );
   // Assinatura do contrato (pública, só com o link): limite por IP, depois confere que o link ainda aceita assinatura, e só então lê o corpo grande.
   api.post(
     '/contrato/:token/assinar',
@@ -161,8 +175,8 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
   api.get('/saude', (req, res) => res.json({ ok: true }));
   api.use(rotasAgenda({ agenda, limites: lim }));
   api.use('/contrato', rotasContrato({ contratos, limites: lim }));
-  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, sdr, abordagem, crm, contratos, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites: lim, log }));
-  api.use('/reuniao', rotasReuniao({ reuniao, admin, limites: lim }));
+  api.use('/admin', rotasAdmin({ admin, agenda, reuniao, apresentacoes, sdr, abordagem, crm, contratos, equipe, whatsapp, ligacoes, prospeccao, followup, resultados, atividade, metas, kpi, desempenho, sdria, sdrAuto, acoes, config, limites: lim, log }));
+  api.use('/reuniao', rotasReuniao({ reuniao, admin, apresentacoes, limites: lim }));
   api.use((req, res) => res.status(404).json({ codigo: 'NAO_ENCONTRADO', mensagem: 'Recurso não encontrado.' }));
   app.use('/api', api);
 
@@ -210,6 +224,6 @@ export function criarApp({ config, repo, mailer: mailerBruto, relogio = () => ne
     res.status(500).json({ codigo: 'ERRO_INTERNO', mensagem: 'Algo deu errado do nosso lado. Tente de novo em instantes.' });
   });
 
-  app.locals.servicos = { reuniao, admin, contratos, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, sdrAuto, links, acoes };
+  app.locals.servicos = { reuniao, admin, apresentacoes, contratos, whatsapp, lembretes, avisoRetornos, avisoClienteRetornos, atendimento, prospeccao, followup, resultados, ligacoes, agenda, crm, kpi, desempenho, sdria, sdrAuto, links, acoes };
   return app;
 }

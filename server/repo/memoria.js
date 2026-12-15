@@ -49,6 +49,7 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   const zapConversas = new Map(); // id → conversa do WhatsApp, com `mensagens: Map` (texto cifrado)
   const arquivos = new Map(); // id → linha (com `conteudo`)
   const contratos = new Map(); // id → linha (com os PDFs e o hash do token)
+  const apresentacoes = new Map(); // id → linha (com o PDF) das apresentações da reunião
   const provasContrato = new Map(); // contrato_id → { rg_frente, rg_verso, selfie, assinatura } (textos já cifrados)
   const eventosContrato = []; // trilha do contrato, só inclusão
   let configContrato = null; // quem assina pela Caju (linha única)
@@ -74,6 +75,8 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
   /** O contrato sem os PDFs nem o hash do link (é o que as listas e a API usam). */
   const contratoLeve = ({ pdf, pdf_assinado, caju_assinatura, token_hash, ...resto }) => ({ ...resto });
   const lerContrato = (c, completo) => (!c ? null : completo ? { ...c, pdf: Buffer.from(c.pdf), caju_assinatura: Buffer.from(c.caju_assinatura), pdf_assinado: c.pdf_assinado ? Buffer.from(c.pdf_assinado) : null } : contratoLeve(c));
+  /** A apresentação sem o PDF (é o que as listas e a API usam). */
+  const apresentacaoLeve = ({ pdf, ...resto }) => ({ ...resto });
   const comItens = (c) => ({ ...c, itens: [...tarefas.values()].filter((t) => t.checklist_id === c.id).sort((a, b) => a.criado_em.localeCompare(b.criado_em)).map((t) => ({ ...t })) });
 
   return {
@@ -1114,6 +1117,35 @@ export function criarRepoMemoria({ relogio = () => new Date() } = {}) {
 
     async removerArquivo(id) {
       return arquivos.delete(id);
+    },
+
+    // ───────── apresentações (PDFs que o anfitrião mostra na sala de reunião) ─────────
+    async criarApresentacao({ titulo, nomeArquivo, pdf, sha256, paginas, criadoPor, criadoPorNome = '' }) {
+      const t = new Date(agora()).toISOString();
+      const linha = { id: randomUUID(), titulo, nome_arquivo: nomeArquivo, pdf: Buffer.from(pdf), pdf_sha256: sha256, tamanho: pdf.length, paginas, criado_por: criadoPor, criado_por_nome: criadoPorNome, criado_em: t, atualizado_em: t };
+      apresentacoes.set(linha.id, linha);
+      return apresentacaoLeve(linha);
+    },
+
+    async listarApresentacoes() {
+      return [...apresentacoes.values()].reverse().sort((a, b) => b.criado_em.localeCompare(a.criado_em)).slice(0, 100).map(apresentacaoLeve); // empate no relógio: a mais recente inserida vem primeiro
+    },
+
+    async obterApresentacao(id, { completo = false } = {}) {
+      const a = apresentacoes.get(id);
+      if (!a) return null;
+      return completo ? { ...a, pdf: Buffer.from(a.pdf) } : apresentacaoLeve(a);
+    },
+
+    async renomearApresentacao(id, titulo) {
+      const a = apresentacoes.get(id);
+      if (!a) return null;
+      Object.assign(a, { titulo, atualizado_em: new Date(agora()).toISOString() });
+      return apresentacaoLeve(a);
+    },
+
+    async removerApresentacao(id) {
+      return apresentacoes.delete(id);
     },
 
     // ───────── contratos (PDF anexado ao cliente, enviado por e-mail e assinado pelo representante legal) ─────────

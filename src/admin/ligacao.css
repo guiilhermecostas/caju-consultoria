@@ -66,3 +66,6 @@ body:has(.adm-lig:not([hidden])) .adm-toasts { bottom: auto; top: calc(var(--top
 .adm-lig__som-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
 .adm-lig__som-acoes [hidden] { display: none; }
 .adm-lig__som p { margin: 0; }
+.adm-lig__dica { margin: 8px 0 0; color: var(--muted); }
+.adm-lig__dica[hidden] { display: none; }
+.adm-tecla { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1.5px solid currentColor; border-radius: 5px; font: inherit; font-weight: 700; font-size: 0.85em; text-align: center; line-height: 1.4; }

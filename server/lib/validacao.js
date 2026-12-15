@@ -17,6 +17,7 @@ import { IDS_PERIODOS_DESEMPENHO } from '../../shared/desempenho.js';
 import { IDS_PERIODOS_KPI, LIMITES_KPI } from '../../shared/kpi.js';
 import { IDS_TIPOS_CONHECIMENTO, LIMITES_SDRIA } from '../../shared/sdr-ia.js';
 import { IDS_CARGOS, LIMITES_CONTRATO, PROVAS, cpfValido, nomeCompletoValido, soDigitos } from '../../shared/contrato.js';
+import { LIMITES_APRESENTACAO } from '../../shared/apresentacao.js';
 import { IDS_MOTIVOS_CLIENTE, LIMITES_RESULTADO, IDS_RESULTADOS as IDS_RESULTADOS_REUNIAO } from '../../shared/resultados.js';
 
 // Remove caracteres de controle e os que invertem o sentido do texto (spoofing). `quebras` mantém \n.
@@ -389,6 +390,13 @@ export const esquemaAnexo = z.strictObject({
   conteudo: z.string({ error: 'Arquivo vazio.' }).min(4, { error: 'Arquivo vazio.' }).regex(/^[A-Za-z0-9+/]+={0,2}$/, { error: 'Arquivo inválido.' }),
 });
 
+// ───────── apresentação da reunião (PDFs mostrados na sala) ─────────
+/** Subir o PDF: nome + arquivo em base64 (a rota de envio tem limite maior que o das demais; ver app.js). O conteúdo é conferido no serviço. */
+export const esquemaApresentacaoNova = esquemaAnexo;
+export const esquemaApresentacaoTitulo = z.strictObject({
+  titulo: texto(LIMITES_APRESENTACAO.titulo.min, LIMITES_APRESENTACAO.titulo.max, { vazio: 'Informe o título.', curto: `O título precisa ter ao menos ${LIMITES_APRESENTACAO.titulo.min} letras.`, longo: `Título longo demais (até ${LIMITES_APRESENTACAO.titulo.max} letras).` }),
+});
+
 // ───────── contrato digital ─────────
 const base64 = (max, vazio) => z.string({ error: vazio }).min(4, { error: vazio }).max(Math.ceil((max * 4) / 3) + 8, { error: 'Arquivo grande demais.' }).regex(/^[A-Za-z0-9+/]+={0,2}$/, { error: 'Arquivo inválido.' });
 const emailDestino = z
@@ -473,7 +481,7 @@ export const esquemaProgressoMeta = z
 
 
 // ───────── atividade da equipe no painel ─────────
-const SECOES_RASTREADAS = [...IDS_SECOES, 'overview', 'equipe', 'metas', 'kpi', 'sdria', 'atividade'];
+const SECOES_RASTREADAS = [...IDS_SECOES, 'overview', 'apresentacao', 'equipe', 'metas', 'kpi', 'sdria', 'atividade'];
 // "entrada" e "saída" não vêm do navegador: o servidor as registra no login e no logout.
 export const esquemaAtividade = z.strictObject({
   eventos: z

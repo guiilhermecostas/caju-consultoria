@@ -6,6 +6,7 @@ import { AVISO_MONITORAMENTO } from '../../shared/atividade.js';
 import { EQUIPES, FATURAMENTOS, rotuloDe } from '../../shared/opcoes.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { criarAtividade } from './atividade.js';
+import { criarApresentacao } from './apresentacao.js';
 import { criarOverview } from './overview.js';
 import { criarKpi } from './kpi.js';
 import { criarSdrIa } from './sdria.js';
@@ -159,7 +160,7 @@ let usuario = null; // { email, nome, papel, funcao, permissoes } vindo do servi
 const ligacao = criarLigacao({ aoSessaoExpirar: (err) => sessaoExpirou(err) }); // painel flutuante da ligação (Suporte, CRM e SDR); sobrevive à troca de aba
 const discador = criarDiscador({ ligacao }); // lista de ligações automática (a partir do SDR ou do CRM)
 const sdr = criarSdr({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')), usuario: () => usuario, irPara: (...a) => trocarSecao(...a), ligacao, discador });
-let areas = {}; // overview, crm, suporte, metas, kpi, sdria, equipe, atividade: criadas a cada login (dependem de quem entrou)
+let areas = {}; // overview, apresentacao, crm, suporte, metas, kpi, sdria, equipe, atividade: criadas a cada login (dependem de quem entrou)
 let faixaMetas = null; // faixa fixa com as metas da pessoa, visível em todas as áreas
 let avisoRetornos = null; // aviso fixo "hora de ligar" (retornos do CRM), visível em todas as áreas para quem tem CRM
 const rastro = criarRastro({ aoSessaoExpirar: () => sessaoExpirou(new ErroApi(401, 'NAO_AUTENTICADO', '')) }); // contador de atividade: só liga para quem não é o dono
@@ -187,12 +188,13 @@ function pararAreas() {
 
 function montarAreas() {
   pararAreas();
-  for (const id of ['overview', 'crm', 'suporte', 'metas', 'kpi', 'sdria', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
+  for (const id of ['overview', 'apresentacao', 'crm', 'suporte', 'metas', 'kpi', 'sdria', 'equipe', 'atividade']) $(`[data-conteudo=${id}]`).replaceChildren(); // outra pessoa pode ter usado este navegador
   const base = { usuario, aoSessaoExpirar: expirou };
   faixaMetas = criarFaixaMetas({ ...base, raiz: $('[data-metas-faixa]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => secao === 'metas' && areas.metas?.abrir() });
   avisoRetornos = criarAvisoRetornos({ ...base, ligacao, raiz: $('[data-aviso-retornos]'), irPara: (...a) => trocarSecao(...a) });
   areas = {
     overview: criarOverview({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=overview]'), usuario: () => usuario }),
+    apresentacao: criarApresentacao({ aoSessaoExpirar: expirou, raiz: $('[data-conteudo=apresentacao]') }),
     crm: criarCrm({ ...base, ligacao, discador, raiz: $('[data-conteudo=crm]'), irPara: (...a) => trocarSecao(...a) }),
     suporte: criarSuporte({ ...base, ligacao, raiz: $('[data-conteudo=suporte]') }),
     metas: criarMetas({ ...base, raiz: $('[data-conteudo=metas]'), irPara: (...a) => trocarSecao(...a), aoMudou: () => faixaMetas?.atualizar() }),

@@ -93,6 +93,26 @@
       <div class="reu-alerta" data-alerta role="alert" hidden><p data-alerta-texto></p><button type="button" class="reu-btn reu-btn--laranja" data-alerta-acao></button></div>
 
       <div class="reu-palco">
+        <!-- apresentação: o PDF que o anfitrião mostra. Fica escondida até alguém apresentar; o cliente só vê a página que está na tela. -->
+        <section class="reu-apres" data-apres hidden aria-label="Apresentação">
+          <div class="reu-apres__quadro" data-apres-quadro tabindex="-1">
+            <p class="reu-apres__aviso" data-apres-aviso role="status" hidden>
+              <span data-apres-aviso-texto></span>
+              <button type="button" class="reu-btn reu-btn--laranja" data-apres-tentar hidden>Tentar de novo</button>
+            </p>
+          </div>
+          <div class="reu-apres__barra">
+            <p class="reu-apres__rotulo" data-apres-rotulo></p>
+            <div class="reu-apres__controles" data-apres-controles hidden>
+              <button type="button" class="reu-apres__btn" data-apres-anterior aria-label="Página anterior">‹</button>
+              <span class="reu-apres__contador" data-apres-contador aria-hidden="true"></span>
+              <button type="button" class="reu-apres__btn" data-apres-proxima aria-label="Próxima página">›</button>
+              <button type="button" class="reu-apres__texto" data-apres-parar>Parar</button>
+            </div>
+            <button type="button" class="reu-apres__texto" data-apres-fullscreen>Tela cheia</button>
+            <p class="reu-sr" data-apres-anuncio aria-live="polite"></p>
+          </div>
+        </section>
         <div class="reu-grade" data-grade data-n="1"></div>
         <aside class="reu-painel" data-painel hidden aria-label="Chat e participantes">
           <div class="reu-painel__abas" role="tablist">
@@ -117,6 +137,7 @@
         <button class="reu-ctl" type="button" data-ctl="tela" aria-pressed="false"><span class="reu-ctl__ic"></span><span class="reu-ctl__rot">Compartilhar</span></button>
         <button class="reu-ctl" type="button" data-ctl="chat" aria-pressed="false"><span class="reu-ctl__ic"></span><span class="reu-ctl__rot">Chat</span><span class="reu-ctl__bola" data-nao-lidas hidden>0</span></button>
         <button class="reu-ctl" type="button" data-ctl="pessoas" aria-pressed="false"><span class="reu-ctl__ic"></span><span class="reu-ctl__rot">Pessoas</span></button>
+        <button class="reu-ctl reu-ctl--apres" type="button" data-ctl="apresentacao" aria-pressed="false" aria-haspopup="dialog" hidden><span class="reu-ctl__ic"></span><span class="reu-ctl__rot">Apresentação</span></button>
         <button class="reu-ctl reu-ctl--vendeu" type="button" data-ctl="vendeu" hidden><span class="reu-ctl__ic"></span><span class="reu-ctl__rot">Vendeu</span></button>
         <button class="reu-ctl reu-ctl--sair" type="button" data-ctl="sair"><span class="reu-ctl__ic"></span><span class="reu-ctl__rot">Sair</span></button>
       </nav>
@@ -129,6 +150,18 @@
           <p class="reu-festa__texto"><span class="marca-texto">Bem-vindo à Caju</span></p>
         </div>
       </div>
+
+      <!-- escolher o PDF para apresentar (só anfitrião) -->
+      <dialog class="reu-dialogo reu-dialogo--apres" data-dialogo-apres aria-labelledby="t-apres">
+        <h2 id="t-apres">Apresentação</h2>
+        <p>Escolha um PDF da biblioteca. O cliente vê só a página que estiver na tela; você passa as páginas pelas setas do teclado ou clicando no quadro.</p>
+        <p class="reu-erro" data-apres-erro role="alert"></p>
+        <ul class="reu-apres-lista" data-apres-lista></ul>
+        <div class="reu-dialogo__acoes">
+          <button type="button" class="reu-btn reu-btn--perigo" data-apres-parar-dialogo hidden>Parar apresentação</button>
+          <button type="button" class="reu-btn reu-btn--contorno" data-apres-fechar>Fechar</button>
+        </div>
+      </dialog>
 
       <dialog class="reu-dialogo" data-dialogo-sair aria-labelledby="t-sair">
         <form method="dialog">

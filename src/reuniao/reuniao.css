@@ -323,3 +323,58 @@ body.na-escuro { background: #000; color: #fff; overflow: hidden; }
 .reu-nivel__barra { height: 10px; border-radius: 999px; background: rgba(11, 26, 51, 0.12); overflow: hidden; }
 .reu-nivel__barra i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--brand); transition: width 0.08s linear; }
 @media (prefers-reduced-motion: reduce) { .reu-nivel__barra i { transition: none; } }
+
+/* ── apresentação: o quadro grande com o PDF do anfitrião ─────────────────────────────────────────────────── */
+.reu-ctl[aria-pressed='true'][data-ctl='apresentacao'] .reu-ctl__ic { background: var(--amarelo); border-color: var(--amarelo); color: var(--ink); }
+.reu-apres { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+.reu-apres[hidden] { display: none; }
+.reu-apres__quadro { position: relative; min-height: 0; display: grid; place-items: center; overflow: hidden; border-radius: 20px; background: #05090f; border: 2px solid var(--noite-3); outline: none; touch-action: pan-y; }
+.reu-apres__quadro--ativo { cursor: pointer; }
+.reu-apres__folha { display: block; max-width: 100%; max-height: 100%; background: #fff; border-radius: 4px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.reu-apres__aviso { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center; gap: 12px; margin: 0; padding: 20px; text-align: center; color: #fff; font-weight: 600; background: rgba(5, 9, 15, 0.55); }
+.reu-apres__aviso[hidden], .reu-apres__aviso [hidden] { display: none; }
+.reu-apres__barra { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; padding: 0 4px; }
+.reu-apres__rotulo { flex: 1 1 140px; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; color: rgba(238, 242, 250, 0.85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reu-apres__controles { display: flex; align-items: center; gap: 8px; }
+.reu-apres__controles[hidden] { display: none; }
+.reu-apres__btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--noite-3); border: 2px solid rgba(255, 255, 255, 0.28); color: #fff; font-size: 26px; line-height: 1; padding-bottom: 3px; transition: background-color 0.15s ease; }
+.reu-apres__btn:hover:not(:disabled) { background: #2a4170; }
+.reu-apres__btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.reu-apres__contador { min-width: 64px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
+.reu-apres__texto { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 2px solid rgba(255, 255, 255, 0.28); background: transparent; color: #fff; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.reu-apres__texto:hover { background: rgba(255, 255, 255, 0.1); }
+.reu-apres__texto[data-apres-parar] { background: var(--perigo); border-color: var(--perigo); }
+.reu-apres:fullscreen { padding: 12px; background: var(--noite); }
+
+/* com apresentação, as pessoas viram uma coluna estreita ao lado do quadro (no celular em pé, uma faixa embaixo) */
+.reu-palco.com-apres .reu-grade { flex: none; width: clamp(150px, 17vw, 230px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; }
+.reu-palco.com-apres .reu-grade[data-n] .reu-tile { position: relative; right: auto; bottom: auto; z-index: auto; flex: none; width: 100%; aspect-ratio: 4 / 3; grid-column: auto; justify-self: stretch; border-radius: 14px; box-shadow: none; }
+.reu-palco.com-apres .reu-grade[data-n] .reu-tile.eu .reu-tile__rotulo { display: inline-flex; }
+@media (max-width: 760px) and (orientation: portrait) {
+  .reu-palco.com-apres { flex-direction: column; }
+  .reu-palco.com-apres .reu-grade { width: auto; height: 96px; flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .reu-palco.com-apres .reu-grade[data-n] .reu-tile { width: auto; height: 100%; flex: none; }
+  .reu-apres__rotulo { flex-basis: 100%; }
+}
+
+/* escolher o PDF */
+.reu-dialogo--apres { width: min(94vw, 560px); max-height: 90dvh; overflow: auto; }
+.reu-apres-lista { display: grid; gap: 10px; margin-top: 14px; }
+.reu-apres-lista__item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 2px solid var(--ink); border-radius: 16px; background: var(--bg); color: var(--ink); }
+.reu-apres-lista__item > div { min-width: 0; display: grid; }
+.reu-apres-lista__item strong { overflow-wrap: anywhere; }
+.reu-apres-lista__item span { font-size: 13px; color: var(--muted); }
+.reu-apres-lista__item .reu-btn { flex: none; min-height: 44px; padding: 0 18px; }
+.reu-apres-lista__aviso { padding: 14px; text-align: center; color: var(--muted); }
+
+/* barra: o anfitrião ganha um botão a mais (Apresentação), então os botões encolhem um pouco nas telas estreitas */
+@media (max-width: 430px) {
+  .reu-barra.com-apres { gap: 4px; padding-inline: 4px; }
+  .reu-barra.com-apres .reu-ctl__ic { width: 38px; height: 38px; }
+  .reu-barra.com-apres .reu-ctl--sair .reu-ctl__ic { width: 48px; }
+}
+@media (max-width: 340px) {
+  .reu-barra.com-apres { gap: 2px; padding-inline: 2px; }
+  .reu-barra.com-apres .reu-ctl__ic { width: 34px; height: 34px; }
+  .reu-barra.com-apres .reu-ctl--sair .reu-ctl__ic { width: 42px; }
+}

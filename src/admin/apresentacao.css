@@ -1,0 +1,41 @@
+/* Aba "Apresentação" do painel (PDFs da reunião). Reaproveita .adm-cartao, .adm-btn, .adm-dialogo e .adm-campo; aqui só o que é próprio. */
+.apr-cartao { display: grid; gap: 14px; }
+.apr-zona { display: grid; justify-items: start; gap: 8px; padding: 18px; border: 2px dashed var(--line); border-radius: 18px; background: var(--bg); transition: border-color 0.15s, background 0.15s; }
+.apr-zona--sobre { border-color: var(--brand); background: #fff3ea; }
+.apr-zona__titulo { margin: 0; font: 800 18px var(--display); letter-spacing: -0.01em; }
+.apr-zona .adm-sub { margin: 0; }
+.apr-arquivo { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.apr-estado { margin: 0; font-size: 14px; color: var(--muted); min-height: 1.2em; }
+.apr-uso { margin: 0 0 10px; }
+.apr-lista { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.apr-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 14px; align-items: start; padding: 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); min-width: 0; }
+.apr-item__icone { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: #fff3ea; border: 1.5px solid var(--ink); }
+.apr-item__icone svg { width: 24px; height: 24px; fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.apr-item__corpo { min-width: 0; display: grid; gap: 2px; }
+.apr-item__topo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.apr-item__titulo { overflow-wrap: anywhere; font-size: 16px; }
+.apr-item .adm-pequeno { margin: 0; overflow-wrap: anywhere; }
+.apr-item__arquivo { color: var(--muted); }
+.apr-selo { font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1.5px solid var(--ink); background: var(--amarelo); white-space: nowrap; }
+.apr-item__acoes { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
+.apr-item__acoes .adm-btn { min-height: 44px; }
+.apr-perigo { color: var(--perigo); border-color: var(--perigo); }
+@media (min-width: 720px) {
+  .apr-item { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .apr-item__acoes { grid-column: auto; justify-content: flex-end; }
+}
+
+.apr-janela form { display: grid; gap: 12px; }
+.apr-janela .adm-campo input { font-size: 16px; }
+
+/* visualizar: o PDF inteiro, uma página por vez, bem grande */
+.apr-previa { width: min(96vw, 1100px); max-width: none; height: min(94dvh, 820px); padding: 18px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; }
+.apr-previa__titulo { font: 800 18px var(--display); margin: 0; overflow-wrap: anywhere; }
+.apr-previa__palco { position: relative; min-height: 0; display: grid; place-items: center; border-radius: 14px; background: #0a1426; overflow: hidden; }
+.apr-previa__folha { display: block; max-width: 100%; max-height: 100%; background: #fff; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4); }
+.apr-previa__aviso { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 20px; text-align: center; color: #fff; font-weight: 600; pointer-events: none; }
+.apr-previa__aviso[hidden] { display: none; }
+.apr-previa__barra { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.apr-previa__barra .adm-btn { min-height: 44px; }
+.apr-previa__contador { min-width: 72px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .apr-previa { padding: 12px; width: 98vw; height: 96dvh; } }

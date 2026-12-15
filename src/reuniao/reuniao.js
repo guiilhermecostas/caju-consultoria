@@ -4,6 +4,7 @@
 import './reuniao.css';
 import { ErroApi, chamar } from '../lib/http.js';
 import { efeitoDeEntrada, tocarAbertura } from './abertura.js';
+import { criarApresentacao } from './apresentacao.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -20,6 +21,7 @@ const ICONES = {
   pessoas: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.4 2.7-6 6-6s6 2.6 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.2c2.4.3 4 2.3 4 4.8"/>',
   sair: '<path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3-1.5v-2.5a10 10 0 0 0-7 0V15l-3 1.5z"/>',
   fechar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  apresentacao: '<rect x="3" y="3.5" width="18" height="13" rx="2"/><path d="M12 16.5V21M8 21h8M7.5 12.5l3-3.2 2.4 2 3.6-4"/>',
   vendeu: '<circle cx="12" cy="12" r="9"/><path d="M14.6 9.3c-.5-.8-1.4-1.3-2.6-1.3-1.5 0-2.6.8-2.6 2 0 3 5.200 1.500 5.200 4.300 0 1.200-1.100 2-2.600 2-1.200 0-2.100-.5-2.700-1.300M12 6.500V8m0 8v1.500"/>',
   enviar: '<path d="M4 12l16-8-6 16-3-7z"/>',
 };
@@ -408,7 +410,14 @@ function conectarWs() {
   ws.onclose = (e) => ws === S.ws && aoFechar(e.code);
 }
 
-const enviar = (obj) => S.ws?.readyState === WebSocket.OPEN && S.ws.send(JSON.stringify(obj));
+/** Manda uma mensagem à sala. Devolve true se saiu (false: a conexão não está aberta). */
+const enviar = (obj) => {
+  if (S.ws?.readyState !== WebSocket.OPEN) return false;
+  S.ws.send(JSON.stringify(obj));
+  return true;
+};
+
+const apresentacao = criarApresentacao({ sala, enviar, toast, papel: () => S.papel, fecharPainel: () => abrirPainel('') }); // quadro grande com o PDF do anfitrião
 
 function aoFechar(codigo) {
   if (S.saindo) return;
@@ -449,6 +458,7 @@ function tratar(m) {
       for (const p of m.pares) adicionarPar(p, true);
       aplicarEstado();
       desenharPessoas();
+      apresentacao.aoBemvindo(m.apresentacao ?? null);
       break;
     case 'entrou':
       adicionarPar(m.par, false);
@@ -496,7 +506,11 @@ function tratar(m) {
     case 'vendeu':
       celebrar();
       break;
+    case 'apresentacao':
+      apresentacao.aoEstado(m.estado ?? null);
+      break;
     case 'erro':
+      if (apresentacao.aoErro(m.codigo)) break;
       if (m.codigo === 'ritmo') toast('Você está enviando mensagens rápido demais.');
       else if (m.codigo === 'sem-permissao') toast('Só o anfitrião pode fazer isso.');
       else S.erroSala = m.codigo;
@@ -785,7 +799,7 @@ setInterval(() => {
 let barraPronta = false;
 function montarBarra() {
   $$('[data-ctl]').forEach((b) => {
-    const nome = { mic: 'mic', cam: 'cam', tela: 'tela', chat: 'chat', pessoas: 'pessoas', vendeu: 'vendeu', sair: 'sair' }[b.dataset.ctl];
+    const nome = { mic: 'mic', cam: 'cam', tela: 'tela', chat: 'chat', pessoas: 'pessoas', apresentacao: 'apresentacao', vendeu: 'vendeu', sair: 'sair' }[b.dataset.ctl];
     $('.reu-ctl__ic', b).innerHTML = ic(nome);
   });
   $('[data-fechar-painel]').innerHTML = ic('fechar');
@@ -958,6 +972,7 @@ function desenharPessoas() {
 function ligarSala() {
   if (ligarSala.feito) return;
   ligarSala.feito = true;
+  apresentacao.ligar();
   $('[data-form-chat]').addEventListener('submit', (e) => {
     e.preventDefault();
     const campo = e.currentTarget.texto;
@@ -983,7 +998,9 @@ function ligarSala() {
 const mostrarVendeu = () => {
   const anfitriao = S.papel === 'anfitriao';
   $('[data-ctl=vendeu]').hidden = !anfitriao;
+  $('[data-ctl=apresentacao]').hidden = !anfitriao;
   $('.reu-barra').classList.toggle('com-vendeu', anfitriao);
+  $('.reu-barra').classList.toggle('com-apres', anfitriao);
 };
 
 function disparaVendeu() {
@@ -1091,6 +1108,7 @@ function liberarMidia() {
 }
 
 function encerrarSalaUi() {
+  apresentacao.limpar();
   clearInterval(relogioTimer);
   wakeLock?.release?.().catch(() => {});
   wakeLock = null;

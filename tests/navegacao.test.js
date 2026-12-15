@@ -11,7 +11,7 @@ const nav = html.slice(html.indexOf('<nav class="adm-lateral"'), html.indexOf('<
 
 describe('menu do painel em grupos', () => {
   test('cada área está em exatamente um grupo, e os grupos são Agendamento, Clientes e Time na ordem pedida', () => {
-    assert.deepEqual(GRUPOS_NAV.map((g) => [g.id, g.secoes]), [['agendamento', ['reunioes', 'meet']], ['clientes', ['sdr', 'crm', 'suporte', 'sdria']], ['time', ['equipe', 'metas', 'atividade', 'kpi']]]);
+    assert.deepEqual(GRUPOS_NAV.map((g) => [g.id, g.secoes]), [['agendamento', ['reunioes', 'meet', 'apresentacao']], ['clientes', ['sdr', 'crm', 'suporte', 'sdria']], ['time', ['equipe', 'metas', 'atividade', 'kpi']]]);
     assert.equal(new Set(IDS_AREAS).size, IDS_AREAS.length, 'nenhuma área repetida');
     assert.deepEqual([...IDS_AREAS].sort(), Object.keys(ROTULO_SECAO).sort(), 'toda área tem nome e grupo');
     for (const id of IDS_AREAS) assert.equal(GRUPOS_NAV.filter((g) => g.secoes.includes(id)).length, AREAS_AVULSAS.includes(id) ? 0 : 1, id);

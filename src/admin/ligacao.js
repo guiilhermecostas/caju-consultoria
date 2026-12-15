@@ -62,6 +62,8 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     ui.fechar.hidden = nova !== 'erro';
     ui.resultado.hidden = nova !== 'encerrada';
     ui.tempo.hidden = !(nova === 'em-ligacao' || (nova === 'encerrada' && ctx?.atendeu));
+    ui.dica.hidden = !(nova === 'preparando' || nova === 'chamando' || nova === 'em-ligacao');
+    ui.dicaAcao.textContent = nova === 'em-ligacao' ? 'desligar' : 'cancelar';
   };
 
   const pintarTempo = () => (ui.tempo.textContent = formatarDuracao((Date.now() - ctx.aceitaEm) / 1000));
@@ -282,6 +284,22 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     else sairSemLigar(); // ainda carregando: a etapa em andamento percebe o cancelamento e para por conta própria
   }
 
+  /**
+   * Atalho do teclado: Enter (Return no Mac) cancela a chamada ou desliga a ligação, para agilizar quem liga o dia todo.
+   * Só vale quando NADA que use o Enter está com o foco: campo de texto, outro botão, link, lista, janela aberta ou
+   * seleção de contenteditable ficam de fora (senão digitar ou apertar um botão desligaria a ligação sem querer).
+   * Só o corpo da página, o próprio painel e os botões Cancelar/Desligar contam como "livre".
+   */
+  function aoApertarEnter(e) {
+    if (e.key !== 'Enter' || e.repeat || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (!ctx || !(fase === 'preparando' || fase === 'chamando' || fase === 'em-ligacao')) return;
+    const alvo = e.target;
+    const livre = alvo === document.body || alvo === document.documentElement || alvo === document || alvo === ui.raiz || alvo === ui.cancelar || alvo === ui.desligar;
+    if (!livre || document.querySelector('dialog[open]')) return;
+    e.preventDefault(); // nos botões, o Enter já "clicaria": evita desligar duas vezes
+    desligar();
+  }
+
   async function salvar() {
     if (!resultado || !ctx?.ligacao) return;
     await comTrava(ui.salvar, async () => {
@@ -322,6 +340,12 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
     });
     silenciar.setAttribute('aria-pressed', 'false');
     const desl = botao('Desligar', 'adm-btn--perigo', desligar);
+    for (const b of [cancelar, desl]) {
+      b.setAttribute('aria-keyshortcuts', 'Enter');
+      b.title = 'Atalho: Enter (Return)';
+    }
+    const dicaAcao = el('span', { textContent: 'desligar' });
+    const dica = el('p', { className: 'adm-pequeno adm-lig__dica', hidden: true }, 'Atalho: aperte ', el('kbd', { className: 'adm-tecla', textContent: 'Enter' }), ' para ', dicaAcao, '.');
     const fechar = botao('Fechar', 'adm-btn--fantasma', fecharPainel);
     const salvarBtn = botao('Salvar', 'adm-btn--laranja', salvar);
     salvarBtn.disabled = true;
@@ -367,13 +391,15 @@ export function criarLigacao({ aoSessaoExpirar, carregarSdk = () => import('@twi
       tempo,
       erro,
       el('div', { className: 'adm-lig__acoes' }, cancelar, silenciar, desl, fechar),
+      dica,
       audio.raiz,
       resultadoBox,
     );
     raiz.dataset.ligacao = '';
     estado.setAttribute('aria-live', 'polite');
     document.body.append(raiz);
-    ui = { raiz, audio, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota };
+    ui = { raiz, audio, nome, numero, estado, tempo, erro, resumo, cancelar, silenciar, desligar: desl, fechar, salvar: salvarBtn, resultado: resultadoBox, opcoes, nota, dica, dicaAcao };
+    document.addEventListener('keydown', aoApertarEnter); // a tela é montada uma vez só (`if (ui) return`), então o ouvinte também
   }
 
   /** Liga sozinho (sem "Como foi?") e devolve o que aconteceu: { tipo: 'atendeu'|'sem-resposta'|'nao-completou'|'pulada'|'erro', duracao, ligacaoId, … }. */

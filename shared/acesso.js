@@ -46,7 +46,9 @@ export function montarUsuario({ email, nome, papel, funcao = 'gestao', permissoe
   });
 }
 
-export const podeAcessar = (u, secao) => !!u && u.permissoes.includes(secao);
+/** Áreas que não têm permissão própria: valem para quem tem a de outra (a Apresentação é uma sub-aba do Meet). */
+export const AREAS_QUE_SEGUEM = Object.freeze({ apresentacao: 'meet' });
+export const podeAcessar = (u, secao) => !!u && u.permissoes.includes(AREAS_QUE_SEGUEM[secao] ?? secao);
 export const podeGerirEquipe = (u) => !!u && (u.papel === 'dono' || u.papel === 'admin');
 /** Entra nas salas como anfitrião (remove pessoas, encerra, "Vendeu") quem pode ver reuniões ou o Meet. */
 export const ehAnfitriao = (u) => podeAcessar(u, 'reunioes') || podeAcessar(u, 'meet');

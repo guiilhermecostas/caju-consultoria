@@ -26,10 +26,13 @@ try {
 
 const invalido = (mensagem) => new ErroHttp(422, 'PDF_INVALIDO', mensagem, { conteudo: mensagem });
 
-/** Confere que é um PDF que dá para abrir, sem senha e de tamanho razoável. Devolve `{ paginas }` ou lança 422 em português. */
-export async function lerPdf(bytes) {
+/**
+ * Confere que é um PDF que dá para abrir, sem senha e de tamanho razoável. Devolve `{ paginas }` ou lança 422 em português.
+ * `limites` ({ pdfBytes, paginas }) é o do contrato por padrão; a apresentação da reunião usa o dela.
+ */
+export async function lerPdf(bytes, limites = LIMITES_CONTRATO) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 16 || !bytes.subarray(0, 1024).includes('%PDF-')) throw invalido('Este arquivo não parece um PDF.');
-  if (bytes.length > LIMITES_CONTRATO.pdfBytes) throw invalido(`O PDF passou do limite de ${Math.round(LIMITES_CONTRATO.pdfBytes / 1024 / 1024)} MB.`);
+  if (bytes.length > limites.pdfBytes) throw invalido(`O PDF passou do limite de ${Math.round(limites.pdfBytes / 1024 / 1024)} MB.`);
   let paginas;
   try {
     // um arquivo corrompido às vezes "abre" e só falha ao percorrer as páginas: por isso a contagem fica dentro do try
@@ -39,7 +42,7 @@ export async function lerPdf(bytes) {
     throw invalido('Não consegui ler este PDF. Abra-o no computador, use "Salvar como PDF" e anexe de novo.');
   }
   if (paginas < 1) throw invalido('O PDF está vazio.');
-  if (paginas > LIMITES_CONTRATO.paginas) throw invalido(`O PDF tem ${paginas} páginas; o limite é ${LIMITES_CONTRATO.paginas}.`);
+  if (paginas > limites.paginas) throw invalido(`O PDF tem ${paginas} páginas; o limite é ${limites.paginas}.`);
   return { paginas };
 }
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { esquemaAnexo, esquemaBaixarContrato, esquemaContratoConfig, esquemaContratoEnvio, esquemaContratoNovo, esquemaProvaContrato, esquemaChecklist, esquemaComentario, esquemaDiaEncaixe, esquemaReuniaoDoCliente, esquemaEtiqueta, esquemaEtiquetaEditar, esquemaEtiquetasDoLead, esquemaId, esquemaLeadEditar, esquemaLeadMover, esquemaLeadNovo, esquemaFiltroRetornos, esquemaPagarParcela, esquemaRetornoEditar, esquemaRetornoFeito, esquemaRetornoNovo, esquemaTarefa, esquemaTarefaEditar, esquemaVenda, validar } from '../lib/validacao.js';
-import { HORA, MIN, limitar } from './middleware.js';
+import { HORA, MIN, cabecalhosDeArquivo, limitar } from './middleware.js';
 
 // CRM. Já dentro do roteador do admin: exige sessão E acesso à área "crm". Cada rota valida o id (uuid) e o corpo (zod strict).
 // O envio de arquivo (POST .../arquivos) é lido antes, em app.js, com limite maior e só para quem já tem sessão.
@@ -46,15 +46,6 @@ export function rotasCrm({ crm, agenda, contratos, limites }) {
   r.delete('/arquivos/:id', async (req, res) => res.json(await crm.removerArquivo(req.admin, id(req))));
 
   // contrato digital: PDF anexado ao cliente, enviado por e-mail e assinado pelo representante legal (o envio do PDF é lido antes, em app.js)
-  const cabecalhosDeArquivo = (res, tipo, nome, tamanho, disposicao) =>
-    res.set({
-      'Content-Type': tipo,
-      'Content-Disposition': `${disposicao}; filename="arquivo"; filename*=UTF-8''${encodeURIComponent(nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
-      'Content-Length': String(tamanho),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Cache-Control': 'private, no-store',
-    });
   r.get('/contratos/configuracao', async (req, res) => res.json(await contratos.configuracao(req.admin)));
   r.put('/contratos/configuracao', limitar(MIN, limites.contratos), async (req, res) => res.json(await contratos.configurar(req.admin, validar(esquemaContratoConfig, req.body))));
   r.get('/leads/:id/contratos', async (req, res) => res.json(await contratos.listar(req.admin, id(req))));

@@ -7,6 +7,7 @@ export const ROTULO_SECAO = Object.freeze({
   overview: 'Overview',
   reunioes: 'Reuniões',
   meet: 'Meet',
+  apresentacao: 'Apresentação',
   sdr: 'Novos clientes',
   crm: 'CRM',
   suporte: 'Suporte',
@@ -19,7 +20,7 @@ export const ROTULO_SECAO = Object.freeze({
 
 /** Grupos da barra lateral, na ordem em que aparecem. Cada área está em exatamente UM grupo. */
 export const GRUPOS_NAV = Object.freeze([
-  { id: 'agendamento', rotulo: 'Agendamento', secoes: Object.freeze(['reunioes', 'meet']) },
+  { id: 'agendamento', rotulo: 'Agendamento', secoes: Object.freeze(['reunioes', 'meet', 'apresentacao']) },
   { id: 'clientes', rotulo: 'Clientes', secoes: Object.freeze(['sdr', 'crm', 'suporte', 'sdria']) },
   { id: 'time', rotulo: 'Time', secoes: Object.freeze(['equipe', 'metas', 'atividade', 'kpi']) },
 ]);

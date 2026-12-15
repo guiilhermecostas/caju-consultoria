@@ -62,6 +62,20 @@ export const limitarPorPessoa = (janelaMs, maximo, mensagem = 'Muitas tentativas
     handler: (req, res) => res.status(429).json({ codigo: 'MUITAS_TENTATIVAS', mensagem }),
   });
 
+/**
+ * Cabeçalhos de um arquivo enviado pela equipe: nunca roda no navegador (sem "adivinhar" o tipo, CSP fechada, sem cache).
+ * `disposicao`: 'attachment' (baixar) ou 'inline'.
+ */
+export const cabecalhosDeArquivo = (res, tipo, nome, tamanho, disposicao) =>
+  res.set({
+    'Content-Type': tipo,
+    'Content-Disposition': `${disposicao}; filename="arquivo"; filename*=UTF-8''${encodeURIComponent(nome).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+    'Content-Length': String(tamanho),
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, no-store',
+  });
+
 export const MIN = 60_000;
 export const HORA = 60 * MIN;
 

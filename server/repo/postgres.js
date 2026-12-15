@@ -35,6 +35,9 @@ const prospeccao = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_e
 const normalizar = (r) => (r ? { ...r, inicio: iso(r.inicio), fim: iso(r.fim), criado_em: iso(r.criado_em), cancelado_em: r.cancelado_em ? iso(r.cancelado_em) : null } : null);
 
 const tempo = (v) => (v ? iso(v) : null);
+// Apresentações da reunião: as colunas "leves" (sem o PDF) que as listas e a API usam.
+const SELECT_APRESENTACAO = `id, titulo, nome_arquivo, pdf_sha256, tamanho, paginas, criado_por, criado_por_nome, criado_em, atualizado_em`;
+const apresentacao = (r) => (r ? { ...r, criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) } : null);
 // Contrato digital: as colunas "leves" (sem os PDFs nem o hash do link) que as listas e a API usam.
 const SELECT_CONTRATO = `id, lead_id, nome, pdf_sha256, tamanho, paginas, status, caju_nome, caju_cargo, caju_assinou_em, enviado_para, enviado_em, expira_em, envios, aberto_em, signatario_nome, signatario_cpf, signatario_cargo, assinado_em, assinado_ip, assinado_agente, pdf_assinado_sha256, copias, criado_por, criado_por_nome, criado_em, atualizado_em`;
 const contrato = (r) => (r ? { ...r, caju_assinou_em: iso(r.caju_assinou_em), enviado_em: tempo(r.enviado_em), expira_em: tempo(r.expira_em), aberto_em: tempo(r.aberto_em), assinado_em: tempo(r.assinado_em), criado_em: iso(r.criado_em), atualizado_em: iso(r.atualizado_em) } : null);
@@ -1107,6 +1110,35 @@ export function criarRepoPostgres(db) {
 
     async removerArquivo(id) {
       return (await q('removerArquivo', 'delete from public.caju_crm_arquivos where id = $1', [id])).rowCount > 0;
+    },
+
+    // ───────── apresentações (PDFs que o anfitrião mostra na sala de reunião) ─────────
+    async criarApresentacao({ titulo, nomeArquivo, pdf, sha256, paginas, criadoPor, criadoPorNome = '' }) {
+      const r = await q(
+        'criarApresentacao',
+        `insert into public.caju_apresentacoes (titulo, nome_arquivo, pdf, pdf_sha256, tamanho, paginas, criado_por, criado_por_nome)
+         values ($1, $2, $3, $4, $5, $6, $7, $8) returning ${SELECT_APRESENTACAO}`,
+        [titulo, nomeArquivo, pdf, sha256, pdf.length, paginas, criadoPor, criadoPorNome],
+      );
+      return apresentacao(r.rows[0]);
+    },
+
+    async listarApresentacoes() {
+      return (await q('listarApresentacoes', `select ${SELECT_APRESENTACAO} from public.caju_apresentacoes order by criado_em desc, id limit 100`)).rows.map(apresentacao);
+    },
+
+    async obterApresentacao(id, { completo = false } = {}) {
+      const colunas = completo ? `${SELECT_APRESENTACAO}, pdf` : SELECT_APRESENTACAO;
+      const r = (await q('obterApresentacao', `select ${colunas} from public.caju_apresentacoes where id = $1`, [id])).rows[0];
+      return r && completo ? { ...apresentacao(r), pdf: bufferOuNulo(r.pdf) } : apresentacao(r);
+    },
+
+    async renomearApresentacao(id, titulo) {
+      return apresentacao((await q('renomearApresentacao', `update public.caju_apresentacoes set titulo = $2, atualizado_em = now() where id = $1 returning ${SELECT_APRESENTACAO}`, [id, titulo])).rows[0]);
+    },
+
+    async removerApresentacao(id) {
+      return (await q('removerApresentacao', 'delete from public.caju_apresentacoes where id = $1', [id])).rowCount > 0;
     },
 
     // ───────── contratos (PDF anexado ao cliente, enviado por e-mail e assinado pelo representante legal) ─────────

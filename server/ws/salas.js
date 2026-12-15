@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { ehAnfitriao } from '../../shared/acesso.js';
+import { LIMITES_APRESENTACAO } from '../../shared/apresentacao.js';
 import { limpar } from '../lib/validacao.js';
 import { lerCookie } from '../lib/seguranca.js';
 import { NOME_COOKIE } from '../http/middleware.js';
@@ -37,6 +38,10 @@ const mensagem = z.discriminatedUnion('tipo', [
   z.strictObject({ tipo: z.literal('renomear'), id: z.string().max(64), nome: z.string().max(200) }), // anfitrião corrige o nome de alguém
   z.strictObject({ tipo: z.literal('encerrar') }),
   z.strictObject({ tipo: z.literal('vendeu') }), // anfitrião: celebração para todos na sala
+  // anfitrião: mostrar um PDF da biblioteca na sala, passar de página e parar. O cliente só recebe a página que está no palco.
+  z.strictObject({ tipo: z.literal('apresentar'), id: z.uuid(), pagina: z.number().int().min(1).max(LIMITES_APRESENTACAO.paginaMax).optional() }),
+  z.strictObject({ tipo: z.literal('pagina'), n: z.number().int().min(1).max(LIMITES_APRESENTACAO.paginaMax) }),
+  z.strictObject({ tipo: z.literal('parar-apresentacao') }),
 ]);
 
 /** IP real do cliente: com proxy confiável, usa o endereço colocado pelo proxy (contando de trás para frente). */
@@ -47,7 +52,7 @@ export function ipDe(req, confiarProxy) {
   return lista[lista.length - confiarProxy] ?? direto;
 }
 
-export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () => new Date(), log = console, ice = criarProvedorIce({ config, log }), limites = {} }) {
+export function ligarWebSocket({ servidor, config, reuniao, admin, apresentacoes, relogio = () => new Date(), log = console, ice = criarProvedorIce({ config, log }), limites = {} }) {
   let avisoSemTurn = 0; // quando foi o último aviso de "sala sem TURN" no log (no máximo um a cada 10 min)
   const lim = { porIp: 10, entradasPorMin: 40, chatPor10s: 8, msgsPor10s: 400, festaMs: 6000, vivoMs: 30_000, verificaMs: 30_000, ...limites };
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
@@ -66,6 +71,20 @@ export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () 
   const publico = (p) => ({ id: p.id, nome: p.nome, papel: p.papel, mic: p.mic, cam: p.cam, tela: p.tela });
   const paraTodos = (sala, obj, menos) => {
     for (const p of salas.get(sala)?.values() ?? []) if (p.id !== menos) enviar(p, obj);
+  };
+  /** Manda o estado do palco a cada pessoa da sala: o anfitrião vê também o título; o cliente, só a página e o total. */
+  const anunciarApresentacao = (sala) => {
+    const e = apresentacoes.estado(sala);
+    for (const q of salas.get(sala)?.values() ?? []) enviar(q, { tipo: 'apresentacao', estado: apresentacoes.visao(e, q.papel === 'anfitriao') });
+  };
+  /** Comandos do anfitrião para a apresentação rodam um depois do outro (o primeiro consulta o banco; o segundo não pode passar na frente). */
+  const emFila = (p, tarefa) => {
+    p.comandos = (p.comandos ?? Promise.resolve())
+      .then(tarefa)
+      .catch((e) => {
+        if (e?.status !== 404) log.error('[ws] apresentação:', e?.message);
+        enviar(p, { tipo: 'erro', codigo: e?.status === 404 ? 'apresentacao-inexistente' : 'apresentacao' });
+      });
   };
   const origemOk = (req) => {
     const o = req.headers.origin;
@@ -193,6 +212,33 @@ export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () 
         paraTodos(p.sala, { tipo: 'vendeu', de: p.id }); // todos, inclusive quem clicou
         break;
       }
+      case 'apresentar': {
+        if (p.papel !== 'anfitriao') return enviar(p, { tipo: 'erro', codigo: 'sem-permissao' });
+        if (agora - (p.apresentouEm ?? 0) < 700) return enviar(p, { tipo: 'erro', codigo: 'ritmo' });
+        p.apresentouEm = agora;
+        emFila(p, async () => {
+          if (salas.get(p.sala)?.get(p.id) !== p) return; // saiu enquanto o banco respondia
+          await apresentacoes.iniciar(p.sala, msg.id, msg.pagina);
+          anunciarApresentacao(p.sala);
+        });
+        break;
+      }
+      case 'pagina': {
+        if (p.papel !== 'anfitriao') return enviar(p, { tipo: 'erro', codigo: 'sem-permissao' });
+        emFila(p, async () => {
+          const antes = apresentacoes.estado(p.sala)?.versao;
+          const novo = apresentacoes.ir(p.sala, msg.n);
+          if (!novo) return enviar(p, { tipo: 'erro', codigo: antes === undefined ? 'sem-apresentacao' : 'pagina-invalida' });
+          if (novo.versao !== antes) anunciarApresentacao(p.sala);
+        });
+        break;
+      }
+      case 'parar-apresentacao':
+        if (p.papel !== 'anfitriao') return enviar(p, { tipo: 'erro', codigo: 'sem-permissao' });
+        emFila(p, async () => {
+          if (apresentacoes.parar(p.sala)) anunciarApresentacao(p.sala);
+        });
+        break;
       case 'encerrar':
         if (p.papel !== 'anfitriao') return enviar(p, { tipo: 'erro', codigo: 'sem-permissao' });
         encerradas.add(p.sala);
@@ -220,7 +266,7 @@ export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () 
       avisoSemTurn = +relogio();
       log.warn?.('[reuniao] sala SEM servidor TURN: quem estiver em rede restrita (4G, empresa) pode não ouvir nem ver. Confira CLOUDFLARE_TURN_KEY_ID/CLOUDFLARE_TURN_API_TOKEN no servidor.');
     }
-    enviar(p, { tipo: 'bemvindo', id: p.id, papel: p.papel, iceServers: p.ice, turn: comTurn, pares: outros, max: config.reuniao.maxPessoas });
+    enviar(p, { tipo: 'bemvindo', id: p.id, papel: p.papel, iceServers: p.ice, turn: comTurn, pares: outros, max: config.reuniao.maxPessoas, apresentacao: apresentacoes.visao(apresentacoes.estado(p.sala), p.papel === 'anfitriao') });
     paraTodos(p.sala, { tipo: 'entrou', par: publico(p) }, p.id);
   }
 
@@ -228,11 +274,19 @@ export function ligarWebSocket({ servidor, config, reuniao, admin, relogio = () 
     const sala = salas.get(p.sala);
     if (!sala || !p.dentro || sala.get(p.id) !== p) return;
     sala.delete(p.id);
-    if (sala.size === 0) (salas.delete(p.sala), festas.delete(p.sala));
-    else paraTodos(p.sala, { tipo: 'saiu', id: p.id });
+    if (sala.size === 0) {
+      salas.delete(p.sala);
+      festas.delete(p.sala);
+      apresentacoes.parar(p.sala); // sala vazia: o palco não fica para trás na memória
+    } else {
+      paraTodos(p.sala, { tipo: 'saiu', id: p.id });
+      // Sem anfitrião não há quem passe as páginas: o palco fecha (quem volta a entrar retoma de onde parou).
+      if (p.papel === 'anfitriao' && ![...sala.values()].some((q) => q.papel === 'anfitriao') && apresentacoes.parar(p.sala)) anunciarApresentacao(p.sala);
+    }
   }
 
   function fecharSala(sala, motivo) {
+    apresentacoes.parar(sala);
     for (const p of [...(salas.get(sala)?.values() ?? [])]) {
       enviar(p, { tipo: 'encerrada', motivo });
       p.ws.close(CODIGOS.ENCERRADA, motivo);

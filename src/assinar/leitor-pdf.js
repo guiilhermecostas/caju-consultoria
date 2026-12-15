@@ -1,14 +1,6 @@
 // Leitura do contrato na própria página (pdf.js, carregado só aqui). Cada página vira um <canvas> desenhado quando se aproxima da tela
 // (contrato de 100 páginas não pesa no celular). Se o navegador não conseguir desenhar, a página oferece o PDF para baixar e ler.
-let pdfjs = null;
-
-async function carregarPdfjs() {
-  if (pdfjs) return pdfjs;
-  const [lib, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]);
-  lib.GlobalWorkerOptions.workerSrc = worker.default;
-  pdfjs = lib;
-  return lib;
-}
+import { carregarPdfjs } from '../lib/pdfjs.js';
 
 /**
  * Desenha o PDF dentro de `contêiner` e devolve `{ fim, total }`: `fim` é o elemento no fim das páginas (para saber se a pessoa chegou até lá).
