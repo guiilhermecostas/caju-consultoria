@@ -259,7 +259,7 @@ describe('Maps · configuração', () => {
     const c = carregarConfig(base).sdr;
     assert.equal(c.apifyToken, '');
     assert.equal(c.mapsAtor, 'compass~crawler-google-places');
-    assert.equal(c.mapsBuscasPorDia, 20);
+    assert.equal(c.mapsBuscasPorDia, 500);
     assert.equal(c.mapsPorBusca, 20);
     const c2 = carregarConfig({ ...base, APIFY_API_TOKEN: TOKEN, SDR_MAPS_BUSCAS_POR_DIA: '5', SDR_MAPS_POR_BUSCA: '40' }).sdr;
     assert.equal(c2.apifyToken, TOKEN);

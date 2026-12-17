@@ -104,7 +104,7 @@ export function carregarConfig(env = process.env) {
       anthropicKey: ler('ANTHROPIC_API_KEY'),
       iaModelo: ler('SDR_IA_MODELO') || 'claude-opus-5-5',
       iaEsforco: ['low', 'medium', 'high'].includes(ler('SDR_IA_ESFORCO')) ? ler('SDR_IA_ESFORCO') : 'medium',
-      iaBuscasPorDia: inteiro(ler('SDR_IA_BUSCAS_POR_DIA') || '20', 'SDR_IA_BUSCAS_POR_DIA', 1, 500),
+      iaBuscasPorDia: inteiro(ler('SDR_IA_BUSCAS_POR_DIA') || '150', 'SDR_IA_BUSCAS_POR_DIA', 1, 5000),
       iaMaxPesquisas: inteiro(ler('SDR_IA_MAX_PESQUISAS') || '8', 'SDR_IA_MAX_PESQUISAS', 1, 20),
       // Consulta de CNPJ (dados públicos da Receita, via BrasilAPI): sem chave. Só se troca o endereço nos testes.
       cnpjUrl: urlHttps(ler('SDR_CNPJ_URL') || 'https://brasilapi.com.br', producao, 'SDR_CNPJ_URL'),
@@ -112,14 +112,14 @@ export function carregarConfig(env = process.env) {
       cnpjUrlReserva: ler('SDR_CNPJ_URL_RESERVA') === '-' ? null : urlHttps(ler('SDR_CNPJ_URL_RESERVA') || 'https://minhareceita.org', producao, 'SDR_CNPJ_URL_RESERVA'),
       // Pesquisa dedicada de CNPJ (segunda etapa, depois da lista): outra chamada ao Claude com busca na web, mais barata (esforço baixo).
       // 0 desliga. Tem teto diário próprio, separado das buscas de empresas.
-      cnpjBuscasPorDia: inteiro(ler('SDR_CNPJ_BUSCAS_POR_DIA') || '40', 'SDR_CNPJ_BUSCAS_POR_DIA', 0, 500),
+      cnpjBuscasPorDia: inteiro(ler('SDR_CNPJ_BUSCAS_POR_DIA') || '300', 'SDR_CNPJ_BUSCAS_POR_DIA', 0, 5000),
       cnpjMaxPesquisas: inteiro(ler('SDR_CNPJ_MAX_PESQUISAS') || '12', 'SDR_CNPJ_MAX_PESQUISAS', 1, 30),
       cnpjModelo: ler('SDR_CNPJ_MODELO') || ler('SDR_IA_MODELO') || 'claude-opus-5-5',
       // Busca no Google Maps pelo Apify (sem IA): lugares com telefone, nota, avaliações e horário. Cobra por lugar (≈ US$ 0,004 no plano grátis).
       // Sem APIFY_API_TOKEN a opção fica desligada na tela. O token só existe no servidor.
       apifyToken: ler('APIFY_API_TOKEN'),
       mapsAtor: nomeDeAtor(ler('SDR_MAPS_ATOR') || 'compass~crawler-google-places'),
-      mapsBuscasPorDia: inteiro(ler('SDR_MAPS_BUSCAS_POR_DIA') || '20', 'SDR_MAPS_BUSCAS_POR_DIA', 1, 500),
+      mapsBuscasPorDia: inteiro(ler('SDR_MAPS_BUSCAS_POR_DIA') || '500', 'SDR_MAPS_BUSCAS_POR_DIA', 1, 5000),
       mapsPorBusca: inteiro(ler('SDR_MAPS_POR_BUSCA') || '20', 'SDR_MAPS_POR_BUSCA', 5, 100),
     },
     // WhatsApp conectado ao painel (aba Suporte). A sessão fica cifrada em disco: em hospedagem, aponte para um disco que não se apaga.

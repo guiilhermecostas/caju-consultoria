@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import { ErroHttp } from '../lib/erros.js';
 import { prepararAudioParaEnvio } from '../lib/audio-ogg.js';
-import { esquemaChatId, esquemaEnviarAudio, esquemaEnviarMensagem, esquemaMsgId, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
+import { esquemaAbrirConversa, esquemaChatId, esquemaEnviarAudio, esquemaEnviarMensagem, esquemaMsgId, esquemaFiltroLigacoes, esquemaId, esquemaLigar, esquemaResultadoLigacao, validar } from '../lib/validacao.js';
 import { AUDIO_SUPORTE } from '../../shared/audio-suporte.js';
+import { numeroParaLigar } from '../../shared/ligacao.js';
 import { chaveZap } from '../../shared/zap.js';
 import { MIN, exigirGestor, limitar, limitarPorPessoa } from './middleware.js';
 
 // Aba Suporte (WhatsApp conectado). Já dentro do roteador do admin: exige sessão E acesso à área "suporte".
 // Conectar e desconectar o número são ações do time todo, então ficam com quem tem acesso total.
+export const TEXTO_ABERTURA = 'Opa';
+
 export function rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, limites }) {
   const r = Router();
 
@@ -32,6 +35,14 @@ export function rotasSuporte({ whatsapp, crm, ligacoes, prospeccao, followup, li
     const id = validar(esquemaChatId, req.params.id);
     if (await followup.assumir(req.admin, id)) return res.json({ ok: true }); // follow-up depois da reunião
     res.json(await prospeccao.assumir(req.admin, id));
+  });
+  // "+": abrir conversa com um número novo e mandar o "Opa". O texto é fixo aqui; o navegador só diz o número (brasileiro, com DDD).
+  r.post('/conversas', limitarPorPessoa(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {
+    const { numero } = validar(esquemaAbrirConversa, req.body);
+    const n = numeroParaLigar(numero);
+    if (!n) throw new ErroHttp(422, 'NUMERO_INVALIDO', 'Digite um número brasileiro com DDD, por exemplo (11) 91234-5678.');
+    const r2 = await whatsapp.abrirConversa(n.digitos, TEXTO_ABERTURA);
+    res.status(r2.enviada ? 201 : 200).json(r2);
   });
   r.post('/conversas/:id/ler', (req, res) => res.json(whatsapp.marcarLida(validar(esquemaChatId, req.params.id))));
   r.post('/conversas/:id/mensagens', limitarPorPessoa(MIN, limites.envioWhatsapp, 'Muitas mensagens em pouco tempo. Aguarde um minuto.'), async (req, res) => {

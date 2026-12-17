@@ -8,6 +8,8 @@
 import { AUDIO_SUPORTE } from '../../shared/audio-suporte.js';
 import { criarCofre } from '../lib/cofre.js';
 import { ErroHttp } from '../lib/erros.js';
+import { hojeSP, localParaUtc } from '../lib/tempo.js';
+import { chaveZap } from '../../shared/zap.js';
 import { ErroAuth, apagarSessaoEmDisco, credsPareadas, existeSessao } from '../lib/auth-cifrada.js';
 import { abrirAuthReal, baixarMidiaReal, criarSocketReal, qrParaMatriz } from './whatsapp-baileys.js';
 
@@ -779,8 +781,34 @@ export function criarServicoWhatsapp({
     return { chatId: id, msgId };
   }
 
+  /**
+   * "+" do Suporte: abre a conversa com um número (ex.: o contato do dono que a empresa passou) e manda o primeiro "Opa".
+   * Se já existe conversa com esse número (com ou sem o 9), só devolve ela: nada é enviado de novo. Conta no teto diário de aberturas.
+   */
+  const abrindo = new Set();
+  async function abrirConversa(numero, texto) {
+    exigirConectado();
+    const chave = chaveZap(numero);
+    if (!chave) throw new ErroHttp(422, 'NUMERO_INVALIDO', 'Digite o número com DDD.');
+    const existente = [...chats.values()].find((c) => c.numero && chaveZap(c.numero) === chave);
+    if (existente) return { id: existente.id, enviada: false, jaExistia: true };
+    if (abrindo.has(chave)) throw new ErroHttp(409, 'EM_ANDAMENTO', 'Já estamos abrindo a conversa com este número.');
+    abrindo.add(chave);
+    try {
+      const inicioDoDia = +localParaUtc(hojeSP(relogio()), '00:00');
+      const abertasHoje = [...chats.values()].filter((c) => c.mensagens[0]?.deMim && c.mensagens[0].em >= inicioDoDia).length; // conversas que NÓS começamos hoje
+      if (abertasHoje >= lim.aberturasPorDia) {
+        throw new ErroHttp(429, 'LIMITE_DIARIO', `Limite de ${lim.aberturasPorDia} conversas novas por dia atingido. Isso protege o número contra bloqueio; continue amanhã.`);
+      }
+      const { chatId } = await iniciarConversa(chave, texto);
+      return { id: chatId, enviada: true, jaExistia: false };
+    } finally {
+      abrindo.delete(chave);
+    }
+  }
+
   /** O cartão da conversa para o número, se já existe uma. */
   const idPorNumero = (numero) => (chats.has(`${numero}-s`) ? `${numero}-s` : null);
 
-  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, enviarAudio, obterAudio, responder, digitando, escrevendo, acompanhar, aoReceber, aoLer, iniciarConversa, idPorNumero };
+  return { estado: estadoAtual, conectar, desconectar, retomar, encerrar, expirar, aguardarGravacoes: () => fila, conversas, conversa, marcarLida, enviar, enviarAudio, abrirConversa, obterAudio, responder, digitando, escrevendo, acompanhar, aoReceber, aoLer, iniciarConversa, idPorNumero };
 }

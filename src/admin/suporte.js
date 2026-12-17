@@ -2,7 +2,7 @@
 // O QR chega como grade de 0/1 e é desenhado num <canvas>; nome e texto das conversas vêm do WhatsApp (não confiável)
 // e entram no DOM só por textContent. A tela consulta o servidor de poucos em poucos segundos, e só enquanto está aberta.
 import { podeGerirEquipe } from '../../shared/acesso.js';
-import { STATUS_LIGACAO, formatarDuracao, numeroParaLigar, rotuloResultado } from '../../shared/ligacao.js';
+import { STATUS_LIGACAO, formatarDuracao, formatarTelefone, numeroParaLigar, rotuloResultado } from '../../shared/ligacao.js';
 import { ErroApi, chamar } from '../lib/http.js';
 import { $, el } from './dom.js';
 import { avisar, chipEtiqueta, comTrava, confirmar, dataHora, diaMes, hora, textoDoErro } from './ui.js';
@@ -57,6 +57,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
   let selecionada = null;
   let ultimaVista = ''; // assinatura da conversa aberta: só redesenha quando muda
   let conversaAberta = null; // dados da conversa que está na tela (para o botão "Ligar")
+  let busca = ''; // o que está escrito na lupa (filtra a lista pelo nome ou pelo número)
   let gravador = null; // gravador de áudio da caixa de resposta (null se o navegador não grava)
   const bolhasDeAudio = new Map(); // 'conversa|mensagem' → bolha já montada: o player não é refeito (senão a reprodução corta a cada atualização)
   let ligacoesAtivas = null; // null = ainda não sabemos; false = o servidor ainda não tem a Twilio configurada
@@ -138,7 +139,7 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
         el(
           'div',
           { className: 'adm-sup__painel' },
-          el('aside', { className: 'adm-sup__lista', 'aria-label': 'Conversas' }, el('ul', { className: 'adm-sup__ul' }), el('p', { className: 'adm-vazio adm-sup__vazia', textContent: 'Nenhuma conversa ainda. Quando alguém escrever (ou você abordar pelo SDR), aparece aqui.' })),
+          el('aside', { className: 'adm-sup__lista', 'aria-label': 'Conversas' }, barraDeBusca(), el('ul', { className: 'adm-sup__ul' }), el('p', { className: 'adm-vazio adm-sup__vazia', textContent: 'Nenhuma conversa ainda. Quando alguém escrever (ou você abordar pelo SDR), aparece aqui.' }), el('div', { className: 'adm-vazio adm-sup__sem-resultado', hidden: true })),
           el(
             'div',
             { className: 'adm-sup__conversa', hidden: true },
@@ -252,11 +253,93 @@ export function criarSuporte({ raiz, usuario, aoSessaoExpirar, ligacao }) {
     return [el('span', { className: 'adm-sup__etqs adm-sup__etqs--lista' }, ...todas.slice(0, 2).map(chipEtiqueta), ...(resto > 0 ? [el('span', { className: 'adm-etq adm-etq--cinza', textContent: `+${resto}`, title: todas.slice(2).map((e) => e.nome).join(', ') })] : []))];
   }
 
+  /** Lupa + botão "+" no topo da lista. O campo fica fora da lista redesenhada, então o que a pessoa digita nunca se perde nas atualizações. */
+  function barraDeBusca() {
+    const campo = el('input', { className: 'adm-input adm-sup__busca-campo', type: 'search', placeholder: 'Buscar por nome ou número', autocomplete: 'off', maxLength: 60, 'aria-label': 'Buscar conversa por nome ou número', enterKeyHint: 'search' });
+    campo.addEventListener('input', () => {
+      busca = campo.value;
+      desenharLista();
+    });
+    campo.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && campo.value) {
+        campo.value = '';
+        busca = '';
+        desenharLista();
+      }
+    });
+    const lupa = el('span', { className: 'adm-sup__lupa', 'aria-hidden': 'true' });
+    lupa.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>'; // SVG fixo
+    const mais = el('button', { className: 'adm-btn adm-btn--laranja adm-sup__mais', type: 'button', title: 'Nova conversa: abrir pelo número', 'aria-label': 'Nova conversa', textContent: '+', 'data-rastro': 'Nova conversa' });
+    mais.addEventListener('click', () => abrirNovaConversa());
+    return el('div', { className: 'adm-sup__buscar' }, el('div', { className: 'adm-sup__busca' }, lupa, campo), mais);
+  }
+
+  const semAcento = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  /** Conversas que combinam com a lupa: pelo nome (sem ligar para acento/maiúscula) ou por qualquer pedaço do número (com ou sem máscara). */
+  function conversasDaBusca() {
+    const texto = semAcento(busca).trim();
+    if (!texto) return conversas;
+    const digitos = busca.replace(/\D/g, '');
+    return conversas.filter((c) => semAcento(c.nome).includes(texto) || semAcento(nomeDaConversa(c)).includes(texto) || (digitos.length >= 3 && (c.numero ?? '').includes(digitos)));
+  }
+
+  /** "+": pergunta o número com DDD, abre a conversa e o servidor manda o "Opa". Se a conversa já existe, só abre ela. */
+  function abrirNovaConversa(numeroInicial = '') {
+    const campo = el('input', { className: 'adm-input', name: 'numero', type: 'tel', inputMode: 'tel', autocomplete: 'off', placeholder: '(11) 91234-5678', maxLength: 30, required: true, value: numeroInicial });
+    const erro = el('p', { className: 'adm-erro', role: 'alert' });
+    const cancelar = el('button', { className: 'adm-btn adm-btn--fantasma', type: 'button', textContent: 'Cancelar' });
+    const abrir = el('button', { className: 'adm-btn adm-btn--laranja', type: 'submit', textContent: 'Abrir conversa' });
+    const form = el('form', { noValidate: true }, el('h2', { id: 'sup-nova-titulo', textContent: 'Nova conversa' }), el('p', { className: 'adm-sub', textContent: 'Digite o número do WhatsApp com DDD. Vamos abrir a conversa e mandar um "Opa" para começar o contato.' }), el('label', { className: 'adm-campo' }, el('span', { textContent: 'Número com DDD' }), campo), erro, el('div', { className: 'adm-dialogo__acoes' }, cancelar, abrir));
+    const d = el('dialog', { className: 'adm-dialogo' }, form);
+    d.setAttribute('aria-labelledby', 'sup-nova-titulo');
+    cancelar.addEventListener('click', () => d.close());
+    d.addEventListener('close', () => d.remove());
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      erro.textContent = '';
+      if (!numeroParaLigar(campo.value)) {
+        erro.textContent = 'Digite um número brasileiro com DDD, por exemplo (11) 91234-5678.';
+        return campo.focus();
+      }
+      comTrava(abrir, async () => {
+        try {
+          const r = await chamar('/admin/suporte/conversas', { metodo: 'POST', corpo: { numero: campo.value }, tempoMs: 40_000 });
+          d.close();
+          avisar(r.enviada ? 'Conversa aberta e "Opa" enviado.' : 'Já existia uma conversa com este número: abri ela para você.');
+          busca = '';
+          const caixa = q('.adm-sup__busca-campo');
+          if (caixa) caixa.value = '';
+          conversas = (await chamar('/admin/suporte/conversas')).conversas;
+          selecionar(r.id);
+        } catch (err) {
+          if (aoSessaoExpirar(err)) return d.close();
+          erro.textContent = textoDoErro(err);
+        }
+      });
+    });
+    document.body.append(d);
+    d.showModal();
+    campo.focus();
+  }
+
   function desenharLista() {
     const ul = q('.adm-sup__ul');
+    const visiveis = conversasDaBusca();
     q('.adm-sup__vazia').hidden = conversas.length > 0;
+    const semResultado = q('.adm-sup__sem-resultado');
+    semResultado.hidden = !(conversas.length && !visiveis.length);
+    if (!semResultado.hidden) {
+      const digitos = busca.replace(/\D/g, '');
+      const dd = numeroParaLigar(digitos);
+      semResultado.replaceChildren(el('p', { textContent: `Nenhuma conversa com "${busca.trim().slice(0, 40)}".` }));
+      if (dd) {
+        const b = el('button', { className: 'adm-btn adm-btn--laranja adm-btn--mini', type: 'button', textContent: `Abrir conversa com ${formatarTelefone(dd.digitos)}` });
+        b.addEventListener('click', () => abrirNovaConversa(digitos));
+        semResultado.append(b);
+      }
+    }
     ul.replaceChildren(
-      ...conversas.map((c) => {
+      ...visiveis.map((c) => {
         const b = el(
           'button',
           { className: 'adm-sup__item', type: 'button', 'data-rastro': 'Abrir conversa' },

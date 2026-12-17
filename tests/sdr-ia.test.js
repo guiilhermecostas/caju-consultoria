@@ -39,7 +39,7 @@ describe('SDR inteligente · acesso e configuração', () => {
     assert.equal((await cliente(s.url).post('/api/admin/sdr/buscar', busca())).status, 401);
     const c = await loginAdmin(s);
     const e = await c.get('/api/admin/sdr/estado');
-    assert.deepEqual(e.json.ia, { configurado: false, uso: { hoje: 0, limite: 20 }, cnpj: { ativo: false, uso: { hoje: 0, limite: 40 } } });
+    assert.deepEqual(e.json.ia, { configurado: false, uso: { hoje: 0, limite: 150 }, cnpj: { ativo: false, uso: { hoje: 0, limite: 300 } } });
     const r = await c.post('/api/admin/sdr/buscar', busca());
     assert.equal(r.status, 503);
     assert.equal(r.json.codigo, 'IA_NAO_CONFIGURADA');

@@ -11,6 +11,14 @@
 .adm-sup__painel { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); border: 1px solid var(--line); border-radius: 20px; background: #fff; overflow: hidden; height: min(72dvh, 680px); min-height: 420px; }
 .adm-sup__lista { border-right: 1px solid var(--line); overflow-y: auto; min-height: 0; }
 .adm-sup__ul { display: grid; }
+.adm-sup__buscar { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; padding: 10px 12px; background: #fff; border-bottom: 1px solid var(--line); }
+.adm-sup__busca { position: relative; flex: 1; min-width: 0; }
+.adm-sup__lupa { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); display: grid; pointer-events: none; }
+.adm-sup__busca-campo { width: 100%; min-height: 44px; padding: 0 12px 0 38px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 16px; }
+.adm-sup__busca-campo:focus { outline: none; border-color: var(--azul); box-shadow: 0 0 0 4px rgba(47, 107, 223, 0.16); }
+.adm-sup__mais { flex: none; width: 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 24px; line-height: 1; display: grid; place-items: center; }
+.adm-sup__sem-resultado { margin: 14px; display: grid; gap: 10px; justify-items: start; }
+.adm-sup__sem-resultado[hidden] { display: none; }
 .adm-sup__item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: #fff; text-align: left; }
 .adm-sup__item:hover { background: var(--bg); }
 .adm-sup__item[aria-current='true'] { background: #fff2e8; }
